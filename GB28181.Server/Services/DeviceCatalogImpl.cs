@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using GB28181.Logger4Net;
@@ -14,6 +14,9 @@ namespace GB28181.Service.Protos.DeviceCatalog
         private static ILog logger = LogManager.GetLogger("RpcServer");
         private ISIPServiceDirector _sipServiceDirector = null;
 
+        /// <summary>目录等待上限（秒）。设备目录是异步上报的，超时即返回空结果，避免请求被永久挂住</summary>
+        private const int CatalogWaitSeconds = 10;
+
         public DeviceCatalogImpl(ISIPServiceDirector sipServiceDirector)
         {
             _sipServiceDirector = sipServiceDirector;
@@ -26,23 +29,27 @@ namespace GB28181.Service.Protos.DeviceCatalog
             try
             {
                 _sipServiceDirector.DeviceCatalogQuery(request.Deviceid);
-                while (true)
+                DateTime catalogDeadline = DateTime.Now.AddSeconds(CatalogWaitSeconds);
+                while (_Catalog == null && DateTime.Now < catalogDeadline)
                 {
                     foreach (Catalog obj in _sipServiceDirector.Catalogs.Values)
                     {
                         if (request.Deviceid.Equals(obj.DeviceID))
                         {
                             _Catalog = obj;
+                            break;
                         }
                     }
                     if (_Catalog == null)
                     {
                         System.Threading.Thread.Sleep(500);
                     }
-                    else
-                    {
-                        break;
-                    }
+                }
+
+                if (_Catalog == null)
+                {
+                    logger.Warn("DeviceCatalogQuery 超时，未获取到目录: " + request.Deviceid);
+                    return Task.FromResult(new DeviceCatalogQueryReply());
                 }
 
                 List<Catalog.Item> lstCatalogItems = _Catalog.DeviceList.Items;
@@ -85,6 +92,17 @@ namespace GB28181.Service.Protos.DeviceCatalog
             string msg = "OK";
             try
             {
+                // 未注册的设备不该回 OK：底层是按 _remoteTransEPs 匹配的，
+                // 匹配不到时静默什么都不做，调用方会以为订阅成功。
+                if (_sipServiceDirector.GetTargetMonitorService(request.Deviceid) == null)
+                {
+                    logger.Warn("DeviceCatalogSubscribe: 设备未注册或不可寻址: " + request.Deviceid);
+                    return Task.FromResult(new DeviceCatalogSubscribeReply
+                    {
+                        Message = "设备未注册或不可寻址: " + request.Deviceid
+                    });
+                }
+
                 _sipServiceDirector.DeviceCatalogSubscribe(request.Deviceid);
             }
             catch (Exception ex)
@@ -101,11 +119,16 @@ namespace GB28181.Service.Protos.DeviceCatalog
             Item instance = null;
             try
             {
-                while (_sipServiceDirector.NotifyCatalogItem.Count > 0)
+                // 每次只取一条通知。
+                // 原实现用 while 抽干整个队列、只返回最后一条，其余通知被静默丢弃。
+                if (_sipServiceDirector.NotifyCatalogItem.Count > 0)
                 {
                     lock (_sipServiceDirector.NotifyCatalogItem)
                     {
-                        _NotifyCatalogItem = _sipServiceDirector.NotifyCatalogItem.Dequeue();
+                        if (_sipServiceDirector.NotifyCatalogItem.Count > 0)
+                        {
+                            _NotifyCatalogItem = _sipServiceDirector.NotifyCatalogItem.Dequeue();
+                        }
                     }
                 }
                 string jsonObj = JsonConvert.SerializeObject(_NotifyCatalogItem)

@@ -1,4 +1,4 @@
-﻿    <Project Sdk="Microsoft.NET.Sdk">
+    <Project Sdk="Microsoft.NET.Sdk">
 
       <ItemGroup>
         <Compile Remove="net\RTSP\RTSPClient.cs" />
@@ -21,11 +21,10 @@
         <PackageReference Include="DnsClient" Version="1.6.1" />
         <PackageReference Include="SIPSorcery.WebSocketSharp" Version="0.0.1" />
         <PackageReference Include="SIPSorceryMedia.Abstractions" Version="1.2.0" />
-        <PackageReference Include="System.Net.WebSockets.Client" Version="4.3.2" />
       </ItemGroup>
 
       <PropertyGroup>
-        <TargetFramework>netstandard2.1</TargetFramework>
+        <TargetFramework>net10.0</TargetFramework>
         <Authors>Aaron Clauson, Christophe Irles, Rafael Soares &amp; Contributors</Authors>
         <Copyright>Copyright © 2010-2022 Aaron Clauson</Copyright>
         <PackageLicenseExpression>BSD-3-Clause</PackageLicenseExpression>

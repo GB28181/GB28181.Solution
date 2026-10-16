@@ -97,8 +97,27 @@ namespace Helpers
             {
                 if (_isWorking)
                 {
-                    _loopThread.Abort();
-                    _loopThread.Join(10);
+                    // .NET Core 3.0+ 不支持 Thread.Abort：先让旧线程按标志退出，再起新线程。
+                    // （原实现直接 Abort，在当前目标框架会抛 PlatformNotSupportedException）
+                    var oldThread = _loopThread;
+                    _isWorking = false;
+                    try
+                    {
+                        _semaphore.Release();
+                    }
+                    catch (Exception)
+                    {
+                    }
+                    if (oldThread != null)
+                    {
+                        try
+                        {
+                            oldThread.Join(1000);
+                        }
+                        catch (Exception)
+                        {
+                        }
+                    }
                     _semaphore.Close();
                     _semaphore = new Semaphore(0, 1);
                     if (_timerInfo != null && _timerInfo.TimerThread != null)
@@ -107,6 +126,7 @@ namespace Helpers
                     }
                     _timerInfo = null;
                     IsRunning = false;
+                    _isWorking = true;
                     _loopThread = ThreadCall(Loop);
                     ThreadReset(this);
                 }
@@ -131,7 +151,16 @@ namespace Helpers
                     }
                     else if (!_rerun)
                     {
-                        _semaphore.WaitOne();
+                        try
+                        {
+                            _semaphore.WaitOne();
+                        }
+                        catch (ObjectDisposedException)
+                        {
+                            // Reset() 会换新信号量（并等待过旧线程）：若旧线程此刻才走到这里，
+                            // 直接退出，避免未捕获异常打崩进程
+                            break;
+                        }
                     }
                     _rerun = false;
                     IsRunning = true;
@@ -339,11 +368,17 @@ namespace Helpers
 
         public static void Stop(Thread thread)
         {
+            if (thread == null)
+            {
+                return;
+            }
+            // .NET Core 3.0+ 已移除 Thread.Abort（调用会抛 PlatformNotSupportedException），
+            // 因此这里只能等待目标线程按自身标志位退出（调用方应先置停止标志）。
             try
             {
-                thread.Abort();
+                thread.Join(1000);
             }
-            catch
+            catch (Exception)
             {
             }
         }

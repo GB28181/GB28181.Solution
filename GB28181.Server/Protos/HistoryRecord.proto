@@ -1,11 +1,18 @@
 syntax = "proto3";
 
+import "Protos/google/api/annotations.proto";
+
 option csharp_namespace = "GB28181.Service.Protos.VideoRecord";
 
 package GrpcVideoOnDemand;
 
 service VideoOnDemand {
-  rpc RecordFileQuery (RecordFileQueryRequest) returns (RecordFileQueryReply) {}
+  rpc RecordFileQuery (RecordFileQueryRequest) returns (RecordFileQueryReply) {
+    option (google.api.http) = {
+      post: "/v1/VideoOnDemand/RecordFileQuery"
+      body: "*"
+    };
+  }
 }
 
 // The request message.

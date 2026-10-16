@@ -1,0 +1,561 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GB28181 视频监控平台 · 使用手册</title>
+<meta name="description" content="GB28181 视频监控平台使用手册：部署启动、控制台操作、接口调用与常见问题排查">
+<link rel="stylesheet" href="assets/css/base.css">
+<link rel="stylesheet" href="assets/css/app.css">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <button class="nav-toggle" type="button" data-nav-toggle aria-expanded="false" aria-label="打开目录">
+      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M2 4h12M2 8h12M2 12h12" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" fill="none"/>
+      </svg>
+    </button>
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">GB</span>
+      <span class="brand-text">
+        <span class="brand-name">GB28181 视频监控平台</span>
+        <span class="brand-sub">信令接入网关 · 使用手册</span>
+      </span>
+    </div>
+    <div class="topbar-meta">
+      <span class="chip">v2.0.0</span>
+      <span class="chip">面向运维 / 集成</span>
+      <a class="chip chip--brand" href="index.html">系统说明</a>
+      <a class="chip chip--brand" href="api.html">接口接入说明</a>
+    </div>
+  </div>
+</header>
+
+<button class="scrim" type="button" data-scrim aria-label="关闭目录"></button>
+
+<div class="layout">
+
+  <!-- ================= 目录 ================= -->
+  <aside class="sidebar" data-sidebar>
+    <nav class="sidebar-inner" aria-label="手册目录">
+      <div class="toc-title">目录</div>
+      <ul class="toc-list">
+        <li class="toc-item"><a class="toc-link" href="#capability">1. 平台能做什么</a></li>
+
+        <li class="toc-item">
+          <a class="toc-link" href="#deploy">2. 部署与启动</a>
+          <ul class="toc-sub">
+            <li class="toc-item"><a class="toc-link" href="#deploy-local">2.1 本机开发运行</a></li>
+            <li class="toc-item"><a class="toc-link" href="#deploy-test">2.2 部署到测试环境</a></li>
+            <li class="toc-item"><a class="toc-link" href="#deploy-media">2.3 流媒体服务器</a></li>
+            <li class="toc-item"><a class="toc-link" href="#deploy-sip">2.4 设备接入 SIP 配置</a></li>
+          </ul>
+        </li>
+
+        <li class="toc-item">
+          <a class="toc-link" href="#console">3. 控制台使用</a>
+          <ul class="toc-sub">
+            <li class="toc-item"><a class="toc-link" href="#console-base">3.0 界面与接口设置</a></li>
+            <li class="toc-item"><a class="toc-link" href="#console-overview">3.1 平台概览</a></li>
+            <li class="toc-item"><a class="toc-link" href="#console-device">3.2 设备管理</a></li>
+            <li class="toc-item"><a class="toc-link" href="#console-live">3.3 实时预览</a></li>
+            <li class="toc-item"><a class="toc-link" href="#console-playback">3.4 录像回放</a></li>
+            <li class="toc-item"><a class="toc-link" href="#console-event">3.5 事件中心</a></li>
+            <li class="toc-item"><a class="toc-link" href="#console-media">3.6 流媒体服务器</a></li>
+            <li class="toc-item"><a class="toc-link" href="#console-wiki">3.7 文档站</a></li>
+            <li class="toc-item"><a class="toc-link" href="#console-platform">3.8 平台配置</a></li>
+          </ul>
+        </li>
+
+        <li class="toc-item">
+          <a class="toc-link" href="#api">4. 接口调用</a>
+          <ul class="toc-sub">
+            <li class="toc-item"><a class="toc-link" href="#api-rule">4.1 调用约定</a></li>
+            <li class="toc-item"><a class="toc-link" href="#api-result">4.2 返回值含义</a></li>
+          </ul>
+        </li>
+
+        <li class="toc-item"><a class="toc-link" href="#faq">5. 常见问题排查</a></li>
+        <li class="toc-item"><a class="toc-link" href="#wintool">6. 与 WinTool 的分工</a></li>
+        <li class="toc-item"><a class="toc-link" href="#security">7. 安全提示</a></li>
+      </ul>
+    </nav>
+  </aside>
+
+  <!-- ================= 正文 ================= -->
+  <main class="main">
+    <div class="content">
+
+      <section class="hero">
+        <h1 class="hero-title">使用手册</h1>
+        <p class="hero-lead">
+          面向<strong>运维与集成人员</strong>：怎么把平台跑起来、控制台每个页面怎么用、接口怎么调、
+          出问题怎么查。架构与实现细节见 <a href="index.html">系统说明</a>。
+        </p>
+        <div class="hero-meta">
+          <span class="pill pill--brand">部署启动</span>
+          <span class="pill">控制台操作</span>
+          <span class="pill">接口调用</span>
+          <span class="pill">故障排查</span>
+        </div>
+      </section>
+
+      <!-- ========== 1. 平台能做什么 ========== -->
+      <section class="section" id="capability">
+        <div class="section-head">
+          <span class="section-no">01</span>
+          <h2 class="section-title">平台能做什么</h2>
+        </div>
+        <p class="section-lead">
+          平台侧只做 <strong>SIP 信令 + 状态缓存 + Web 控制台</strong>；视频流的接收与转出交给流媒体服务器
+          （默认 ZLMediaKit）。
+        </p>
+
+        <div class="table-wrap">
+          <table class="data">
+            <thead>
+              <tr><th>能力</th><th>说明</th></tr>
+            </thead>
+            <tbody>
+              <tr><th>设备纳管</th><td>目录查询 / 订阅 / 变更通知、设备状态查询、实时在线状态（可自动轮询）</td></tr>
+              <tr><th>设备控制</th><td>设备信息查询、重启、配置查询 / 下发、布防 / 撤防、报警复位</td></tr>
+              <tr><th>实时预览</th><td>点播 / 保活 / 停止；经流媒体服务器在浏览器播放（WebRTC / HLS / FLV）</td></tr>
+              <tr><th>云台控制</th><td>方向、变倍、聚焦、光圈、预置位（查询 / 设置 / 调用 / 删除）、看守位、拉框放大缩小、关键帧</td></tr>
+              <tr><th>录像</th><td>录像文件检索、回放、暂停 / 继续 / 拖拽 / 倍速、停止、录像下载</td></tr>
+              <tr><th>事件与报警</th><td>报警订阅、事件订阅、报警上报拉取、语音广播通知与下发、移动位置订阅与上报拉取</td></tr>
+              <tr><th>流媒体服务器</th><td>多台 / 多类型（ZLMediaKit / SRS / 其它）登记、探测状态、指定当前使用</td></tr>
+              <tr><th>文档站</th><td>系统说明（<code>/wiki/index.html</code>）与本手册（<code>/wiki/manual.html</code>）</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="callout callout--info">
+          <div class="callout-title">平台不做的两件事</div>
+          <ul>
+            <li><strong>语音对讲</strong>：平台侧只有「语音广播通知」这条信令；真正的对讲需要浏览器采集麦克风并推流，属浏览器能力边界；</li>
+            <li><strong>录像落盘</strong>：预览 / 回放 / 下载都只返回媒体接收地址，收流与录制由流媒体服务器负责。</li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- ========== 2. 部署与启动 ========== -->
+      <section class="section" id="deploy">
+        <div class="section-head">
+          <span class="section-no">02</span>
+          <h2 class="section-title">部署与启动</h2>
+        </div>
+
+        <div class="block" id="deploy-local">
+          <h3 class="block-title">2.1 本机开发运行</h3>
+          <p>前置：.NET 10 SDK；平台自身 SIP 账号已在 <code>GB28181.Server/Config/gb28181.xml</code> 中配置。</p>
+          <pre><code># 在仓库根目录执行
+dotnet run --project GB28181.Solution/GB28181.Server/GB28181.Server.csproj</code></pre>
+
+          <div class="table-wrap">
+            <table class="data">
+              <thead>
+                <tr><th>用途</th><th>地址</th></tr>
+              </thead>
+              <tbody>
+                <tr><th>Web 控制台</th><td><code>http://&lt;本机IP&gt;:82/</code>（等价于 <code>/main.html</code>）</td></tr>
+                <tr><th>平台 REST 接口</th><td><code>http://&lt;本机IP&gt;:82/v1/{Service}/{Method}</code>（与控制台<strong>同源</strong>）</td></tr>
+                <tr><th>接口文档（Swagger）</th><td><code>http://&lt;本机IP&gt;:82/swagger</code></td></tr>
+                <tr><th>SIP 信令</th><td>UDP <strong>5061</strong>（设备注册 / 上报目标端口，取自 <code>gb28181.xml</code> 的 <code>LocalPort</code>）</td></tr>
+                <tr><th>HTTPS（备用）</th><td><code>https://localhost:8080</code></td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="callout callout--warn">
+            <div class="callout-title">启动常见问题</div>
+            <ul>
+              <li>日志出现 <code>SIPUDPChannel Initialise ... 每个套接字地址只允许使用一次</code> → <strong>5061 已被占用</strong>（另一个实例或其它程序），先停掉再启动；</li>
+              <li>页面能打开但接口报 404 → 检查控制台「接口设置」里的前缀，直连服务端时应为 <code>/v1</code>。</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="block" id="deploy-test">
+          <h3 class="block-title">2.2 部署到测试环境（Docker）</h3>
+          <pre><code># 仓库根目录执行；默认部署到 root@192.168.197.31
+powershell -NoProfile -ExecutionPolicy Bypass -File GB28181.WebAdmin\deploy\deploy.ps1
+# 可选参数：-Target root@192.168.197.31 -RemoteDir /opt/gb28181-test -HttpPort 60500</code></pre>
+
+          <div class="table-wrap">
+            <table class="data">
+              <thead>
+                <tr><th>项</th><th>值</th></tr>
+              </thead>
+              <tbody>
+                <tr><th>控制台 / 接口</th><td><code>http://192.168.197.31:60500/</code>（<strong>同源</strong>，没有 nginx 与 <code>/api/gb</code> 代理）</td></tr>
+                <tr><th>远端目录</th><td><code>/opt/gb28181-test</code>（只在该目录内操作，compose 项目名 <code>gb28181test</code>）</td></tr>
+                <tr><th>附带</th><td>GB28181 设备模拟器（用于开箱验证目录 / 预览链路）</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="block" id="deploy-media">
+          <h3 class="block-title">2.3 流媒体服务器（能不能看到画面的前提）</h3>
+          <p>
+            设备把 PS/RTP 流发到「媒体 IP:端口」，由流媒体服务器收流并转出 WebRTC / FLV / HLS 给浏览器。
+            平台默认按 <strong>ZLMediaKit</strong> 配置。
+          </p>
+          <ul>
+            <li>服务端配置文件：<code>GB28181.Server/Config/mediaServers.json</code>（首次运行自动生成 <code>zlm-local</code> 与 <code>srs-local</code> 两条默认配置）；</li>
+            <li>控制台维护入口：<strong>系统设置 → 流媒体服务器</strong>（见 3.6）；</li>
+            <li>前端默认值：<code>wwwroot/config/appsettings.js</code> 的 <code>media</code>（收流地址，默认 <code>192.168.197.31:9000</code>）与 <code>zlm</code>（播放基址、应用名 <code>rtp</code>、<code>ssrc</code>）。</li>
+          </ul>
+
+          <div class="callout callout--info">
+            <div class="callout-title">SSRC 与流名</div>
+            <p>
+              ZLM 用 SSRC 的十六进制作为流名，故 <code>streamId = ssrc.toString(16)</code> 大写补足 8 位
+              （例如 <code>100000001</code> → <code>05F5E101</code>）。播放地址形如
+              <code>http://&lt;zlm&gt;/rtp/05F5E101.live.flv</code>；WebRTC 走
+              <code>/index/api/webrtc?app=rtp&amp;stream=05F5E101</code>。
+            </p>
+          </div>
+        </div>
+
+        <div class="block" id="deploy-sip">
+          <h3 class="block-title">2.4 设备 / 下级平台接入 SIP 配置</h3>
+          <p>
+            设备（摄像机、NVR、下级平台）通过 <strong>SIP 注册</strong>接入本平台：平台监听 UDP <code>5061</code>，
+            设备以自身编码向平台登记，登记成功后平台才能对它下发目录查询、点播、云台等指令。
+            这一步要<strong>两边都配</strong>：平台侧在服务端 <code>Config/gb28181.xml</code>（推荐用控制台
+            <strong>系统设置 → 平台配置</strong>，见 3.8），设备侧在它自己的「平台接入」页面。
+          </p>
+
+          <p><strong>① 平台侧：<code>GB28181.Server/Config/gb28181.xml</code></strong>（发布后位于程序同目录的 <code>Config/</code> 下）</p>
+          <div class="table-wrap">
+            <table class="data">
+              <thead>
+              <tr><th class="nowrap">字段</th><th class="nowrap">示例</th><th>说明</th></tr>
+              </thead>
+              <tbody>
+                <tr><td class="mono">LocalID</td><td class="mono">34020000002000000001</td><td>平台 SIP 编码（20 位）。设备侧「SIP 服务器 ID / 平台 ID」必须与它一致</td></tr>
+                <tr><td class="mono">LocalIP</td><td class="mono">192.168.197.33</td><td>平台对外 IP，<strong>必须是设备能访问到的地址</strong>，不能填 <code>127.0.0.1</code></td></tr>
+                <tr><td class="mono">LocalPort</td><td class="mono">5061</td><td>SIP 信令端口（UDP），设备注册的目的端口</td></tr>
+                <tr><td class="mono">RemotePort</td><td class="mono">5060</td><td>默认对端端口；当前无级联场景消费，按默认即可</td></tr>
+                <tr><td class="mono">Authentication</td><td class="mono">false</td><td>是否要求注册鉴权；<code>false</code> 时设备侧用户名密码随意填</td></tr>
+                <tr><td class="mono">SIPUsername / SIPPassword</td><td class="mono">admin / 123456</td><td>仅 <code>Authentication=true</code> 时参与校验</td></tr>
+                <tr><td class="mono">MsgProtocol / StreamProtocol</td><td class="mono">UDP</td><td>信令 / 媒体传输协议，要与设备侧选择一致</td></tr>
+                <tr><td class="mono">MsgEncode</td><td class="mono">GB2312</td><td>报文编码；设备只认 GB2312 时保持默认</td></tr>
+                <tr><td class="mono">KeepaliveInterval / KeepaliveNumber</td><td class="mono">5000 / 3</td><td>心跳间隔（毫秒）与允许缺失次数，用于判离线</td></tr>
+                <tr><td class="mono">MediaIP / MediaPort</td><td class="mono">47.115.1.118 / 9000</td><td>媒体接收地址（回放的 SDP 连接地址取这里）；通常填<strong>流媒体服务器</strong>的地址</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="callout callout--warn">
+            <div class="callout-title">改完必须重启服务端</div>
+            <p>
+              该文件按 <code>reloadOnChange</code> 加载，但 SIP 通道在<strong>启动时</strong>绑定 UDP <code>5061</code>，
+              改 <code>LocalIP</code> / <code>LocalPort</code> 后热加载不会重建 socket，必须重启进程
+              （控制台保存后也会提示这一点，并给出备份文件名）。
+              另外同一台机器只能有一个实例监听 5061，第二个实例会报「每个套接字地址只允许使用一次」。
+            </p>
+          </div>
+
+          <p><strong>② 设备 / 下级平台侧</strong>（各厂商界面叫法不同，按下列对应填写；控制台「平台配置」页底部有一张随输入联动的同一张表）</p>
+          <div class="table-wrap">
+            <table class="data">
+              <thead>
+              <tr><th class="nowrap">设备界面常见叫法</th><th>填什么</th></tr>
+              </thead>
+              <tbody>
+                <tr><td>SIP 服务器 ID / 平台 ID / 平台编码</td><td>平台的 <code>LocalID</code>，例如 <code>34020000002000000001</code></td></tr>
+                <tr><td>SIP 服务器域 / SIP 域 / Realm</td><td><code>LocalID</code> 的前 10 位，例如 <code>3402000000</code></td></tr>
+                <tr><td>SIP 服务器地址</td><td>平台的 <code>LocalIP</code>（本机局域网 IP），不是 <code>127.0.0.1</code></td></tr>
+                <tr><td>SIP 服务器端口</td><td><code>5061</code></td></tr>
+                <tr><td>设备 SIP ID / 设备编码 / 本地 SIP 编号</td><td>设备自身 20 位编码，与平台 <code>LocalID</code> 不能相同，例如 <code>34020000001320000001</code></td></tr>
+                <tr><td>注册用户名 / 密码</td><td><code>Authentication=false</code> 时随意填或留空</td></tr>
+                <tr><td>传输协议 / 注册协议</td><td>UDP（与 <code>MsgProtocol</code> 一致）</td></tr>
+                <tr><td>注册有效期 / 心跳周期 / 心跳次数</td><td>建议 <code>3600</code> 秒 / <code>60</code> 秒 / <code>3</code> 次</td></tr>
+                <tr><td>字符集 / 编码</td><td>设备可选时选 GB2312，与 <code>MsgEncode</code> 一致</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="callout callout--info">
+            <div class="callout-title">20 位编码的构成</div>
+            <p>
+              前 10 位是 SIP 域（行政区划 + 行业编码），后 10 位是「3 位类型 + 7 位序号」：
+              类型 <code>200</code> 表示平台（如 <code>34020000002000000001</code>），
+              类型 <code>132</code> 表示网络摄像机（如 <code>34020000001320000001</code>）。
+              平台与被管设备的 SIP 域应保持一致。完整规则见 GB/T 28181-2016 附录 D
+              （仓库 <code>docs/</code> 下有标准 PDF）。
+            </p>
+          </div>
+
+          <p><strong>③ 怎么确认接进来了</strong></p>
+          <ul>
+            <li>服务端日志出现该设备的 <code>REGISTER</code>（含编码与有效期），无 401 / 超时；</li>
+            <li>控制台 <strong>设备管理 → 查询目录</strong>能列出通道（编码 / 名称 / 厂商 / 在线状态）；</li>
+            <li><strong>状态查询</strong>返回在线，或勾选「自动刷新状态」后持续在线；</li>
+            <li>之后即可对它做点播 / 回放 / 云台 / 设备控制（见第 3 章）。</li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- ========== 3. 控制台使用 ========== -->
+      <section class="section" id="console">
+        <div class="section-head">
+          <span class="section-no">03</span>
+          <h2 class="section-title">控制台使用</h2>
+        </div>
+
+        <div class="block" id="console-base">
+          <h3 class="block-title">3.0 界面与「接口设置」</h3>
+          <ul>
+            <li>左侧菜单：
+              <ul>
+                <li><strong>监控中心</strong>：平台概览、设备管理、实时预览、录像回放、事件中心</li>
+                <li><strong>系统设置</strong>：平台配置、流媒体服务器</li>
+                <li><strong>帮助文档</strong>：系统说明、使用手册（本页）、接口接入说明</li>
+              </ul>
+            </li>
+            <li>顶部右侧显示<strong>接口连通性</strong>（用 <code>VideoSession/KeepAlive</code> 做探针，无副作用）；</li>
+            <li>侧栏 <strong>「接口设置」</strong> 可临时覆盖接口前缀（存浏览器 <code>localStorage: gb_api_prefix_v1</code>，清空即恢复默认 <code>/v1</code>），用于切换环境；保存后自动刷新页面。</li>
+          </ul>
+        </div>
+
+        <div class="block" id="console-overview">
+          <h3 class="block-title">3.1 平台概览</h3>
+          <p>显示当前接口前缀与连通性检测结果，用于确认「控制台 ↔ 服务端」链路是否正常。接口异常时优先按 2.1 排查端口与前缀。</p>
+        </div>
+
+        <div class="block" id="console-device">
+          <h3 class="block-title">3.2 设备管理</h3>
+          <ol>
+            <li>填入<strong>设备/平台编码</strong>（默认已填模拟设备编码，便于开箱验证）；</li>
+            <li>依次可用：<strong>查询目录</strong> → <strong>订阅目录</strong>（设备目录变化会推送）→ <strong>拉取目录通知</strong>；</li>
+            <li>目录列表按通道展示（编码 / 名称 / 厂商 / 型号 / 状态），每行可一键 <strong>预览 / 回放 / 状态 / 信息</strong>；</li>
+            <li><strong>设备控制</strong>卡：设备信息查询、布防、撤防、报警复位、重启设备；配置查询（选类型，设备异步响应，服务端最多等 10 秒）；配置下发（名称 / 注册有效期 / 心跳周期 / 心跳次数）；</li>
+            <li>勾选<strong>自动刷新状态</strong>后按 <code>pollIntervalMs</code>（默认 10 秒）轮询在线状态。</li>
+          </ol>
+        </div>
+
+        <div class="block" id="console-live">
+          <h3 class="block-title">3.3 实时预览</h3>
+          <ol>
+            <li>填设备编码 + 媒体地址 + 端口 → <strong>开始预览</strong>（平台下发 INVITE，并通过 SDP 告知设备往哪发流）；</li>
+            <li>会话信息会显示本次会话的媒体 IP / 端口 / CSeq / 会话 ID / SSRC；</li>
+            <li>在「播放地址」填入<strong>流媒体服务器</strong>转出的地址（ZLM 默认：WebRTC
+              <code>/index/api/webrtc?app=rtp&amp;stream=&lt;十六进制SSRC&gt;</code>，或 FLV
+              <code>/rtp/&lt;十六进制SSRC&gt;.live.flv</code>）→ 点<strong>播放</strong>；</li>
+            <li><strong>云台</strong>：九宫格方向键 + 速度；「云台扩展」卡还提供预置位（设置 / 调用 / 删除 / 查询 + 下拉选择）、变倍 ±、聚焦 ±、光圈开 / 关、关键帧、看守位开 / 关，以及拉框（中心 X / Y + 长度 / 宽度 → 放大 / 缩小）；</li>
+            <li>预览期间平台按 <code>KeepAlive</code> 保活，<strong>停止预览</strong>会下发 BYE 结束会话。</li>
+          </ol>
+          <div class="callout callout--warn">
+            <div class="callout-title">有媒体地址但没画面</div>
+            <p>
+              先到「流媒体服务器」页探测是否在线，再确认设备是否真的往 <code>media.ipaddr:port</code> 发了流，
+              最后核对播放地址里的<strong>流名</strong>与 SSRC 是否一致。
+            </p>
+          </div>
+        </div>
+
+        <div class="block" id="console-playback">
+          <h3 class="block-title">3.4 录像回放</h3>
+          <ol>
+            <li>填设备编码 + 起止时间 → <strong>检索录像</strong>（返回录像文件列表：名称 / 路径 / 起止时间 / 类型）；</li>
+            <li>每行可 <strong>回放</strong> 或 <strong>下载</strong>；也可在「录像下载」卡中单独发起；</li>
+            <li>回放控制：暂停 / 继续 / 倍速（选择后点「应用」）/ 跳转到指定时间 / 停止回放；回放画面同样通过流媒体服务器的播放地址播放；</li>
+            <li>下载会话与回放会话<strong>相互独立</strong>：下载倍速只作用于下载会话，「停止下载」只结束下载（会话类型 2）。</li>
+          </ol>
+        </div>
+
+        <div class="block" id="console-event">
+          <h3 class="block-title">3.5 事件中心</h3>
+          <p>分两类操作：</p>
+          <ul>
+            <li><strong>订阅类</strong>（告诉设备往哪上报）：报警订阅、事件订阅、移动位置订阅（可填上报周期秒数）、取消位置订阅、语音广播下发；</li>
+            <li><strong>拉取类</strong>（平台按"每次一条"取走，避免丢失）：报警上报、语音广播通知、移动位置上报——表格记录设备编码 / 时间 / 报警类型 / 经纬度等；</li>
+            <li>顶部统计显示各类<strong>待处理条数</strong>（内存队列，上限 200 条，超出丢最旧，<strong>服务重启即清空</strong>）。</li>
+          </ul>
+          <div class="callout callout--info">
+            <div class="callout-title">演示顺序</div>
+            <p>先点订阅 → 触发设备（或模拟器）上报 → 再点拉取。只点拉取不会凭空出现数据。</p>
+          </div>
+        </div>
+
+        <div class="block" id="console-media">
+          <h3 class="block-title">3.6 流媒体服务器（系统设置）</h3>
+          <ul>
+            <li><strong>新增服务器 / 全部探测 / 刷新列表</strong>；列表显示名称、类型、在线状态、版本、流数、客户端数、探测耗时、是否"当前使用"；</li>
+            <li>表单字段：类型（ZLMediaKit / SRS / 其它）、名称、API 基址、Secret、应用名、媒体 IP、RTP 端口、播放基址、备注、是否设为当前使用；</li>
+            <li>保存后写入服务端 <code>Config/mediaServers.json</code>；「设为当前使用」决定新建点播时使用的媒体服务器；</li>
+            <li>页面下方给出该类型平台的简介、开源地址与文档链接，以及按当前配置推导出的<strong>播放地址示例</strong>。</li>
+          </ul>
+        </div>
+
+        <div class="block" id="console-wiki">
+          <h3 class="block-title">3.7 文档站</h3>
+          <p>
+            左侧菜单「帮助文档」下有三份文档，也可以直接访问：
+            <strong>系统说明</strong>（<code>/wiki/index.html</code>，架构与接口清单）、
+            本手册（<code>/wiki/manual.html</code>）、
+            <strong>接口接入说明</strong>（<code>/wiki/api.html</code>，REST 调用约定与错误码）。
+          </p>
+        </div>
+
+        <div class="block" id="console-platform">
+          <h3 class="block-title">3.8 平台配置（系统设置）</h3>
+          <p>
+            读写服务端 <code>Config/gb28181.xml</code>，即<strong>本平台作为 SIP 服务端的接入参数</strong>
+            （<code>LocalID</code> / <code>LocalIP</code> / <code>LocalPort</code> / 媒体接收地址 / 心跳 / 编码等）；
+            这些参数与设备侧怎么对应，见 <a href="#deploy-sip">2.4</a>。
+          </p>
+          <ul>
+            <li>顶部显示<strong>配置文件路径</strong>；底部是一张<strong>随输入实时联动</strong>的「设备侧怎么填」对照表，可直接照抄给现场；</li>
+            <li><strong>保存</strong>会先备份（<code>gb28181.xml.yyyyMMddHHmmss.bak</code>）再写回，成功后提示需要重启；</li>
+            <li>若配置文件比进程启动时间新，页面顶部会显示「有改动尚未生效」横幅；</li>
+            <li>保存<strong>不等于生效</strong>：SIP 通道在服务端启动时绑定 UDP 端口，必须重启服务端；</li>
+            <li>平台编码必须是 20 位数字，端口 / 心跳越界会被服务端拒绝；<code>LocalIP</code> 填 <code>127.0.0.1</code> 时页面会提示「设备将无法注册上来」。</li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- ========== 4. 接口调用 ========== -->
+      <section class="section" id="api">
+        <div class="section-head">
+          <span class="section-no">04</span>
+          <h2 class="section-title">接口调用</h2>
+        </div>
+
+        <div class="block" id="api-rule">
+          <h3 class="block-title">4.1 调用约定</h3>
+          <ul>
+            <li>方式：<code>POST {前缀}/{Service}/{Method}</code>，<code>Content-Type: application/json</code>；返回 JSON；缺省前缀 <code>/v1</code>；</li>
+            <li>全部接口由 gRPC-HTTP 转码生成，<strong>Swagger 可在线试调</strong>：<code>http://&lt;主机&gt;:&lt;端口&gt;/swagger</code>；</li>
+            <li>分 8 组共 <strong>40 个方法</strong>：<code>VideoSession</code>(6)、<code>PtzControl</code>(6)、<code>MediaServer</code>(7)、<code>DeviceCatalog</code>(3)、<code>DeviceFeature</code>(8)、<code>DeviceEvent</code>(7)、<code>VideoOnDemand</code>(1)、<code>PlatformConfig</code>(2)（清单见系统说明第 6 节与<a href="api.html">接口接入说明</a>）。</li>
+          </ul>
+          <pre><code># 查询设备目录
+curl -X POST http://192.168.197.31:60500/v1/DeviceCatalog/DeviceCatalogQuery \
+     -H "Content-Type: application/json" \
+     -d '{"deviceid":"34020000001320000001"}'
+
+# 云台向上（命令名与参数见 Swagger 说明）
+curl -X POST http://192.168.197.31:60500/v1/PtzControl/PtzCommand \
+     -H "Content-Type: application/json" \
+     -d '{"deviceid":"34020000001320000001","command":"PtzUp","speed":60}'</code></pre>
+        </div>
+
+        <div class="block" id="api-result">
+          <h3 class="block-title">4.2 返回值含义</h3>
+          <div class="table-wrap">
+            <table class="data">
+              <thead>
+                <tr><th>返回</th><th>含义</th><th>处理</th></tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><code>{"success":false,"message":"设备未注册或不可寻址: xxx"}</code></td>
+                  <td>该编码的设备不在平台注册缓存里</td>
+                  <td>等设备注册（或先查询目录），确认编码正确</td>
+                </tr>
+                <tr>
+                  <td><code>{"status":{"code":404,"msg":"等待设备返回…超时"}}</code> 之类</td>
+                  <td>信令已发出，设备未在 10 秒内响应</td>
+                  <td>检查设备在线、网络与 SIP 日志</td>
+                </tr>
+                <tr>
+                  <td><code>{"hasAlarm":false,"pending":0}</code> / <code>hasItem:false</code></td>
+                  <td>拉取类接口队列为空</td>
+                  <td>先做订阅并触发上报</td>
+                </tr>
+                <tr>
+                  <td>HTTP 400 <code>Unable to resolve descriptor</code></td>
+                  <td>请求里用了枚举名（转码器不支持）</td>
+                  <td>该字段改用字符串（例如云台 <code>command</code>）</td>
+                </tr>
+                <tr>
+                  <td>HTTP 404</td>
+                  <td>路径 / 前缀不对</td>
+                  <td>核对该方法名与前缀（默认 <code>/v1</code>）</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ========== 5. 常见问题排查 ========== -->
+      <section class="section" id="faq">
+        <div class="section-head">
+          <span class="section-no">05</span>
+          <h2 class="section-title">常见问题排查</h2>
+        </div>
+
+        <div class="table-wrap">
+          <table class="data">
+            <thead>
+              <tr><th>现象</th><th>可能原因</th><th>处理</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>顶部显示"接口不可达"</td><td>服务端没起、端口不对、前缀被改错</td><td>启动服务；点「接口设置」恢复默认 <code>/v1</code></td></tr>
+              <tr><td>目录查询为空</td><td>设备未注册成功；编码不对；SIP 端口被占用</td><td>看服务端日志里是否有 REGISTER；确认 5061 未被占用</td></tr>
+              <tr><td>设备操作都提示未注册</td><td>用的编码不是已注册通道</td><td>先在设备管理里查询目录，用列表里的通道编码</td></tr>
+              <tr><td>预览有媒体地址但黑屏</td><td>流媒体服务器未运行 / 设备没发流 / 流名与 SSRC 不一致</td><td>到「流媒体服务器」页探测；核对 SSRC 十六进制流名；看 ZLM 日志</td></tr>
+              <tr><td>事件中心一直拉不到数据</td><td>未订阅；设备未上报；上报被其它端先取走；队列已满</td><td>先订阅；确认设备行为；必要时先取空队列</td></tr>
+              <tr><td>改了 <code>mediaServers.json</code> 不生效</td><td>该文件由服务端读取 / 另有"当前使用"项</td><td>优先在控制台页面改；确认「当前使用」标记</td></tr>
+              <tr><td>SIP 日志报端口重复绑定</td><td>5061 被占用或多个实例</td><td>只保留一个实例</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- ========== 6. 与 WinTool 的分工 ========== -->
+      <section class="section" id="wintool">
+        <div class="section-head">
+          <span class="section-no">06</span>
+          <h2 class="section-title">与 WinTool 的分工</h2>
+        </div>
+
+        <div class="table-wrap">
+          <table class="data">
+            <thead>
+              <tr><th>场景</th><th>用哪个</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>设备纳管、预览、回放、云台、事件、流媒体配置</td><td><strong>Web 控制台</strong></td></tr>
+              <tr><td>本机摄像头采集并推流、桌面本地播放、本机音频采集播放</td><td><strong>WinTool</strong>（桌面客户端，保留）</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>WinTool 的平台侧功能已全部 Web 化；它现在只作为本地采集 / 推流客户端使用。</p>
+      </section>
+
+      <!-- ========== 7. 安全提示 ========== -->
+      <section class="section" id="security">
+        <div class="section-head">
+          <span class="section-no">07</span>
+          <h2 class="section-title">安全提示</h2>
+        </div>
+        <div class="callout callout--warn">
+          <div class="callout-title">当前未启用鉴权</div>
+          <p>
+            服务端 <code>Authentication=false</code>，控制台与接口均无登录，<strong>请勿直接暴露到公网</strong>；
+            对外提供前需先补鉴权（见系统说明第 8、9 节）。
+          </p>
+        </div>
+      </section>
+
+    </div>
+  </main>
+</div>
+
+<footer class="footer">
+  <div class="footer-inner">
+    <span>GB28181 视频监控平台 · 使用手册</span>
+    <span>v2.0.0（2026-10-17）　·　配套：<a href="index.html">系统说明</a></span>
+  </div>
+</footer>
+
+<script src="assets/js/app.js"></script>
+</body>
+</html>

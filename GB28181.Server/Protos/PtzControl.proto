@@ -16,7 +16,47 @@ service PtzControl {
   // 添加webapi 设置，需调用上面引用的google api实现（google.api.http），本例谓词选用post（后面是url)，body设置通配符，所以可以接收传入的参数
  // gb28181.server  iis express 跑起来后接口post地址:http://localhost:60500/v1/PtzControl/PtzDirect  参数json如:{"xyz":{"X":0,"Y":4,"Z":0},"speed":3,"deviceid":"78978201001320000025"}
     option (google.api.http) = {
-      get: "/v1/PtzControl/PtzDirect"
+      post: "/v1/PtzControl/PtzDirect"
+      body: "*"
+    };
+  }
+
+  // 云台命令：方向 / 变倍 / 聚焦 / 光圈 / 预置位设置调用删除 / 停止
+  rpc PtzCommand (PtzCommandRequest) returns (PtzCommandReply) {
+    option (google.api.http) = {
+      post: "/v1/PtzControl/PtzCommand"
+      body: "*"
+    };
+  }
+
+  // 预置位查询（设备异步上报，接口内等待结果后返回）
+  rpc PresetQuery (PresetQueryRequest) returns (PresetQueryReply) {
+    option (google.api.http) = {
+      post: "/v1/PtzControl/PresetQuery"
+      body: "*"
+    };
+  }
+
+  // 看守位开 / 关
+  rpc HomePosition (HomePositionRequest) returns (PtzCommandReply) {
+    option (google.api.http) = {
+      post: "/v1/PtzControl/HomePosition"
+      body: "*"
+    };
+  }
+
+  // 拉框放大 / 缩小
+  rpc DragZoom (DragZoomRequest) returns (PtzCommandReply) {
+    option (google.api.http) = {
+      post: "/v1/PtzControl/DragZoom"
+      body: "*"
+    };
+  }
+
+  // 关键帧请求
+  rpc KeyFrame (KeyFrameRequest) returns (PtzCommandReply) {
+    option (google.api.http) = {
+      post: "/v1/PtzControl/KeyFrame"
       body: "*"
     };
   }
@@ -40,4 +80,66 @@ message PtzXYZ {
 	int32 X = 1;//左右
 	int32 Y = 2;//上下
 	int32 Z = 3;//变倍+-
+}
+
+// 云台命令类型，取值与后端 PTZCommand 枚举一一对应（本文件仅作取值说明，
+// 请求字段使用 string 而非 enum：当前 GrpcHttpApi 转码器无法按枚举名解析
+// 本服务的枚举描述符，传枚举名会直接 400，故改用字符串由服务端自行映射）
+//   Stop / Up / UpLeft / UpRight / Down / DownLeft / DownRight / Left / Right
+//   FocusNear(Focus+) / FocusFar(Focus-) / ZoomIn / ZoomOut / IrisOpen / IrisClose
+//   SetPreset / GetPreset / RemovePreset
+
+// 云台命令请求
+message PtzCommandRequest {
+  string deviceid = 1;        // 设备通道ID
+  string command = 2;         // 命令类型，见上方取值说明（大小写不敏感，可省略 Ptz 前缀）
+  int32 speed = 3;            // 速度，方向类命令默认 3（后端会 ×50）
+  int32 preset = 4;           // 预置位编号，仅设置/调用/删除预置位时使用
+}
+
+// 云台命令响应
+message PtzCommandReply {
+  bool success = 1;
+  string message = 2;
+}
+
+// 预置位查询请求
+message PresetQueryRequest {
+  string deviceid = 1;
+}
+
+// 预置位查询响应
+message PresetQueryReply {
+  bool success = 1;
+  string message = 2;
+  repeated PresetItem presets = 3;
+}
+
+// 预置位信息
+message PresetItem {
+  string preset_id = 1;
+  string preset_name = 2;
+}
+
+// 看守位请求
+message HomePositionRequest {
+  string deviceid = 1;
+  bool enabled = 2;   // true=开，false=关
+}
+
+// 拉框放大/缩小请求
+message DragZoomRequest {
+  string deviceid = 1;
+  bool zoom_in = 2;   // true=拉框放大，false=拉框缩小
+  int32 length = 3;
+  int32 width = 4;
+  int32 mid_point_x = 5;
+  int32 mid_point_y = 6;
+  int32 length_x = 7;
+  int32 length_y = 8;
+}
+
+// 关键帧请求
+message KeyFrameRequest {
+  string deviceid = 1;
 }

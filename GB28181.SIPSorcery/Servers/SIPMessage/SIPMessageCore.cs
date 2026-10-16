@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
@@ -158,6 +158,11 @@ namespace GB28181.Servers.SIPMessages
         /// 预置位查询接收
         /// </summary>
         public event Action<SIPEndPoint, PresetInfo> OnPresetQueryReceived;
+
+        /// <summary>
+        /// 移动设备位置数据上报接收
+        /// </summary>
+        public event Action<SIPEndPoint, MobilePositionNotify> OnMobilePositionReceived;
 
         #endregion
 
@@ -863,6 +868,13 @@ namespace GB28181.Servers.SIPMessages
             {
                 OnAlarmReceived?.Invoke(alarm);
             }
+
+            //移动设备位置数据通知（GB28181 中设备用 MESSAGE 承载 <Notify><CmdType>MobilePosition</CmdType>）
+            MobilePositionNotify mobilePosition = MobilePositionNotify.Instance.Read(request.Body);
+            if (mobilePosition != null && mobilePosition.CmdType == CommandType.MobilePosition)
+            {
+                OnMobilePositionReceived?.Invoke(remoteEP, mobilePosition);
+            }
         }
 
         /// <summary>
@@ -882,11 +894,17 @@ namespace GB28181.Servers.SIPMessages
             }
 
             //语音广播通知
-            //移动设备位置数据通知
             VoiceBroadcastNotify voice = VoiceBroadcastNotify.Instance.Read(request.Body);
             if (voice != null && voice.CmdType == CommandType.Broadcast)    //语音广播
             {
                 OnVoiceBroadcaseReceived?.Invoke(voice);
+            }
+
+            //移动设备位置数据通知（CmdType = MobilePosition，设备按订阅周期上报）
+            MobilePositionNotify position = MobilePositionNotify.Instance.Read(request.Body);
+            if (position != null && position.CmdType == CommandType.MobilePosition)
+            {
+                OnMobilePositionReceived?.Invoke(remoteEP, position);
             }
 
 
@@ -1060,19 +1078,68 @@ namespace GB28181.Servers.SIPMessages
             {
                 //SIPResponse response = new SIPResponse(responseCode, reasonPhrase, localSIPEndPoint);
                 var response = new SIPResponse(responseCode, reasonPhrase);
-                SIPSchemesEnum sipScheme = (localSIPEndPoint.Protocol == SIPProtocolsEnum.tls) ? SIPSchemesEnum.sips : SIPSchemesEnum.sip;
-                SIPFromHeader from = request.Header.From;
-                from.FromTag = request.Header.From.FromTag;
-                SIPToHeader to = request.Header.To;
-                response.Header = new SIPHeader(from, to, request.Header.CSeq, request.Header.CallId)
+
+                // 入参可能为 null：响应生成失败会导致入站消息体永远不会被解析，
+                // 因此这里全部做兜底并打印告警，便于定位到底哪个成员为空。
+                if (localSIPEndPoint == null)
                 {
-                    CSeqMethod = request.Header.CSeqMethod,
-                    Vias = request.Header.Vias,
+                    logger.Warn("GetResponse: localSIPEndPoint 为空，回退使用 remoteEndPoint");
+                    localSIPEndPoint = remoteEndPoint;
+                }
+                SIPSchemesEnum sipScheme = (localSIPEndPoint.Protocol == SIPProtocolsEnum.tls) ? SIPSchemesEnum.sips : SIPSchemesEnum.sip;
+
+                SIPFromHeader from;
+                SIPToHeader to;
+                int reqCSeq;
+                string reqCallId;
+                SIPMethodsEnum reqCSeqMethod;
+                SIPViaSet reqVias;
+
+                if (request.Header == null)
+                {
+                    logger.Warn("GetResponse: request.Header 为空，使用兜底头构造响应（method=" + request.Method + "，uri=" + request.URI + "）");
+                    from = new SIPFromHeader(null, new SIPURI(sipScheme, localSIPEndPoint), CallProperties.CreateNewTag());
+                    to = new SIPToHeader(null, new SIPURI(sipScheme, localSIPEndPoint), null);
+                    reqCSeq = 1;
+                    reqCallId = CallProperties.CreateNewCallId();
+                    reqCSeqMethod = request.Method;
+                    reqVias = new SIPViaSet();
+                }
+                else
+                {
+                    from = request.Header.From;
+                    if (from == null)
+                    {
+                        logger.Warn("GetResponse: request.Header.From 为空，使用兜底 From");
+                        from = new SIPFromHeader(null, new SIPURI(sipScheme, localSIPEndPoint), CallProperties.CreateNewTag());
+                    }
+                    else if (from.FromTag == null)
+                    {
+                        from.FromTag = CallProperties.CreateNewTag();
+                    }
+
+                    to = request.Header.To;
+                    if (to == null)
+                    {
+                        logger.Warn("GetResponse: request.Header.To 为空，使用兜底 To");
+                        to = new SIPToHeader(null, new SIPURI(sipScheme, localSIPEndPoint), null);
+                    }
+
+                    reqCSeq = request.Header.CSeq;
+                    reqCallId = string.IsNullOrEmpty(request.Header.CallId) ? CallProperties.CreateNewCallId() : request.Header.CallId;
+                    reqCSeqMethod = request.Header.CSeqMethod;
+                    reqVias = request.Header.Vias ?? new SIPViaSet();
+                }
+
+                response.Header = new SIPHeader(from, to, reqCSeq, reqCallId)
+                {
+                    CSeqMethod = reqCSeqMethod,
+                    Vias = reqVias,
                     UserAgent = GBSIPConstants.SIP_USERAGENT_STRING,
-                    CSeq = request.Header.CSeq
+                    CSeq = reqCSeq
                 };
 
-                if (response.Header.To.ToTag == null || request.Header.To.ToTag.Trim().Length == 0)
+                if (response.Header.To.ToTag == null || response.Header.To.ToTag.Trim().Length == 0)
                 {
                     response.Header.To.ToTag = CallProperties.CreateNewTag();
                 }
@@ -1081,7 +1148,7 @@ namespace GB28181.Servers.SIPMessages
             }
             catch (Exception excp)
             {
-                logger.Error("Exception SIPTransport GetResponse. " + excp.Message);
+                logger.Error("Exception SIPTransport GetResponse. " + excp.Message + " | stack: " + excp.StackTrace);
                 throw;
             }
         }
@@ -1194,7 +1261,16 @@ namespace GB28181.Servers.SIPMessages
         /// <param name="deviceId">目的设备编码</param>
         public void DeviceCatalogSubscribe(SIPEndPoint remoteEP, string remoteID)
         {
-            SIPRequest catalogReq = SubscribeCatalog(remoteEP, remoteID);
+            DeviceCatalogSubscribe(remoteEP, remoteID, 60000);
+        }
+
+        /// <summary>
+        /// 目录订阅 / 退订
+        /// </summary>
+        /// <param name="expires">订阅有效期（秒）；传 0 表示退订（RFC3265）</param>
+        public void DeviceCatalogSubscribe(SIPEndPoint remoteEP, string remoteID, int expires)
+        {
+            SIPRequest catalogReq = SubscribeCatalog(remoteEP, remoteID, expires);
             CatalogQuery catalog = new CatalogQuery()
             {
                 CommandType = CommandType.Catalog,
@@ -1212,8 +1288,9 @@ namespace GB28181.Servers.SIPMessages
         /// <summary>
         /// 目录订阅请求
         /// </summary>
+        /// <param name="expires">订阅有效期（秒）；传 0 表示退订</param>
         /// <returns></returns>
-        private SIPRequest SubscribeCatalog(SIPEndPoint remoteEndPoint, string remoteSIPId)
+        private SIPRequest SubscribeCatalog(SIPEndPoint remoteEndPoint, string remoteSIPId, int expires = 60000)
         {
             string fromTag = CallProperties.CreateNewTag();
             int cSeq = CallHelpers.CreateNewCSeq();
@@ -1234,7 +1311,7 @@ namespace GB28181.Servers.SIPMessages
             catalogReq.Header.To = to;
             catalogReq.Header.UserAgent = GBSIPConstants.SIP_USERAGENT_STRING;
             catalogReq.Header.Event = "Catalog";//"presence";//"Catalog;id=1894";
-            catalogReq.Header.Expires = 60000;
+            catalogReq.Header.Expires = expires;
             catalogReq.Header.CSeq = cSeq;
             catalogReq.Header.CallId = callId;
             catalogReq.Header.ContentType = "application/MANSCDP+xml";//"Application/MANSCDP+xml"

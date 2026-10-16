@@ -1,0 +1,109 @@
+syntax = "proto3";
+
+import "Protos/google/api/annotations.proto";
+
+option csharp_namespace = "GB28181.Service.Protos.MediaServer";
+
+package GrpcMediaServer;
+
+// 流媒体服务器配置：平台只做 SIP 信令，真正的收流/转协议由流媒体服务器完成。
+// 这里把「接入哪几台流媒体服务器」做成可配置清单（支持多台、多种类型），
+// 并提供在线状态/版本/流数等运行信息，供控制台展示与切换。
+service MediaServer {
+
+  // 服务器清单（含当前使用的一台）——不探测，只返回已保存配置
+  rpc ListMediaServers (MediaServerEmpty) returns (MediaServerListReply) {
+    option (google.api.http) = {
+      post: "/v1/MediaServer/ListMediaServers"
+      body: "*"
+    };
+  }
+
+  // 当前使用（active）的流媒体服务器
+  rpc GetActiveMediaServer (MediaServerEmpty) returns (MediaServerItem) {
+    option (google.api.http) = {
+      post: "/v1/MediaServer/GetActiveMediaServer"
+      body: "*"
+    };
+  }
+
+  // 探测单台服务器的运行状态（在线/版本/流数/客户端数/耗时）
+  rpc ProbeMediaServer (MediaServerIdRequest) returns (MediaServerItem) {
+    option (google.api.http) = {
+      post: "/v1/MediaServer/ProbeMediaServer"
+      body: "*"
+    };
+  }
+
+  // 探测全部服务器
+  rpc ProbeAllMediaServers (MediaServerEmpty) returns (MediaServerListReply) {
+    option (google.api.http) = {
+      post: "/v1/MediaServer/ProbeAllMediaServers"
+      body: "*"
+    };
+  }
+
+  // 新增 / 修改一台服务器（id 为空表示新增）
+  rpc SaveMediaServer (MediaServerItem) returns (MediaServerOpReply) {
+    option (google.api.http) = {
+      post: "/v1/MediaServer/SaveMediaServer"
+      body: "*"
+    };
+  }
+
+  // 删除一台服务器
+  rpc DeleteMediaServer (MediaServerIdRequest) returns (MediaServerOpReply) {
+    option (google.api.http) = {
+      post: "/v1/MediaServer/DeleteMediaServer"
+      body: "*"
+    };
+  }
+
+  // 设为当前使用的流媒体服务器
+  rpc SetActiveMediaServer (MediaServerIdRequest) returns (MediaServerOpReply) {
+    option (google.api.http) = {
+      post: "/v1/MediaServer/SetActiveMediaServer"
+      body: "*"
+    };
+  }
+}
+
+message MediaServerEmpty {
+}
+
+message MediaServerIdRequest {
+  string id = 1;
+}
+
+message MediaServerOpReply {
+  bool success = 1;
+  string message = 2;
+}
+
+// 一台流媒体服务器：前半是配置项，后半是探测得到的运行状态
+message MediaServerItem {
+  string id = 1;          // 唯一标识（新增时可留空，由服务端生成）
+  string name = 2;        // 名称
+  string type = 3;        // 类型：zlm / srs / custom（大小写不敏感）
+  string api_base = 4;    // 管理/API 地址，如 http://192.168.197.31 或 http://192.168.197.31:1985
+  string secret = 5;      // API 密钥（ZLMediaKit 需要；SRS 留空）
+  string media_ip = 6;    // 收流地址（点播时通知设备把流发到这里的 IP）
+  int32 rtp_port = 7;     // 收流端口（ZLM 的 rtp_proxy 端口）
+  string play_base = 8;   // 播放基址，如 http://192.168.197.31:8080
+  string app = 9;         // 应用名（ZLM 常用 rtp；SRS 常用 live）
+  bool active = 10;       // 是否为当前使用的服务器
+  string remark = 11;     // 备注
+
+  // ---- 运行状态（ProbeXxx 时填充） ----
+  bool online = 12;       // 是否在线（探测通过）
+  string version = 13;    // 版本
+  int32 streams = 14;     // 当前流数
+  int32 clients = 15;     // 当前客户端/观看数
+  int32 latency_ms = 16;  // 探测耗时（毫秒；int32 保证 JSON 里是数字而非字符串）
+  string message = 17;    // 探测结果说明
+}
+
+message MediaServerListReply {
+  MediaServerItem active = 1;            // 当前使用的服务器（无则空）
+  repeated MediaServerItem servers = 2;  // 全部服务器
+}

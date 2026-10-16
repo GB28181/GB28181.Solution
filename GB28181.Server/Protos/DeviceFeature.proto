@@ -15,6 +15,62 @@ service DeviceFeature {
       body: "*"
     };
   }
+
+// 设备信息查询（设备异步上报，接口内等待结果）
+  rpc DeviceInfoQuery (DeviceInfoQueryRequest) returns (DeviceInfoQueryReply) {
+    option (google.api.http) = {
+      post: "/v1/DeviceFeature/DeviceInfoQuery"
+      body: "*"
+    };
+  }
+
+// 设备重启
+  rpc DeviceReboot (DeviceOpRequest) returns (DeviceOpReply) {
+    option (google.api.http) = {
+      post: "/v1/DeviceFeature/DeviceReboot"
+      body: "*"
+    };
+  }
+
+// 设备配置查询（设备异步上报，接口内等待结果）
+  rpc DeviceConfigQuery (DeviceConfigQueryRequest) returns (DeviceConfigQueryReply) {
+    option (google.api.http) = {
+      post: "/v1/DeviceFeature/DeviceConfigQuery"
+      body: "*"
+    };
+  }
+
+// 设备配置下发（基本参数：名称/注册有效期/心跳周期/心跳次数）
+  rpc DeviceConfigSet (DeviceConfigSetRequest) returns (DeviceOpReply) {
+    option (google.api.http) = {
+      post: "/v1/DeviceFeature/DeviceConfigSet"
+      body: "*"
+    };
+  }
+
+// 布防
+  rpc GuardSet (DeviceOpRequest) returns (DeviceOpReply) {
+    option (google.api.http) = {
+      post: "/v1/DeviceFeature/GuardSet"
+      body: "*"
+    };
+  }
+
+// 撤防
+  rpc GuardReset (DeviceOpRequest) returns (DeviceOpReply) {
+    option (google.api.http) = {
+      post: "/v1/DeviceFeature/GuardReset"
+      body: "*"
+    };
+  }
+
+// 报警复位
+  rpc AlarmReset (DeviceOpRequest) returns (DeviceOpReply) {
+    option (google.api.http) = {
+      post: "/v1/DeviceFeature/AlarmReset"
+      body: "*"
+    };
+  }
 }
 
 // The request message.
@@ -57,4 +113,62 @@ enum CommandType {
   MobilePosition = 14;
   DeviceConfig = 15;
   MediaStatus = 16;
+}
+
+// 通用设备操作请求（重启/布防/撤防/报警复位）
+message DeviceOpRequest {
+  string deviceid = 1;
+}
+
+// 通用设备操作响应
+message DeviceOpReply {
+  bool success = 1;
+  string message = 2;
+}
+
+// 设备信息查询请求
+message DeviceInfoQueryRequest {
+  string deviceid = 1;
+}
+
+// 设备信息查询响应
+message DeviceInfoQueryReply {
+  bool success = 1;
+  string message = 2;
+  DeviceInfoItem DeviceInfo = 3;
+}
+
+// 设备信息
+message DeviceInfoItem {
+  string DeviceID = 1;
+  string DeviceName = 2;
+  string Result = 3;
+  string Manufacturer = 4;
+  string Model = 5;
+  string Firmware = 6;
+  int32 Channel = 7;
+}
+
+// 设备配置查询请求
+message DeviceConfigQueryRequest {
+  string deviceid = 1;
+  // BasicParam / VideoParamOpt / SVACEncodeConfig / SVACDecodeConfig，留空默认 BasicParam
+  string config_type = 2;
+}
+
+// 设备配置查询响应
+message DeviceConfigQueryReply {
+  bool success = 1;
+  string message = 2;
+  // 设备回传的配置内容（JSON 文本，前端直接展示）
+  string config_json = 3;
+}
+
+// 设备配置下发请求（基本参数）
+message DeviceConfigSetRequest {
+  string deviceid = 1;
+  string dev_name = 2;
+  int32 expiration = 3;
+  int32 heart_beat_interval = 4;
+  int32 heart_beat_count = 5;
 }

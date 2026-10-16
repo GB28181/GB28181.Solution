@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta http-equiv="Pragma" content="no-cache" />
+    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+    <meta http-equiv="Expires" content="0" />
+    <title>控制台</title>
+    <link rel="stylesheet" href="assets/css/shell.css" />
+</head>
+<body>
+<div class="layout-wrapper">
+
+    <aside class="sidebar">
+        <div class="sidebar-brand">
+            <div class="sidebar-brand-icon">📹</div>
+            <div>
+                <div class="sidebar-brand-text" id="brandName">视频监控平台</div>
+                <div class="sidebar-brand-sub" id="brandSub">WEB ADMIN CONSOLE</div>
+            </div>
+        </div>
+        <div class="user-profile">
+            <div class="user-avatar" id="userAvatar">运</div>
+            <div class="user-info">
+                <div class="user-name" id="userName">运维管理员</div>
+                <div class="user-role">GB28181 信令接入</div>
+            </div>
+        </div>
+        <nav class="sidebar-nav" id="sidebarNav">
+            <div class="nav-section-title">功能菜单</div>
+        </nav>
+        <div class="sidebar-actions">
+            <a href="javascript:;" class="sidebar-btn" id="btnApi"><span class="icon">⚙</span>接口设置</a>
+            <a href="javascript:;" class="sidebar-btn" id="btnReload"><span class="icon">⟳</span>重新加载</a>
+        </div>
+        <div class="sidebar-footer" id="sideFooter">&copy; 2026</div>
+    </aside>
+
+    <div class="main-content">
+        <header class="topbar">
+            <div class="topbar-title">
+                <span id="topbarTitle">加载中...</span>
+                <span class="topbar-path" id="topbarPath"></span>
+            </div>
+            <div class="topbar-right">
+                <span class="conn-badge" id="connBadge"><span class="dot"></span><span id="connText">检测接口…</span></span>
+            </div>
+        </header>
+        <iframe id="iframe" class="content-frame" src="about:blank" frameborder="0"></iframe>
+    </div>
+</div>
+
+<!-- 接口设置 -->
+<div class="modal-mask" id="apiModal">
+    <div class="modal-card">
+        <div class="modal-head">接口设置</div>
+        <div class="modal-body">
+            <div class="alert-tip" id="apiTip"></div>
+            <div class="field">
+                <label>接口前缀（apiPrefix）</label>
+                <input type="text" id="apiPrefix" placeholder="/v1" autocomplete="off" />
+            </div>
+            <p class="tip">
+                控制台由 GB28181.Server 直接托管，与其同源，接口前缀默认 <code>/v1</code>。<br />
+                若通过反向代理访问，填写代理前缀（例如 <code>/api/gb</code>）即可。
+            </p>
+        </div>
+        <div class="modal-foot">
+            <button type="button" class="btn btn-plain" id="apiCancel">取消</button>
+            <button type="button" class="btn btn-plain" id="apiReset">恢复默认</button>
+            <button type="button" class="btn btn-primary" id="apiOk">保存并刷新</button>
+        </div>
+    </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script type="text/javascript" src="assets/common/js/jquery-1.12.4.js"></script>
+<script type="text/javascript" src="config/appsettings.js"></script>
+<script type="text/javascript">
+    var cfg = window.APP_CONFIG || {};
+
+    /* ==================== 菜单定义（静态配置） ====================
+     * 页面地址 -> { title, path }，与 iframe 内容一一对应。
+     * 新增业务页面时在此追加即可，无需改动其它逻辑。
+     */
+    var MENUS = [
+        {
+            name: '监控中心', icon: '📡', open: true, children: [
+                { name: '平台概览', icon: '📊', url: '/pages/overview.html' },
+                { name: '设备管理', icon: '📟', url: '/pages/device.html' },
+                { name: '实时预览', icon: '🎬', url: '/pages/live.html' },
+                { name: '录像回放', icon: '⏱', url: '/pages/playback.html' },
+                { name: '事件中心', icon: '🔔', url: '/pages/event.html' }
+            ]
+        },
+        {
+            name: '系统设置', icon: '⚙', open: false, children: [
+                { name: '平台配置', icon: '🧩', url: '/pages/platform.html' },
+                { name: '流媒体服务器', icon: '🖥', url: '/pages/media.html' }
+            ]
+        },
+        {
+            name: '帮助文档', icon: '📖', open: false, children: [
+                { name: '系统说明', icon: '📘', url: '/wiki/index.html' },
+                { name: '使用手册', icon: '📗', url: '/wiki/manual.html' },
+                { name: '接口接入说明', icon: '🔌', url: '/wiki/api.html' }
+            ]
+        }
+    ];
+
+    var MENU_MAP = {};
+    var firstUrl = null, firstTitle = null, firstPath = null;
+
+    /* ==================== 轻提示 ==================== */
+    var toastTimer = null;
+    function showToast(msg) {
+        var $t = $('#toast');
+        $t.text(msg).addClass('show');
+        if (toastTimer) { clearTimeout(toastTimer); }
+        toastTimer = setTimeout(function () { $t.removeClass('show'); }, 2200);
+    }
+
+    /* ==================== iframe 导航 + hash 同步 ==================== */
+    function hashUrl() {
+        var h = location.hash || '';
+        if (!h || h === '#') { return ''; }
+        try { return decodeURI(h.replace(/^#/, '')); } catch (e) { return h.replace(/^#/, ''); }
+    }
+
+    function setPage(url, title, path) {
+        if (!url) { return; }
+        /* 菜单匹配忽略查询串（页面间跳转会带 ?deviceid=...），
+         * 否则侧栏会丢失高亮、看起来像坏了 */
+        var base = url.split('?')[0].split('#')[0];
+        var target = null, cur = null;
+        try { target = new URL(url, location.origin).href; } catch (e) { }
+        try { cur = document.getElementById('iframe').contentWindow.location.href; } catch (e) { }
+        if (!(target && cur === target)) {
+            $('#iframe').attr('src', url);
+        }
+        $('#topbarTitle').text(title || '');
+        $('#topbarPath').text(path ? '/ ' + path : '');
+        $('.nav-item').removeClass('active');
+        var $item = $('.nav-item[data-url="' + base.replace(/"/g, '\\"') + '"]');
+        if ($item.length) {
+            $item.addClass('active').closest('.nav-group').addClass('open');
+        }
+    }
+
+    function navigate(url, title, path) {
+        if (!url) { return; }
+        if (hashUrl() !== url) { location.hash = '#' + url; } else { setPage(url, title, path); }
+    }
+
+    function applyHash() {
+        var url = hashUrl();
+        if (url && url.charAt(0) === '/') {
+            var info = MENU_MAP[url.split('?')[0]];
+            if (info) { setPage(url, info.title, info.path); }
+            else {
+                var t = '';
+                try { t = $('#iframe')[0].contentWindow.document.title || ''; } catch (e) { }
+                setPage(url, t, '');
+            }
+        } else if (firstUrl) {
+            navigate(firstUrl, firstTitle, firstPath);
+        }
+    }
+
+    /* ==================== 渲染菜单 ==================== */
+    function renderMenu() {
+        var $nav = $('#sidebarNav');
+        MENU_MAP = {};
+        firstUrl = firstTitle = firstPath = null;
+
+        MENUS.forEach(function (top) {
+            var children = top.children || [];
+            if (children.length) {
+                var $group = $('<div class="nav-group' + (top.open ? ' open' : '') + '">');
+                var $head = $('<div class="nav-item">')
+                    .append($('<span class="nav-icon">').text(top.icon || '📄'))
+                    .append($('<span class="nav-text">').text(top.name))
+                    .append($('<span class="nav-arrow">').text('▶'));
+                var $sub = $('<div class="nav-sub">');
+
+                children.forEach(function (child) {
+                    MENU_MAP[child.url] = { title: child.name, path: top.name };
+                    var $item = $('<div class="nav-item">')
+                        .attr('data-url', child.url)
+                        .append($('<span class="nav-icon">').text(child.icon || '📄'))
+                        .append($('<span class="nav-text">').text(child.name));
+                    $item.on('click', function () { navigate(child.url, child.name, top.name); });
+                    $sub.append($item);
+                    if (!firstUrl) { firstUrl = child.url; firstTitle = child.name; firstPath = top.name; }
+                });
+
+                $head.on('click', function () { $group.toggleClass('open'); });
+                $group.append($head).append($sub);
+                $nav.append($group);
+            } else {
+                MENU_MAP[top.url] = { title: top.name, path: '' };
+                var $item = $('<div class="nav-item">')
+                    .attr('data-url', top.url)
+                    .append($('<span class="nav-icon">').text(top.icon || '📄'))
+                    .append($('<span class="nav-text">').text(top.name));
+                $item.on('click', function () { navigate(top.url, top.name, ''); });
+                $nav.append($item);
+                if (!firstUrl) { firstUrl = top.url; firstTitle = top.name; firstPath = ''; }
+            }
+        });
+
+        if (firstUrl) { applyHash(); } else { $('#topbarTitle').text('暂无可用菜单'); }
+    }
+
+    /* ==================== 接口连通性检测 ==================== */
+    function apiPrefix() {
+        var v = null;
+        try { v = localStorage.getItem('gb_api_prefix_v1'); } catch (e) { }
+        return (v || cfg.apiPrefix || '/v1').replace(/\/+$/, '');
+    }
+
+    function probe() {
+        var $badge = $('#connBadge');
+        $badge.removeClass('ok bad');
+        $('#connText').text('检测接口…');
+        /* 用真实接口做探针：KeepAlive 无论会话是否存在都会返回 200，
+         * 既能验证路由可达，也不会产生副作用 */
+        $.ajax({
+            url: apiPrefix() + '/VideoSession/KeepAlive',
+            type: 'POST',
+            contentType: 'application/json; charset=utf-8',
+            dataType: 'json',
+            data: JSON.stringify({ hdr: {}, gbid: '' }),
+            cache: false,
+            timeout: 8000
+        }).done(function () {
+            $badge.addClass('ok');
+            $('#connText').text('接口正常 · ' + apiPrefix());
+        }).fail(function (xhr) {
+            $badge.addClass('bad');
+            $('#connText').text(xhr.status === 0 ? '接口不可达' : ('接口异常 ' + xhr.status));
+        });
+    }
+
+    /* ==================== 接口设置 ==================== */
+    function openApiModal() {
+        $('#apiTip').hide().text('');
+        $('#apiPrefix').val(apiPrefix());
+        $('#apiModal').addClass('show');
+    }
+
+    function saveApi(prefix) {
+        try {
+            if (prefix) { localStorage.setItem('gb_api_prefix_v1', prefix); }
+            else { localStorage.removeItem('gb_api_prefix_v1'); }
+        } catch (e) { }
+        closeApiModal();
+        probe();
+        showToast('已保存，正在刷新页面');
+        setTimeout(function () { reloadFrame(); }, 400);
+    }
+
+    function closeApiModal() { $('#apiModal').removeClass('show'); }
+
+    function reloadFrame() {
+        var url = hashUrl();
+        if (url) {
+            try { document.getElementById('iframe').contentWindow.location.reload(); }
+            catch (e) { $('#iframe').attr('src', url); }
+        } else { location.reload(); }
+    }
+
+    /* ==================== 初始化 ==================== */
+    $(function () {
+        var site = cfg.siteName || '视频监控平台';
+        document.title = site + ' - 控制台';
+        $('#brandName').text(site.length > 9 ? site.slice(0, 9) : site);
+        $('#brandSub').text(cfg.subTitle || 'WEB ADMIN CONSOLE');
+        $('#sideFooter').html('&copy; ' + new Date().getFullYear() + ' ' + (cfg.copyright || '')
+            + (cfg.version ? ' · v' + cfg.version : ''));
+
+        renderMenu();
+        probe();
+        if ((cfg.pollIntervalMs || 0) > 0) { setInterval(probe, cfg.pollIntervalMs); }
+
+        $(window).on('hashchange', applyHash);
+
+        $('#iframe').on('load', function () {
+            var w;
+            try { w = this.contentWindow; } catch (e) { return; }
+            if (!w || !w.location || w.location.protocol === 'about:') { return; }
+            var u = w.location.pathname + w.location.search;
+            if (!u || u === '/') { return; }
+            if (hashUrl() !== u) { location.hash = '#' + u; }
+        });
+
+        $('#btnApi').on('click', openApiModal);
+        $('#apiCancel').on('click', closeApiModal);
+        $('#apiReset').on('click', function () { saveApi(''); });
+        $('#apiOk').on('click', function () { saveApi($.trim($('#apiPrefix').val())); });
+        $('#apiModal').on('click', function (e) { if (e.target === this) { closeApiModal(); } });
+        $('#btnReload').on('click', reloadFrame);
+
+        $(document).on('keydown', function (e) {
+            if (e.keyCode === 27) { closeApiModal(); }
+        });
+    });
+</script>
+</body>
+</html>

@@ -125,7 +125,17 @@ namespace GB28181
                     }
                     else
                     {
-                        SIPMessageReceived?.Invoke(this, new SIPEndPoint(SIPProtocolsEnum.udp, inEndPoint), buffer);
+                        // 单个消息处理失败不能终止监听循环：上层的 SIPTransport.ReceiveMessage
+                        // 会把异常重新抛出，一旦逃出 while 就会被外层 catch 吞掉并直接结束本线程，
+                        // 结果是端口仍被占用但不再收包（SIP 服务静默假死）。
+                        try
+                        {
+                            SIPMessageReceived?.Invoke(this, new SIPEndPoint(SIPProtocolsEnum.udp, inEndPoint), buffer);
+                        }
+                        catch (Exception msgExcp)
+                        {
+                            logger.Error("Exception handling SIP message on SIPUDPChannel from " + inEndPoint + ". " + msgExcp.Message);
+                        }
                     }
                     //logger.Debug("SIPUDPChannel socket message handled.");
                 }

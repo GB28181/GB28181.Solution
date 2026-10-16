@@ -698,7 +698,16 @@ namespace GB28181
 
                         if (incomingMessage != null)
                         {
-                            SIPMessageReceived(incomingMessage.LocalSIPChannel, incomingMessage.RemoteEndPoint, incomingMessage.Buffer);
+                            // 与 SIPUDPChannel.Listen 同理：单条消息的处理异常不能终止接收循环，
+                            // 否则异常穿出 while 被外层 catch 吞掉后本线程结束，SIP 消息再也不被处理。
+                            try
+                            {
+                                SIPMessageReceived(incomingMessage.LocalSIPChannel, incomingMessage.RemoteEndPoint, incomingMessage.Buffer);
+                            }
+                            catch (Exception msgExcp)
+                            {
+                                logger.Error("Exception handling SIP message from " + incomingMessage.RemoteEndPoint + ". " + msgExcp.Message);
+                            }
                         }
                     }
 
@@ -1088,7 +1097,7 @@ namespace GB28181
             }
             catch (Exception excp)
             {
-                logger.Warn("SIPMessageReceived exception : " + excp.Message);
+                logger.Warn("SIPMessageReceived exception : " + excp.Message + " | stack: " + excp.StackTrace);
                 FireSIPBadRequestInTraceEvent(sipChannel.SIPChannelEndPoint, remoteEndPoint, "Exception SIPTransport. " + excp.Message, SIPValidationFieldsEnum.Unknown, rawSIPMessage);
                 if (PerformanceMonitorPrefix != null)
                 {
@@ -1284,10 +1293,13 @@ namespace GB28181
                 }
 
                 SIPHeader requestHeader = sipRequest.Header;
-                SIPFromHeader from = (requestHeader == null || requestHeader.From != null) ? requestHeader.From : new SIPFromHeader(null, new SIPURI(sipRequest.URI.Scheme, sipRequest.LocalSIPEndPoint), null);
-                SIPToHeader to = (requestHeader == null || requestHeader.To != null) ? requestHeader.To : new SIPToHeader(null, new SIPURI(sipRequest.URI.Scheme, sipRequest.LocalSIPEndPoint), null);
-                int cSeq = (requestHeader == null || requestHeader.CSeq != -1) ? requestHeader.CSeq : 1;
-                string callId = (requestHeader == null || requestHeader.CallId != null) ? requestHeader.CallId : CallProperties.CreateNewCallId();
+                // 原判断写成 (requestHeader == null || requestHeader.X != null) ? requestHeader.X : ...，
+                // 当 requestHeader 为 null 时会去访问 requestHeader 的成员 —— 直接抛空引用，
+                // 使得所有需要生成响应的请求都无法得到应答。这里改为常规的 “非空且成员非空” 判断。
+                SIPFromHeader from = (requestHeader != null && requestHeader.From != null) ? requestHeader.From : new SIPFromHeader(null, new SIPURI(sipRequest.URI.Scheme, sipRequest.LocalSIPEndPoint), null);
+                SIPToHeader to = (requestHeader != null && requestHeader.To != null) ? requestHeader.To : new SIPToHeader(null, new SIPURI(sipRequest.URI.Scheme, sipRequest.LocalSIPEndPoint), null);
+                int cSeq = (requestHeader != null && requestHeader.CSeq != -1) ? requestHeader.CSeq : 1;
+                string callId = (requestHeader != null && requestHeader.CallId != null) ? requestHeader.CallId : CallProperties.CreateNewCallId();
 
                 response.Header = new SIPHeader(from, to, cSeq, callId)
                 {
@@ -1310,7 +1322,7 @@ namespace GB28181
             }
             catch (Exception excp)
             {
-                logger.Error("Exception SIPTransport GetResponse. " + excp.Message);
+                logger.Error("Exception SIPTransport GetResponse. " + excp.Message + " | stack: " + excp.StackTrace);
                 throw excp;
             }
         }
@@ -1345,7 +1357,7 @@ namespace GB28181
             }
             catch (Exception excp)
             {
-                logger.Error("Exception SIPTransport GetResponse. " + excp.Message);
+                logger.Error("Exception SIPTransport GetResponse. " + excp.Message + " | stack: " + excp.StackTrace);
                 throw;
             }
         }

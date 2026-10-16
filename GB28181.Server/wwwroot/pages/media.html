@@ -1,0 +1,584 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8" />
+    <title>流媒体服务器</title>
+    <link rel="stylesheet" href="../assets/css/admin.css" />
+</head>
+<body>
+
+<div class="toolbar">
+    <button class="btn btn-primary" id="btnNew">＋ 新增服务器</button>
+    <button class="btn btn-plain" id="btnProbeAll">全部探测</button>
+    <button class="btn btn-plain" id="btnRefresh">刷新列表</button>
+    <span class="grow"></span>
+    <span class="pill" id="activePill">当前：—</span>
+</div>
+
+<div class="alert info">
+    <div>
+        本平台只做 <strong>SIP 信令协商</strong>：点播时平台把「媒体接收地址」通过 SDP 告诉设备，
+        设备把 <code>PS/RTP</code> 流发到该地址上的<strong>流媒体服务器</strong>，
+        再由流媒体服务器转出 <code>WebRTC / FLV / HLS</code> 供浏览器播放。<br />
+        这里维护可接入的流媒体服务器清单（支持多台、多种类型），并展示其<strong>运行状态</strong>；
+        「设为当前」决定实时预览默认使用哪台。
+    </div>
+</div>
+
+<div class="stat-row">
+    <div class="stat">
+        <div class="label">服务器总数</div>
+        <div class="value" id="statTotal">0</div>
+    </div>
+    <div class="stat">
+        <div class="label">在线</div>
+        <div class="value ok" id="statOnline">0</div>
+    </div>
+    <div class="stat">
+        <div class="label">离线</div>
+        <div class="value bad" id="statOffline">0</div>
+    </div>
+    <div class="stat">
+        <div class="label">总流数</div>
+        <div class="value" id="statStreams">0</div>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-head">
+        <div class="card-title">服务器清单 <span class="sub">状态列点「探测」或在工具条点「全部探测」获取</span></div>
+    </div>
+    <div class="table-wrap">
+        <table class="data">
+            <thead>
+            <tr>
+                <th class="nowrap">状态</th>
+                <th class="nowrap">名称</th>
+                <th class="nowrap">类型</th>
+                <th class="nowrap">API 地址</th>
+                <th class="nowrap">收流地址</th>
+                <th class="nowrap">版本</th>
+                <th class="nowrap">流数</th>
+                <th class="nowrap">观看</th>
+                <th class="nowrap">耗时</th>
+                <th class="nowrap">说明</th>
+                <th class="nowrap">操作</th>
+            </tr>
+            </thead>
+            <tbody id="srvBody">
+            <tr><td colspan="11" class="empty">加载中…</td></tr>
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-head">
+        <div class="card-title" id="formTitle">新增服务器</div>
+        <button class="btn btn-plain" id="btnFormReset">清空表单</button>
+    </div>
+    <div class="card-body">
+        <input type="hidden" id="fId" />
+        <div class="toolbar" style="margin-bottom:12px;border:none;padding:0;background:transparent;">
+            <div class="form-item">
+                <label>名称 *</label>
+                <input type="text" id="fName" class="w-220" placeholder="如 ZLMediaKit（本机）" />
+            </div>
+            <div class="form-item">
+                <label>类型</label>
+                <select id="fType" class="w-160">
+                    <option value="zlm">ZLMediaKit</option>
+                    <option value="srs">SRS</option>
+                    <option value="custom">其它（仅连通性）</option>
+                </select>
+            </div>
+            <div class="form-item">
+                <label>应用名</label>
+                <input type="text" id="fApp" class="w-160" placeholder="zlm: rtp / srs: live" />
+            </div>
+        </div>
+
+        <!-- 平台说明：随「类型」联动（简介 / 开源地址 / 接口说明）
+             注意：admin.css 的 .alert 是 display:flex，多行内容必须改回 block，
+             否则各段会被横向并排挤压、超宽部分被 .card 的 overflow:hidden 裁掉 -->
+        <div class="alert info" id="platInfo" style="margin-bottom:12px;display:block;"></div>
+
+        <div class="toolbar" style="margin-bottom:12px;border:none;padding:0;background:transparent;">
+            <div class="form-item">
+                <label>API 地址 *</label>
+                <input type="text" id="fApiBase" class="w-220" placeholder="http://192.168.197.31 或 http://ip:1985" />
+            </div>
+            <div class="form-item">
+                <label>API 密钥</label>
+                <input type="text" id="fSecret" class="w-220" placeholder="ZLMediaKit 的 secret，SRS 留空" />
+            </div>
+            <div class="form-item">
+                <label>播放基址</label>
+                <input type="text" id="fPlayBase" class="w-220" placeholder="http://192.168.197.31:8080" />
+            </div>
+        </div>
+
+        <div class="toolbar" style="margin-bottom:12px;border:none;padding:0;background:transparent;">
+            <div class="form-item">
+                <label>收流 IP</label>
+                <input type="text" id="fMediaIp" class="w-160" placeholder="设备把流发到这里" />
+            </div>
+            <div class="form-item">
+                <label>收流端口</label>
+                <input type="number" id="fRtpPort" class="w-120" placeholder="9000" min="0" max="65535" />
+            </div>
+            <div class="form-item">
+                <label>备注</label>
+                <input type="text" id="fRemark" class="w-220" placeholder="用途说明" />
+            </div>
+        </div>
+
+        <div class="alert" id="formTip" style="margin-bottom:12px;display:none;"></div>
+
+        <div class="form-item">
+            <button class="btn btn-primary" id="btnSave">保存</button>
+            <button class="btn btn-plain" id="btnCancel" style="display:none;">取消编辑</button>
+            <span class="text-secondary" style="font-size:12px;margin-left:8px;" id="urlHint"></span>
+        </div>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-head">
+        <div class="card-title">常见流媒体服务器参考 <span class="sub">本平台已内置 ZLMediaKit / SRS 的运行状态探测</span></div>
+    </div>
+    <div class="table-wrap">
+        <table class="data">
+            <thead>
+            <tr>
+                <th class="nowrap">名称</th>
+                <th>定位（在本平台中）</th>
+                <th class="nowrap">参考链接（开源仓库 / 文档 / 接口说明）</th>
+            </tr>
+            </thead>
+            <tbody id="refBody"></tbody>
+        </table>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-head"><div class="card-title">操作日志</div></div>
+    <div class="card-body"><div class="log-box" id="logBox"></div></div>
+</div>
+
+<script src="../assets/common/js/jquery-1.12.4.js"></script>
+<script src="../config/appsettings.js"></script>
+<script src="../assets/js/api.js"></script>
+<script src="../assets/js/page.js"></script>
+<script>
+    $(function () {
+        var rows = [];          // 最近一次拿到的服务器清单
+
+        /* ---------------- 平台资料库 ----------------
+         * 每种流媒体服务器的简介 / 开源地址 / 接口文档，供页面展示与用户按需配置。
+         */
+        var PLATFORMS = {
+            zlm: {
+                label: 'ZLMediaKit',
+                desc: 'C++ 开源流媒体服务器，支持 GB28181（RTP/PS）收流，并转出 RTSP / RTMP / HTTP-FLV / HLS / WebRTC；' +
+                      '提供完整的 RESTful API 与 Web Hook。',
+                repo: 'https://github.com/ZLMediaKit/ZLMediaKit',
+                docs: 'https://docs.zlmediakit.com/zh/',
+                api: 'https://docs.zlmediakit.com/guide/media_server/restful_api.html',
+                hook: 'https://docs.zlmediakit.com/guide/media_server/web_hook_api.html',
+                role: '本平台中承担 GB28181 收流（UDP PS/RTP）+ 播放：收流端口 = rtp_proxy.port（默认 9000），播放基址 = [http] port。',
+                probe: '探测接口：/index/api/getMediaList?secret=…（密钥需与 config.ini 的 [api] secret 一致；ZLM 会拒绝默认密钥并自动改随机值）'
+            },
+            srs: {
+                label: 'SRS',
+                desc: 'Simple Realtime Server，国产开源流媒体服务器，支持 RTMP / HLS / HTTP-FLV / WebRTC / SRT，' +
+                      '并内置 GB28181 收流能力（stream_caster → caster gb28181，需编译参数 --gb28181=on）。',
+                repo: 'https://github.com/ossrs/srs',
+                docs: 'https://ossrs.net/lts/zh-cn/docs/v6/doc/',
+                api: 'https://ossrs.net/lts/zh-cn/docs/v6/doc/http-api',
+                hook: 'https://ossrs.net/lts/zh-cn/docs/v6/doc/gb28181',
+                role: '本平台中可承担两种角色：' +
+                      '① GB28181 收流 —— SRS 自身作为 SIP 服务器（conf/gb28181.conf：SIP 5060、媒体端口 9000/TCP），' +
+                      '设备注册到 SRS 后由 SRS 主动邀请推流，输出 rtmp://…/live/[stream]；' +
+                      '也可用 conf/gb28181-without-sip.conf 关闭内置 SIP，交由外置 SIP 服务器（srs-sip，SRS 6.0.144+）调度。' +
+                      '② 播放 / 分发 —— 把收到的流转出 FLV / HLS / WebRTC 供浏览器观看。',
+                note: '收流约束（官方文档）：必须 GB/T 28181-2016、音频必须为 AAC、媒体走 TCP 单端口（不支持 UDP）。' +
+                      '本测试环境部署的是 ossrs/srs:6 = 6.0.193，编译参数含 --gb28181=on，' +
+                      '但当前按「播放 / 分发」角色运行（GB 收流由 ZLMediaKit 承担），原因是本平台现有收流链路为 UDP PS/RTP 且无音频轨，' +
+                      '与 SRS 要求的 TCP + AAC 不一致。',
+                probe: '探测接口：/api/v1/versions、/api/v1/summaries（无需鉴权）'
+            },
+            custom: {
+                label: '其它 / 自定义',
+                desc: '任何提供 HTTP 管理接口的流媒体服务器（例如 MediaMTX、go2rtc 等）。',
+                repo: '',
+                docs: '',
+                api: '',
+                hook: '',
+                role: '按需使用。填写 API 基址后可做连通性探测；若需按类型解析版本/流数，可扩展服务端探测逻辑。',
+                probe: '探测方式：GET API 基址，返回任意 HTTP 状态即视为在线。'
+            }
+        };
+
+        /* 参考清单（含本平台尚未内置探测、但可扩展接入的常见服务器） */
+        var REFS = [
+            {
+                name: 'ZLMediaKit', role: 'GB28181 收流 + 播放（本平台内置探测）',
+                repo: 'https://github.com/ZLMediaKit/ZLMediaKit',
+                docs: 'https://docs.zlmediakit.com/zh/',
+                api: 'https://docs.zlmediakit.com/guide/media_server/restful_api.html'
+            },
+            {
+                name: 'SRS', role: 'GB28181 收流（SRS 作 SIP 服务器或外置 srs-sip） + 播放 / 分发（本平台内置探测）',
+                repo: 'https://github.com/ossrs/srs',
+                docs: 'https://ossrs.net/lts/zh-cn/docs/v6/doc/',
+                api: 'https://ossrs.net/lts/zh-cn/docs/v6/doc/http-api'
+            },
+            {
+                name: 'MediaMTX', role: '轻量 RTSP/WebRTC/HLS 服务器（可作「其它 / 自定义」接入，文档见仓库）',
+                repo: 'https://github.com/bluenviron/mediamtx'
+            },
+            {
+                name: 'go2rtc', role: '多协议网关，聚合 RTSP/WebRTC（可作「其它 / 自定义」接入，文档见仓库）',
+                repo: 'https://github.com/AlexxIT/go2rtc'
+            }
+        ];
+
+        function link(url, text) {
+            if (!url) { return '<span class="text-secondary">—</span>'; }
+            return '<a href="' + GB.esc(url) + '" target="_blank" rel="noopener" title="' + GB.esc(url) + '">' +
+                GB.esc(text || url) + '</a>';
+        }
+
+        function platformOf(type) {
+            return PLATFORMS[String(type || '').toLowerCase()] || PLATFORMS.custom;
+        }
+
+        /** 平台说明面板：随「类型」联动 */
+        function renderPlatformInfo() {
+            var p = platformOf($('#fType').val());
+            var links = '<div style="margin-top:6px;word-break:break-all;overflow-wrap:anywhere;">' +
+                (p.repo ? '开源地址：' + link(p.repo) : '') +
+                (p.docs ? '　·　文档：' + link(p.docs) : '') +
+                (p.api ? '　·　接口说明：' + link(p.api) : '') +
+                (p.hook ? '　·　扩展说明：' + link(p.hook) : '') +
+                (!p.repo && !p.docs ? '<span class="text-secondary">无（自定义类型：仅做连通性探测）</span>' : '') +
+                '</div>';
+            var html = '<div><strong>平台说明 · ' + GB.esc(p.label) + '</strong>　' + GB.esc(p.desc) + '</div>' +
+                links +
+                '<div style="margin-top:6px;">' + GB.esc(p.role) + '</div>' +
+                (p.note ? '<div style="margin-top:4px;">注意：' + GB.esc(p.note) + '</div>' : '') +
+                '<div style="margin-top:4px;font-size:12px;">' + GB.esc(p.probe) + '</div>';
+            $('#platInfo').html(html);
+        }
+
+        /** 参考清单里的链接（开源仓库 / 文档 / 接口说明，去重后拼接） */
+        function refLinks(r) {
+            var parts = [];
+            if (r.repo) { parts.push(link(r.repo, '开源仓库')); }
+            if (r.docs && r.docs !== r.repo) { parts.push(link(r.docs, '文档')); }
+            if (r.api && r.api !== r.docs && r.api !== r.repo) { parts.push(link(r.api, '接口说明')); }
+            return parts.join('　');
+        }
+
+        function renderRefs() {
+            var html = '';
+            REFS.forEach(function (r) {
+                html += '<tr>' +
+                    '<td class="nowrap">' + GB.esc(r.name) + '</td>' +
+                    '<td>' + GB.esc(r.role) + '</td>' +
+                    '<td style="word-break:break-all;">' + refLinks(r) + '</td>' +
+                    '</tr>';
+            });
+            $('#refBody').html(html);
+        }
+
+        /* ---------------- 工具 ---------------- */
+        function fields(reply) {
+            var list = GB.Api.field(reply, ['servers', 'Servers'], []) || [];
+            var active = GB.Api.field(reply, ['active', 'Active'], null);
+            return { list: list, active: active };
+        }
+
+        function typeName(t) {
+            switch (String(t || '').toLowerCase()) {
+                case 'zlm': return 'ZLMediaKit';
+                case 'srs': return 'SRS';
+                default: return t || '其它';
+            }
+        }
+
+        /** 类型单元格：给出平台名，并链接到其开源仓库（便于快速查文档） */
+        function typeCell(t) {
+            var p = platformOf(t);
+            var name = GB.esc(typeName(t));
+            return p.repo
+                ? '<a href="' + GB.esc(p.repo) + '" target="_blank" rel="noopener">' + name + '</a>'
+                : name;
+        }
+
+        /** 播放地址示例（按类型拼） */
+        function playHint(o) {
+            var base = String(GB.Api.field(o, ['playBase'], '')).replace(/\/+$/, '');
+            var api = String(GB.Api.field(o, ['apiBase'], '')).replace(/\/+$/, '');
+            var app = GB.Api.field(o, ['app'], '') || 'live';
+            var type = String(GB.Api.field(o, ['type'], '')).toLowerCase();
+            if (!base) { return ''; }
+            if (type === 'zlm') {
+                return '示例：' + base + '/' + app + '/{流名}.live.flv　WebRTC：' + api + '/index/api/webrtc?app=' + app + '&stream={流名}';
+            }
+            return '示例：' + base + '/' + app + '/{流名}.flv　HLS：' + base + '/' + app + '/{流名}.m3u8';
+        }
+
+        /* protobuf 的 JSON 会省略 false/0/"" 等默认值，
+         * 因此「离线」要靠 message 非空来判断（未探测时 message 为空） */
+        function statusOf(o) {
+            var online = GB.Api.field(o, ['online', 'Online'], null);
+            if (online === true) { return { cls: 'on', text: '在线' }; }
+            if (GB.Api.field(o, ['message', 'Message'], '')) { return { cls: 'off', text: '离线' }; }
+            return { cls: '', text: '未探测' };
+        }
+
+        /* ---------------- 渲染 ---------------- */
+        function render() {
+            if (!rows.length) {
+                $('#srvBody').html('<tr><td colspan="11" class="empty">暂无服务器，点「新增服务器」添加一台</td></tr>');
+                updateStats();
+                return;
+            }
+
+            var html = '';
+            rows.forEach(function (o) {
+                var st = statusOf(o);
+                var id = GB.Api.field(o, ['id'], '');
+                var active = GB.Api.field(o, ['active', 'Active'], false) === true;
+                var streams = GB.Api.field(o, ['streams', 'Streams'], 0);
+                var clients = GB.Api.field(o, ['clients', 'Clients'], 0);
+                var latency = GB.Api.field(o, ['latencyMs', 'LatencyMs'], 0);
+                var version = GB.Api.field(o, ['version', 'Version'], '');
+                var media = GB.Api.field(o, ['mediaIp'], '');
+                var port = GB.Api.field(o, ['rtpPort'], '');
+                var shown = (media || '-') + ':' + (port || '-');
+
+                html += '<tr>' +
+                    '<td class="nowrap"><span class="pill ' + st.cls + '">' + st.text + '</span></td>' +
+                    '<td class="nowrap">' + GB.esc(GB.Api.field(o, ['name'], '')) +
+                        (active ? ' <span class="pill brand">当前</span>' : '') + '</td>' +
+                    '<td class="nowrap">' + typeCell(GB.Api.field(o, ['type'], '')) + '</td>' +
+                    '<td class="mono nowrap">' + GB.esc(GB.Api.field(o, ['apiBase'], '')) + '</td>' +
+                    '<td class="mono nowrap">' + GB.esc(shown) + '</td>' +
+                    '<td class="nowrap">' + GB.esc(version || '—') + '</td>' +
+                    '<td class="nowrap">' + GB.esc(streams) + '</td>' +
+                    '<td class="nowrap">' + GB.esc(clients) + '</td>' +
+                    '<td class="nowrap">' + (latency ? GB.esc(latency) + ' ms' : '—') + '</td>' +
+                    '<td>' + GB.esc(GB.Api.field(o, ['message'], '') || GB.Api.field(o, ['remark'], '')) + '</td>' +
+                    '<td class="actions nowrap">' +
+                        '<button class="btn btn-plain" data-act="probe" data-id="' + GB.esc(id) + '">探测</button>' +
+                        '<button class="btn btn-plain" data-act="edit" data-id="' + GB.esc(id) + '">编辑</button>' +
+                        '<button class="btn btn-plain" data-act="active" data-id="' + GB.esc(id) + '"' + (active ? ' disabled' : '') + '>设为当前</button>' +
+                        '<button class="btn btn-danger" data-act="del" data-id="' + GB.esc(id) + '">删除</button>' +
+                    '</td>' +
+                    '</tr>';
+            });
+            $('#srvBody').html(html);
+            updateStats();
+        }
+
+        function updateStats() {
+            var total = rows.length, online = 0, streams = 0, activeName = '—';
+            rows.forEach(function (o) {
+                if (GB.Api.field(o, ['online'], null) === true) { online++; }
+                streams += Number(GB.Api.field(o, ['streams'], 0)) || 0;
+                if (GB.Api.field(o, ['active'], false) === true) { activeName = GB.Api.field(o, ['name'], '—'); }
+            });
+            $('#statTotal').text(total);
+            $('#statOnline').text(online);
+            $('#statOffline').text(total - online);
+            $('#statStreams').text(streams);
+            $('#activePill').text('当前：' + activeName);
+        }
+
+        function findRow(id) {
+            for (var i = 0; i < rows.length; i++) {
+                if (GB.Api.field(rows[i], ['id'], '') === id) { return rows[i]; }
+            }
+            return null;
+        }
+
+        /* ---------------- 拉取 / 探测 ---------------- */
+        function load(probe) {
+            var $btn = probe ? $('#btnProbeAll') : $('#btnRefresh');
+            var text = $btn.text();
+            $btn.prop('disabled', true).text(probe ? '探测中…' : '刷新中…');
+
+            var req = probe ? GB.Api.probeAllMediaServers() : GB.Api.listMediaServers();
+            req.done(function (reply) {
+                var f = fields(reply);
+                rows = f.list;
+                render();
+                GB.log('#logBox', (probe ? '已探测 ' : '已加载 ') + rows.length + ' 台流媒体服务器', 'ok');
+            }).fail(function (xhr) {
+                GB.log('#logBox', GB.fail(xhr, '获取服务器清单失败'), 'err');
+            }).always(function () {
+                $btn.prop('disabled', false).text(text);
+            });
+        }
+
+        /* ---------------- 表单 ---------------- */
+        function setForm(o) {
+            o = o || {};
+            $('#fId').val(GB.Api.field(o, ['id'], ''));
+            $('#fName').val(GB.Api.field(o, ['name'], ''));
+            $('#fType').val(String(GB.Api.field(o, ['type'], 'zlm')).toLowerCase());
+            $('#fApiBase').val(GB.Api.field(o, ['apiBase'], ''));
+            $('#fSecret').val(GB.Api.field(o, ['secret'], ''));
+            $('#fPlayBase').val(GB.Api.field(o, ['playBase'], ''));
+            $('#fMediaIp').val(GB.Api.field(o, ['mediaIp'], ''));
+            $('#fRtpPort').val(GB.Api.field(o, ['rtpPort'], '') || '');
+            $('#fApp').val(GB.Api.field(o, ['app'], ''));
+            $('#fRemark').val(GB.Api.field(o, ['remark'], ''));
+            $('#formTitle').text(GB.Api.field(o, ['id'], '') ? '编辑服务器' : '新增服务器');
+            $('#btnCancel').toggle(!!GB.Api.field(o, ['id'], ''));
+            $('#formTip').hide();
+            updateUrlHint();
+            renderPlatformInfo();
+        }
+
+        function updateUrlHint() {
+            var o = {
+                type: $('#fType').val(), playBase: $('#fPlayBase').val(),
+                apiBase: $('#fApiBase').val(), app: $('#fApp').val()
+            };
+            $('#urlHint').text(playHint(o));
+        }
+
+        /* 类型联动默认值：zlm -> rtp / 9000；srs -> live / 空 */
+        $('#fType').on('change', function () {
+            var t = $(this).val();
+            if (!$('#fApp').val()) { $('#fApp').val(t === 'zlm' ? 'rtp' : (t === 'srs' ? 'live' : '')); }
+            if (t === 'zlm' && !$('#fRtpPort').val()) { $('#fRtpPort').val('9000'); }
+            updateUrlHint();
+            renderPlatformInfo();
+        });
+        $('#fPlayBase,#fApiBase,#fApp').on('input', updateUrlHint);
+
+        function collect() {
+            return {
+                id: $.trim($('#fId').val()),
+                name: $.trim($('#fName').val()),
+                type: $('#fType').val(),
+                apiBase: $.trim($('#fApiBase').val()),
+                secret: $.trim($('#fSecret').val()),
+                playBase: $.trim($('#fPlayBase').val()),
+                mediaIp: $.trim($('#fMediaIp').val()),
+                rtpPort: parseInt($('#fRtpPort').val(), 10) || 0,
+                app: $.trim($('#fApp').val()),
+                remark: $.trim($('#fRemark').val())
+            };
+        }
+
+        /** 必填校验：把提示放在对应字段旁边（页内提示，不用右上角弹层） */
+        function validate(o) {
+            var tips = [];
+            if (!o.name) { tips.push('请填写「名称」'); }
+            if (!o.apiBase) { tips.push('请填写「API 地址」'); }
+            if (o.apiBase && !/^https?:\/\//i.test(o.apiBase)) { tips.push('「API 地址」需以 http:// 或 https:// 开头'); }
+            if (tips.length) {
+                $('#formTip').addClass('error').removeClass('info ok').show().html(tips.join('<br/>'));
+                return false;
+            }
+            $('#formTip').hide();
+            return true;
+        }
+
+        function save() {
+            var o = collect();
+            if (!validate(o)) { return; }
+
+            var $btn = $('#btnSave').prop('disabled', true).text('保存中…');
+            GB.Api.saveMediaServer(o).done(function (reply) {
+                var ok = GB.Api.field(reply, ['success', 'Success'], null);
+                var msg = GB.Api.field(reply, ['message', 'Message'], 'OK');
+                if (ok === false) {
+                    $('#formTip').addClass('error').removeClass('info ok').show().text('保存失败：' + msg);
+                    GB.log('#logBox', '保存失败：' + msg, 'err');
+                    return;
+                }
+                GB.log('#logBox', '已保存：' + o.name, 'ok');
+                GB.toast('已保存');
+                setForm({});
+                load(false);
+            }).fail(function (xhr) {
+                GB.log('#logBox', GB.fail(xhr, '保存失败'), 'err');
+            }).always(function () {
+                $btn.prop('disabled', false).text('保存');
+            });
+        }
+
+        /* ---------------- 事件 ---------------- */
+        $('#btnNew').on('click', function () { setForm({ type: 'zlm', app: 'rtp', rtpPort: 9000 }); });
+        $('#btnFormReset').on('click', function () { setForm({}); });
+        $('#btnCancel').on('click', function () { setForm({}); });
+        $('#btnSave').on('click', save);
+        $('#btnRefresh').on('click', function () { load(false); });
+        $('#btnProbeAll').on('click', function () { load(true); });
+
+        $('#srvBody').on('click', 'button[data-act]', function () {
+            var act = $(this).data('act');
+            var id = String($(this).data('id'));
+            var row = findRow(id);
+            if (!row) { return; }
+
+            if (act === 'edit') { setForm(row); window.scrollTo(0, document.body.scrollHeight); return; }
+
+            if (act === 'probe') {
+                var $b = $(this).prop('disabled', true).text('探测中…');
+                GB.Api.probeMediaServer(id).done(function (reply) {
+                    var online = GB.Api.field(reply, ['online'], false);
+                    var msg = GB.Api.field(reply, ['message'], '');
+                    var latency = GB.Api.field(reply, ['latencyMs'], 0);
+                    for (var i = 0; i < rows.length; i++) {
+                        if (GB.Api.field(rows[i], ['id'], '') === id) { rows[i] = reply; break; }
+                    }
+                    render();
+                    GB.log('#logBox', GB.Api.field(row, ['name'], id) + ' 探测：' + (online ? '在线' : '离线')
+                        + '（' + latency + 'ms）' + (msg ? ' ' + msg : ''), online ? 'ok' : 'err');
+                }).fail(function (xhr) {
+                    GB.log('#logBox', GB.fail(xhr, '探测失败'), 'err');
+                }).always(function () { $b.prop('disabled', false).text('探测'); });
+                return;
+            }
+
+            if (act === 'active') {
+                GB.Api.setActiveMediaServer(id).done(function (reply) {
+                    var ok = GB.Api.field(reply, ['success'], null);
+                    var msg = GB.Api.field(reply, ['message'], '');
+                    if (ok === false) { GB.log('#logBox', '切换失败：' + msg, 'err'); GB.toast('切换失败'); return; }
+                    GB.log('#logBox', '已切换当前流媒体服务器：' + GB.Api.field(row, ['name'], id), 'ok');
+                    GB.toast('已切换');
+                    load(false);
+                }).fail(function (xhr) { GB.log('#logBox', GB.fail(xhr, '切换失败'), 'err'); });
+                return;
+            }
+
+            if (act === 'del') {
+                var name = GB.Api.field(row, ['name'], id);
+                if (!window.confirm('确定删除流媒体服务器「' + name + '」？')) { return; }
+                GB.Api.deleteMediaServer(id).done(function (reply) {
+                    var ok = GB.Api.field(reply, ['success'], null);
+                    if (ok === false) { GB.log('#logBox', '删除失败：' + GB.Api.field(reply, ['message'], ''), 'err'); return; }
+                    GB.log('#logBox', '已删除：' + name, 'ok');
+                    load(false);
+                }).fail(function (xhr) { GB.log('#logBox', GB.fail(xhr, '删除失败'), 'err'); });
+            }
+        });
+
+        /* ---------------- 初始化 ---------------- */
+        renderRefs();
+        renderPlatformInfo();
+        GB.log('#logBox', '加载流媒体服务器清单…');
+        load(false);
+    });
+</script>
+</body>
+</html>

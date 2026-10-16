@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Concurrent;
 using GB28181.Net;
 using GB28181.Servers.SIPMonitor;
@@ -41,6 +41,11 @@ namespace GB28181.Servers.SIPMessages
         void DeviceCatalogQuery();
         void DeviceCatalogQuery(string deviceId);
         void DeviceCatalogSubscribe(string deviceId);
+
+        /// <summary>
+        /// 目录订阅 / 取消订阅（expires=0 表示退订，见 RFC3265）
+        /// </summary>
+        void DeviceCatalogSubscribe(SIPEndPoint remoteEP, string remoteID, int expires);
         int RecordFileQuery(string deviceId, DateTime startTime, DateTime endTime, string type);
 
 
@@ -105,6 +110,11 @@ namespace GB28181.Servers.SIPMessages
         /// 预置位查询接收
         /// </summary>
         event Action<SIPEndPoint, PresetInfo> OnPresetQueryReceived;
+
+        /// <summary>
+        /// 移动设备位置数据上报接收
+        /// </summary>
+        event Action<SIPEndPoint, MobilePositionNotify> OnMobilePositionReceived;
 
         #endregion
 

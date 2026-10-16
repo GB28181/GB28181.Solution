@@ -22,6 +22,13 @@ service VideoSession {
       body: "*"
     };
   }
+  //Download（录像下载，媒体流由流媒体服务器接收落盘）
+  rpc StartDownload (StartDownloadRequest) returns (StartDownloadReply) {
+    option (google.api.http) = {
+      post: "/v1/VideoSession/StartDownload"
+      body: "*"
+    };
+  }
   //Stop Video
   rpc Stop (StopRequest) returns (StopReply) {
     option (google.api.http) = {
@@ -94,6 +101,23 @@ message StartPlaybackRequest {
 	string end_time = 8;
 }
 message StartPlaybackReply {
+	Header hdr = 1;
+	Status status = 2;
+	string ipaddr = 3;
+	int32 port = 4;
+}
+
+// 录像下载请求（字段与回放一致；下载速度用 PlaybackControl 的 Scale 控制）
+message StartDownloadRequest {
+	Header hdr =1;
+	TransportProtocol trans_proto = 2;
+	int32 port = 3;
+	string ipaddr = 4;
+	string gbid = 5;
+	string begin_time = 7;
+	string end_time = 8;
+}
+message StartDownloadReply {
 	Header hdr = 1;
 	Status status = 2;
 	string ipaddr = 3;

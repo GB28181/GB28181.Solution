@@ -1,4 +1,4 @@
-﻿// ============================================================================
+// ============================================================================
 // FileName: WrapperImpersonationContext.cs
 //
 // Description:
@@ -54,7 +54,6 @@ public class WrapperImpersonationContext
         m_Password = password;
     }
 
-    [PermissionSetAttribute(SecurityAction.Demand, Name = "FullTrust")]
     public void Enter()
     {
         if (this.IsInContext) return;
@@ -83,7 +82,6 @@ public class WrapperImpersonationContext
         }
     }
 
-    [PermissionSetAttribute(SecurityAction.Demand, Name = "FullTrust")]
     public void Leave()
     {
         if (this.IsInContext == false) return;

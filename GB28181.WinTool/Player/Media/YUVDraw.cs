@@ -1,4 +1,4 @@
-﻿using Helpers;
+using Helpers;
 using System;
 using System.Drawing;
 using System.Drawing.Imaging;
@@ -24,7 +24,7 @@ namespace GB28181.WinTool.Codec
         private IntPtr _hwnd = IntPtr.Zero;
         private int _width;
         private int _height;
-        private bool _isWorking = false;
+        private volatile bool _isWorking = false;
         private bool _DDMODE = true;
         public YUVDirectDraw(Control control) {
             _hwnd = control.Handle;
@@ -170,7 +170,7 @@ namespace GB28181.WinTool.Codec
         private FFScale _scale = null;
         private int _width;
         private int _height;
-        private bool _isWorking = false;
+        private volatile bool _isWorking = false;
         private System.Drawing.Bitmap _image = null;
         private object _sync = new object();
         private byte[] _buffer = null;
@@ -191,10 +191,19 @@ namespace GB28181.WinTool.Codec
         public void Stop() {
             if (!_isWorking)
                 return;
+            // .NET Core 3.0+ 不再支持 Thread.Abort（会抛 PlatformNotSupportedException），
+            // 改为协作式停止：先置标志，再等绘制线程自己退出。
             _isWorking = false;
-            Clean();
-            _thread.Abort();
+            var thread = _thread;
             _thread = null;
+            if (thread != null) {
+                try {
+                    thread.Join(1000);
+                } catch (Exception) {
+                }
+            }
+            // 线程退出后再清屏，避免被仍在运行的绘制线程覆盖
+            Clean();
         }
 
         public void SetSize(int width, int height) {
@@ -258,7 +267,9 @@ namespace GB28181.WinTool.Codec
 
         private void DrawThread() {
             long tick = 0;
-            while (true) {
+            // 必须跟随 _isWorking 退出：原实现是 while(true)，只能靠 Thread.Abort 结束，
+            // 而该 API 在当前目标框架已不可用。
+            while (_isWorking) {
                 lock (_sync) {
                     if (_buffer != null && tick != _tick) {
                         _Draw(_buffer);

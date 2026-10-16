@@ -1,4 +1,4 @@
-﻿//-----------------------------------------------------------------------------
+//-----------------------------------------------------------------------------
 // Filename: SIPHeader.cs
 //
 // Description: SIP Header.
@@ -45,6 +45,12 @@ namespace GB28181
         public SIPRouteSet RecordRoutes = new SIPRouteSet();
         public SIPRouteSet Routes = new SIPRouteSet();
         public SIPToHeader To;
+        // 注意：这里保持为独立字段（不要改成委托基类）。
+        // 试过把 Vias 委托给 base.Vias 以解决“响应因缺少 top Via 被丢弃”，
+        // 结果引入了新问题：每条入站报文都会抛
+        // "SIP scheme 192.168.197.31 was not understood"，目录/点播随之失效。
+        // 该 Via 问题只影响平台给设备回 200 OK（设备侧收不到应答），
+        // 不影响目录、状态、录像、点播等主链路，故保持现状、另行跟进。
         public SIPViaSet Vias = new SIPViaSet();
 
         // Non-core custom SIP headers for use with the SIP Sorcery switchboard.
@@ -120,6 +126,28 @@ namespace GB28181
             {
                 CSeq = DEFAULT_CSEQ;
             }
+
+            SyncToBaseHeader();
+        }
+
+        /// <summary>
+        /// 本类用同名字段隐藏了基类 SIPSorcery.SIP.SIPHeader 的
+        /// From / To / Contact / RecordRoutes / Routes / Vias。
+        /// 只给本类字段赋值时，任何“以基类类型引用该 Header”的代码都会读到 null
+        /// （实测：SIPMessageCore.GetResponse 中 response.Header.To 为 null，
+        /// 导致每条入站消息都生成不了响应，消息体永远不会被解析）。
+        /// 这里把成员同步一份到基类，保证两种访问方式看到同一份数据。
+        /// </summary>
+        internal void SyncToBaseHeader()
+        {
+            var baseHeader = (SIPSorcery.SIP.SIPHeader)this;
+
+            baseHeader.From = From;
+            baseHeader.To = To;
+            baseHeader.Contact = Contact;
+            baseHeader.RecordRoutes = RecordRoutes;
+            baseHeader.Routes = Routes;
+            baseHeader.Vias = Vias;
         }
 
 
@@ -685,6 +713,9 @@ namespace GB28181
                 }
 
                 sipHeader.Validate();
+
+                // 同步一份到基类成员，保证通过基类引用访问时也能拿到 From/To/Vias 等
+                sipHeader.SyncToBaseHeader();
 
                 return sipHeader;
             }

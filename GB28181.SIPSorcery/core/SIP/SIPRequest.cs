@@ -38,12 +38,38 @@ namespace GB28181
 
         private delegate bool IsLocalSIPSocketDelegate(string socket, SIPProtocolsEnum protocol);
 
-        public SIPHeader Header { get; set; }
-        public SIPRoute ReceivedRoute { get; set; }
+        // 说明：以下 4 个成员原本是“隐藏基类成员”的独立字段/属性，
+        // 导致解析阶段写的是派生成员，而 sipsorcery 内部以及大量以“基类类型”接收本对象的
+        // 代码读的是基类成员 —— 两边永远对不上。
+        // 实测后果：SIPTransaction..ctor 里 transactionRequest.Header.Vias 为 null，
+        // 点播/回放在建事务时抛 NullReferenceException。
+        //
+        // 这里统一改为委托基类成员：只有一份数据，两种访问方式必然一致；
+        // 同时属性名与类型保持不变，下游代码无需改动。
 
-        //		public DateTime Created = DateTime.Now;
-        public SIPEndPoint RemoteSIPEndPoint;               // The remote IP socket the request was received from or sent to.
-        public SIPEndPoint LocalSIPEndPoint;                // The local SIP socket the request was received on or sent from.
+        public SIPHeader Header
+        {
+            get { return (SIPHeader)base.Header; }
+            set { base.Header = value; }
+        }
+
+        public SIPRoute ReceivedRoute
+        {
+            get { return base.ReceivedRoute; }
+            set { base.ReceivedRoute = value; }
+        }
+
+        public SIPEndPoint RemoteSIPEndPoint               // The remote IP socket the request was received from or sent to.
+        {
+            get { return base.RemoteSIPEndPoint; }
+            set { base.RemoteSIPEndPoint = value; }
+        }
+
+        public SIPEndPoint LocalSIPEndPoint                // The local SIP socket the request was received on or sent from.
+        {
+            get { return base.LocalSIPEndPoint; }
+            set { base.LocalSIPEndPoint = value; }
+        }
 
 
 
@@ -65,18 +91,13 @@ namespace GB28181
 
             try
             {
-                var sipRequest = ParseSIPRequest(sipMessage);
+                // 原实现是 var sipRequest = ParseSIPRequest(sipMessage);
+                // 实参类型就是 SIPMessage，会解析到本方法自身 —— 构成无限递归。
+                // 这里改为直接构造 GB28181.SIPRequest 并填充字段。
                 string statusLine = sipMessage.FirstLine;
                 int firstSpacePosn = statusLine.IndexOf(" ", StringComparison.CurrentCultureIgnoreCase);
 
                 string method = statusLine.Substring(0, firstSpacePosn).Trim();
-                sipRequest.Method = SIPMethods.GetMethod(method);
-                if (sipRequest.Method == SIPMethodsEnum.UNKNOWN)
-                {
-                    sipRequest.UnknownMethod = method;
-                    logger.Warn("Unknown SIP method received " + sipRequest.UnknownMethod + ".");
-                }
-
                 statusLine = statusLine.Substring(firstSpacePosn).Trim();
                 int secondSpacePosn = statusLine.IndexOf(" ", StringComparison.CurrentCultureIgnoreCase);
 
@@ -84,10 +105,18 @@ namespace GB28181
                 {
                     uriStr = statusLine.Substring(0, secondSpacePosn);
 
-                    sipRequest.URI = SIPURI.ParseSIPURI(uriStr);
+                    SIPRequest sipRequest = new SIPRequest(SIPMethods.GetMethod(method), SIPURI.ParseSIPURI(uriStr));
+                    if (sipRequest.Method == SIPMethodsEnum.UNKNOWN)
+                    {
+                        sipRequest.UnknownMethod = method;
+                        logger.Warn("Unknown SIP method received " + sipRequest.UnknownMethod + ".");
+                    }
+
                     sipRequest.SIPVersion = statusLine.Substring(secondSpacePosn, statusLine.Length - secondSpacePosn).Trim();
                     sipRequest.Header = SIPHeader.ParseSIPHeaders(sipMessage.SIPHeaders);
-                    sipRequest.Body = System.Text.Encoding.UTF8.GetString(sipMessage.Body);
+                    // REGISTER 等请求没有消息体，此时 sipMessage.Body 为 null，
+                    // 直接 Encoding.GetString(null) 会抛 ArgumentNullException
+                    sipRequest.Body = (sipMessage.Body == null) ? string.Empty : System.Text.Encoding.UTF8.GetString(sipMessage.Body);
 
                     return sipRequest;
                 }

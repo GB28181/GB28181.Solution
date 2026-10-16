@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing;
@@ -28,13 +28,22 @@ namespace GB28181.WinTool
         }
         public void Start()
         {
+            // 防止重复 Start 泄漏上一个播放器（其线程/解码器不会被回收）
+            if (_player != null)
+            {
+                _player.Stop();
+            }
             YUVGDIDraw draw = new YUVGDIDraw(this);
             _player = new MediaPlayer(draw, false);
             _player.Start();
         }
         public void Stop()
         {
-            _player.Stop();
+            // Start() 之前 _player 为 null：直接调用会 NRE（例如未启动就点「停止」）
+            if (_player != null)
+            {
+                _player.Stop();
+            }
         }
     }
 }

@@ -1,13 +1,30 @@
 syntax = "proto3";
 
+import "Protos/google/api/annotations.proto";
+
 option csharp_namespace = "GB28181.Service.Protos.DeviceCatalog";
 
 package GrpcDeviceCatalog;
 
 service DeviceCatalog {
-  rpc DeviceCatalogQuery (DeviceCatalogQueryRequest) returns (DeviceCatalogQueryReply) {}
-  rpc DeviceCatalogSubscribe (DeviceCatalogSubscribeRequest) returns (DeviceCatalogSubscribeReply) {}
-  rpc DeviceCatalogNotify (DeviceCatalogNotifyRequest) returns (DeviceCatalogNotifyReply) {}
+  rpc DeviceCatalogQuery (DeviceCatalogQueryRequest) returns (DeviceCatalogQueryReply) {
+    option (google.api.http) = {
+      post: "/v1/DeviceCatalog/DeviceCatalogQuery"
+      body: "*"
+    };
+  }
+  rpc DeviceCatalogSubscribe (DeviceCatalogSubscribeRequest) returns (DeviceCatalogSubscribeReply) {
+    option (google.api.http) = {
+      post: "/v1/DeviceCatalog/DeviceCatalogSubscribe"
+      body: "*"
+    };
+  }
+  rpc DeviceCatalogNotify (DeviceCatalogNotifyRequest) returns (DeviceCatalogNotifyReply) {
+    option (google.api.http) = {
+      post: "/v1/DeviceCatalog/DeviceCatalogNotify"
+      body: "*"
+    };
+  }
 }
 
 message DeviceCatalogQueryRequest {

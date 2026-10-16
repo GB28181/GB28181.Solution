@@ -1,0 +1,85 @@
+syntax = "proto3";
+
+import "Protos/google/api/annotations.proto";
+
+option csharp_namespace = "GB28181.Service.Protos.PlatformConfig";
+
+package GrpcPlatformConfig;
+
+// 平台自身接入配置（服务端 Config/gb28181.xml）。
+//
+// 这里描述的是「本平台作为一个 SIP 服务端，用什么身份、在哪个地址端口上被设备注册」：
+// 设备 / 下级平台侧要填的「SIP 服务器 ID / SIP 域 / SIP 服务器地址 / 端口」全部由这里的
+// LocalID / LocalIP / LocalPort 决定，因此这份配置是设备能不能接进来的前提。
+//
+// 注意：SIP 通道在服务端启动时绑定 UDP 端口，保存后必须重启服务端才会生效，
+// 因此写接口会返回 restart_required 与备份文件路径。
+service PlatformConfig {
+
+  // 读取当前配置文件里的接入配置
+  rpc GetPlatformConfig (PlatformConfigEmpty) returns (PlatformConfigReply) {
+    option (google.api.http) = {
+      post: "/v1/PlatformConfig/GetPlatformConfig"
+      body: "*"
+    };
+  }
+
+  // 保存接入配置（写回 Config/gb28181.xml，写前自动备份）
+  rpc SavePlatformConfig (PlatformConfigSaveRequest) returns (PlatformConfigOpReply) {
+    option (google.api.http) = {
+      post: "/v1/PlatformConfig/SavePlatformConfig"
+      body: "*"
+    };
+  }
+}
+
+message PlatformConfigEmpty {
+}
+
+// 当前配置（取自配置文件）
+message PlatformConfigReply {
+  string local_id = 1;             // 平台 SIP 编码（20 位，设备侧「SIP 服务器 ID / 平台 ID」填它）
+  string local_ip = 2;             // 平台对外 IP（必须是设备可达地址，不能填 127.0.0.1）
+  int32 local_port = 3;            // SIP 信令端口（UDP），设备注册的目的端口
+  int32 remote_port = 4;           // 默认对端端口
+  bool authentication = 5;         // 是否要求注册鉴权
+  string sip_username = 6;
+  string sip_password = 7;
+  string msg_protocol = 8;         // 信令传输协议：UDP / TCP
+  string stream_protocol = 9;      // 媒体传输协议：UDP / TCP
+  string msg_encode = 10;          // 报文编码：GB2312 / UTF-8
+  int32 keepalive_interval = 11;   // 心跳间隔（毫秒）
+  int32 keepalive_number = 12;     // 允许缺失的心跳次数
+  string media_ip = 13;            // 媒体接收地址（回放 SDP 的连接地址取这里）
+  int32 media_port = 14;           // 媒体接收端口
+  string sip_domain = 15;          // 由 LocalID 前 10 位推导（设备侧「SIP 域」填它）
+  string config_path = 16;         // 配置文件绝对路径
+  bool restart_required = 17;      // true = 文件比进程启动时间新，改动尚未生效
+  bool success = 18;
+  string message = 19;             // 读取结果说明
+}
+
+// 保存请求（字段与上面一一对应，不含只读字段）
+message PlatformConfigSaveRequest {
+  string local_id = 1;
+  string local_ip = 2;
+  int32 local_port = 3;
+  int32 remote_port = 4;
+  bool authentication = 5;
+  string sip_username = 6;
+  string sip_password = 7;
+  string msg_protocol = 8;
+  string stream_protocol = 9;
+  string msg_encode = 10;
+  int32 keepalive_interval = 11;
+  int32 keepalive_number = 12;
+  string media_ip = 13;
+  int32 media_port = 14;
+}
+
+message PlatformConfigOpReply {
+  bool success = 1;
+  string message = 2;
+  bool restart_required = 3;       // 保存后恒为 true：SIP 通道需重启才重建
+  string backup_path = 4;          // 写入前生成的备份文件
+}

@@ -1,4 +1,4 @@
-﻿using GB28181.Net;
+using GB28181.Net;
 using GB28181.Servers;
 using GB28181.Servers.SIPMessages;
 using GB28181.Servers.SIPMonitor;
@@ -31,7 +31,11 @@ namespace GB28181.WinTool
         private Queue<Catalog> _catalogQueue = new Queue<Catalog>();
         private Thread _cataThread;
         private static ILog logger = AppState.logger;
-        private bool _isStop = true;
+        /// <summary>后台处理循环开关（心跳/目录线程）。原字段名 _isStop 语义相反，已更名；volatile 保证跨线程可见</summary>
+        private volatile bool _isRunning = true;
+
+        /// <summary>SIP 服务是否已启动（「启动」按钮防重入用）</summary>
+        private bool _serviceStarted = false;
         //private string _dir = AppDomain.CurrentDomain.BaseDirectory + "Config";
         private DateTime _keepaliveTime;
         private Thread _keepaliveThread;
@@ -63,6 +67,116 @@ namespace GB28181.WinTool
                 return key;
             }
         }
+
+        /// <summary>
+        /// 当前在「设备列表」中选中的设备编码；未选中时为空字符串。
+        /// </summary>
+        private string SelectedDeviceId
+        {
+            get { return DevKey.ToString(); }
+        }
+
+        /// <summary>
+        /// 当前选中设备的监控实例。
+        /// 原实现到处直接索引 ConcurrentDictionary（`NodeMonitorService[DevKey.ToString()]`），
+        /// 未选中设备或所选通道未注册时会抛 KeyNotFoundException 直接崩到界面。
+        /// 这里改为安全获取：取不到就提示原因并返回 null，调用处用 `DevMonitor?.Xxx()` 即可。
+        /// </summary>
+        private ISIPMonitorCore DevMonitor
+        {
+            get
+            {
+                string deviceId = SelectedDeviceId;
+                if (string.IsNullOrEmpty(deviceId))
+                {
+                    ShowTip("请先在「设备列表」中选择一个通道，再执行该操作");
+                    return null;
+                }
+
+                ISIPMonitorCore monitor;
+                if (_messageCore == null
+                    || !_messageCore.NodeMonitorService.TryGetValue(deviceId, out monitor)
+                    || monitor == null)
+                {
+                    ShowTip("设备未注册或不可寻址：" + deviceId + "（可先执行「目录查询」确认设备已注册）");
+                    return null;
+                }
+                return monitor;
+            }
+        }
+
+        /// <summary>
+        /// 状态栏提示 + 日志；可从任意线程调用。
+        /// </summary>
+        private void ShowTip(string msg)
+        {
+            logger.Warn(msg);
+            if (!IsHandleCreated || IsDisposed)
+            {
+                return;
+            }
+            if (InvokeRequired)
+            {
+                BeginInvoke(new Action<string>(ShowTip), msg);
+                return;
+            }
+            lblStatus.Text = msg;
+            lblStatus.ForeColor = Color.OrangeRed;
+        }
+
+        /// <summary>
+        /// 当前已订阅 OnStreamReady 的设备编码（订阅与退订必须成对，
+        /// 原实现退订时用的是"此刻选中的设备"，换设备后旧订阅会永久残留）。
+        /// </summary>
+        private string _streamSubscribedDeviceId = null;
+
+        /// <summary>解析录像起止时间；格式非法时提示并返回 false（原实现直接 DateTime.Parse，填错即抛异常）</summary>
+        private bool TryGetRecordTimes(out DateTime startTime, out DateTime endTime)
+        {
+            startTime = DateTime.MinValue;
+            endTime = DateTime.MinValue;
+            if (!DateTime.TryParse(txtStartTime.Text.Trim(), out startTime))
+            {
+                ShowTip("开始时间格式不正确：" + txtStartTime.Text.Trim());
+                return false;
+            }
+            if (!DateTime.TryParse(txtStopTime.Text.Trim(), out endTime))
+            {
+                ShowTip("结束时间格式不正确：" + txtStopTime.Text.Trim());
+                return false;
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// 按"订阅时记录的设备"退订 OnStreamReady。
+        /// 原实现退订时用的是"此刻选中的设备"，换设备后旧订阅会永久残留、帧回调被重复触发。
+        /// </summary>
+        private void UnsubscribeStreamReady()
+        {
+            if (string.IsNullOrEmpty(_streamSubscribedDeviceId))
+            {
+                return;
+            }
+
+            ISIPMonitorCore subscribed;
+            if (_messageCore != null
+                && _messageCore.NodeMonitorService.TryGetValue(_streamSubscribedDeviceId, out subscribed)
+                && subscribed != null)
+            {
+                subscribed.OnStreamReady -= Form1_OnStreamReady;
+            }
+            _streamSubscribedDeviceId = null;
+        }
+
+        /// <summary>订阅 OnStreamReady：先退订旧设备，再订阅当前设备，保证一一对应</summary>
+        private void SubscribeStreamReady(ISIPMonitorCore monitor)
+        {
+            UnsubscribeStreamReady();
+            monitor.OnStreamReady += Form1_OnStreamReady;
+            _streamSubscribedDeviceId = SelectedDeviceId;
+        }
+
         #endregion
 
         #region 委托回调
@@ -149,9 +263,9 @@ namespace GB28181.WinTool
             {
                 PerformanceMonitorPrefix = SIPSorceryPerformanceMonitor.REGISTRAR_PREFIX
             };
-            SIPAccount account = SipStorage.Instance.Accounts.FirstOrDefault();
-            var sipChannels = SIPTransportConfig.ParseSIPChannelsNode(account);
-            m_sipTransport.AddSIPChannel(sipChannels);
+            // SIP 通道统一由 SIPMessageCore.Start() 按本地账号创建；
+            // 这里若再 ParseSIPChannelsNode + AddSIPChannel，会与 Start() 重复绑定
+            // 同一端口（UDP 5061），第二个通道构造时抛 SocketException。
 
             SipStorage sipAccountStorage = new SipStorage();
             IMemoCache<Camera> memocache = new DeviceObjectCache();
@@ -173,28 +287,40 @@ namespace GB28181.WinTool
         #endregion
 
         #region 开始/停止服务
-        private void btnStart_Click(object sender, System.EventArgs e)
+
+        /// <summary>
+        /// 挂载 / 卸载 SIP 消息回调。
+        /// 先全部 -= 再按需 +=：事件 -= 对未挂载的处理器是空操作，
+        /// 这样"启动→停止→启动"不会把同一处理器挂多次（重复刷新 UI、重复处理）。
+        /// </summary>
+        private void BindMessageCoreEvents(bool bind)
         {
-            //_tn = new TreeNode();
-            //tvCalatog.Nodes.Add(_tn);
-            //_bg = new TreeNode();
-            //_tn.Nodes.Add(_bg);
+            if (_messageCore == null)
+            {
+                return;
+            }
 
-            //tvCalatog.Nodes.Add(_tn);
-            _keepaliveTime = DateTime.Now;
-            playerWin = new GB28181.WinTool.PlayerControl();
-            playerWin.Start();
-            Initialize();
+            _messageCore.OnServiceChanged -= SIPServiceChangeHandle;
+            _messageCore.OnCatalogReceived -= m_msgCore_OnCatalogReceived;
+            _messageCore.OnNotifyCatalogReceived -= MessageCore_OnNotifyCatalogReceived;
+            _messageCore.OnAlarmReceived -= MessageCore_OnAlarmReceived;
+            _messageCore.OnRecordInfoReceived -= MessageCore_OnRecordInfoReceived;
+            _messageCore.OnKeepaliveReceived -= MessageCore_OnKeepaliveReceived;
+            _messageCore.OnDeviceStatusReceived -= DeviceStatusReceived;
+            _messageCore.OnDeviceInfoReceived -= DeviceInfoReceived;
+            _messageCore.OnMediaStatusReceived -= MediaStatusReceived;
+            _messageCore.OnPresetQueryReceived -= _messageCore_OnPresetQueryReceived;
+            _messageCore.OnDeviceConfigDownloadReceived -= _messageCore_OnDeviceConfigDownloadReceived;
 
-            _cataThread.Start();
-            _keepaliveThread.Start();
+            if (!bind)
+            {
+                return;
+            }
 
-            _messageCore.Start();
             _messageCore.OnServiceChanged += SIPServiceChangeHandle;
             _messageCore.OnCatalogReceived += m_msgCore_OnCatalogReceived;
             _messageCore.OnNotifyCatalogReceived += MessageCore_OnNotifyCatalogReceived;
             _messageCore.OnAlarmReceived += MessageCore_OnAlarmReceived;
-
             _messageCore.OnRecordInfoReceived += MessageCore_OnRecordInfoReceived;
             _messageCore.OnKeepaliveReceived += MessageCore_OnKeepaliveReceived;
             _messageCore.OnDeviceStatusReceived += DeviceStatusReceived;
@@ -202,8 +328,42 @@ namespace GB28181.WinTool
             _messageCore.OnMediaStatusReceived += MediaStatusReceived;
             _messageCore.OnPresetQueryReceived += _messageCore_OnPresetQueryReceived;
             _messageCore.OnDeviceConfigDownloadReceived += _messageCore_OnDeviceConfigDownloadReceived;
-            lblStatus.Text = "sip服务已启动。。。";
-            lblStatus.ForeColor = Color.FromArgb(0, 192, 0);
+        }
+
+        private void btnStart_Click(object sender, System.EventArgs e)
+        {
+            // 防重入：原实现重复点「启动」会重复初始化服务与后台线程
+            if (_serviceStarted)
+            {
+                ShowTip("SIP 服务已在运行，如需重启请先点「停止」");
+                return;
+            }
+            _serviceStarted = true;
+            try
+            {
+                _keepaliveTime = DateTime.Now;
+                playerWin = new GB28181.WinTool.PlayerControl();
+                playerWin.Start();
+                Initialize();
+
+                // 必须重置：否则"停止→启动"后新线程的循环条件为 false，心跳/目录线程空转不干活
+                _isRunning = true;
+                _cataThread.Start();
+                _keepaliveThread.Start();
+
+                _messageCore.Start();
+                BindMessageCoreEvents(true);
+                lblStatus.Text = "sip服务已启动。。。";
+                lblStatus.ForeColor = Color.FromArgb(0, 192, 0);
+            }
+            catch (Exception ex)
+            {
+                // 初始化中途失败必须回滚，否则会一直卡在"已在运行"状态，无法再启动
+                _serviceStarted = false;
+                _isRunning = false;
+                logger.Error("btnStart_Click 启动失败：" + ex);
+                ShowTip("启动 SIP 服务失败：" + ex.Message);
+            }
         }
 
         void _messageCore_OnDeviceConfigDownloadReceived(SIPEndPoint arg1, DeviceConfigDownload config)
@@ -218,14 +378,15 @@ namespace GB28181.WinTool
 
         private void btnStop_Click(object sender, EventArgs e)
         {
-            playerWin.Stop();
-            _isStop = false;
-            _messageCore.Stop();
-            _messageCore.OnServiceChanged -= SIPServiceChangeHandle;
-            _messageCore.OnCatalogReceived -= m_msgCore_OnCatalogReceived;
-            _messageCore.OnNotifyCatalogReceived -= MessageCore_OnNotifyCatalogReceived;
-            _messageCore.OnRecordInfoReceived -= MessageCore_OnRecordInfoReceived;
-            _messageCore.OnKeepaliveReceived -= MessageCore_OnKeepaliveReceived;
+            // 未启动就点「停止」时 playerWin / _messageCore 还是 null，原来会直接 NRE
+            playerWin?.Stop();
+            _isRunning = false;
+            if (_messageCore != null)
+            {
+                _messageCore.Stop();
+                BindMessageCoreEvents(false);
+            }
+            _serviceStarted = false;
             lvDev.Items.Clear();
             lblStatus.Text = "sip服务已停止。。。";
             lblStatus.ForeColor = Color.Blue;
@@ -235,7 +396,7 @@ namespace GB28181.WinTool
         #region 心跳消息
         private void HandleKeepalive()
         {
-            while (_isStop)
+            while (_isRunning)
             {
                 if (_keepQueue.Count > 0)
                 {
@@ -285,7 +446,7 @@ namespace GB28181.WinTool
         #region 目录查询/通知
         private void HandleCata()
         {
-            while (_isStop)
+            while (_isRunning)
             {
                 if (_catalogQueue.Count > 0)
                 {
@@ -296,7 +457,8 @@ namespace GB28181.WinTool
                 }
                 else
                 {
-                    Thread.Sleep(1);
+                    // 原来是 Thread.Sleep(1) 的忙等：空队列时几乎不让出 CPU
+                    Thread.Sleep(10);
                 }
             }
         }
@@ -317,12 +479,19 @@ namespace GB28181.WinTool
             Invoke(new Action(() =>
             {
                 MessageBox.Show(msg);
-                var key = new MonitorKey()
+
+                // 报警可能来自未纳管的设备：直接索引字典会抛 KeyNotFoundException
+                ISIPMonitorCore monitor;
+                if (_messageCore != null
+                    && _messageCore.NodeMonitorService.TryGetValue(alarm.DeviceID, out monitor)
+                    && monitor != null)
                 {
-                    CmdType = CommandType.Play,
-                    DeviceID = alarm.DeviceID
-                };
-                _messageCore.NodeMonitorService[key.ToString()].AlarmResponse(alarm);
+                    monitor.AlarmResponse(alarm);
+                }
+                else
+                {
+                    logger.Warn("收到未纳管设备的报警，未回执：DeviceID=" + alarm.DeviceID);
+                }
                 //txtMsg.Text = msg;
             }));
         }
@@ -336,12 +505,12 @@ namespace GB28181.WinTool
             {
                 return;
             }
-            new Action(() =>
+            // 原实现把委托丢给 BeginInvoke 执行，等于从线程池线程直接改 ListView（跨线程访问 UI）
+            Invoke(new Action(() =>
             {
                 foreach (var item in notify.DeviceList.Items)
                 {
-                    var listview = lvDev.Items.Cast<ListViewItem>();
-                    foreach (var view in listview)
+                    foreach (ListViewItem view in lvDev.Items)
                     {
                         if (item.DeviceID == view.ImageKey)
                         {
@@ -350,7 +519,7 @@ namespace GB28181.WinTool
                         }
                     }
                 }
-            }).BeginInvoke(null, null);
+            }));
 
         }
 
@@ -367,6 +536,11 @@ namespace GB28181.WinTool
         private TreeNode _tn;
         private TreeNode _bg;
         private List<ListViewItem> _devList;
+        /// <summary>
+        /// _devList 的并发保护：目录线程（SetDevText）写入，UI 线程（树节点选择 / 目录查询）读取或清空。
+        /// List&lt;T&gt; 不是线程安全的，原来会出现"集合已被修改"异常或条目丢失。
+        /// </summary>
+        private readonly object _devListLock = new object();
         /// <summary>
         /// 设置设备目录
         /// </summary>
@@ -428,12 +602,15 @@ namespace GB28181.WinTool
                     case DevCataType.Device:    //设备类型
                         lvItem = new ListViewItem(new string[] { _devSN.ToString(), item.Name, item.Status.ToString() });
                         lvItem.ImageKey = item.DeviceID;
-                        _devList.Add(lvItem);
+                        lock (_devListLock)
+                        {
+                            _devList.Add(lvItem);
+                            _devSN++;
+                        }
                         this.Invoke(new Action(() =>
                         {
                             lvDev.Items.Add(lvItem);
                         }));
-                        _devSN++;
                         break;
                 }
             }
@@ -479,19 +656,19 @@ namespace GB28181.WinTool
         private void btnConfigQuery_Click(object sender, EventArgs e)
         {
             string configType = cbxConfig.SelectedValue.ToString();
-            _messageCore.NodeMonitorService[DevKey.ToString()].DeviceConfigQuery(configType);
+            DevMonitor?.DeviceConfigQuery(configType);
         }
 
         //设备状态查询
         private void btnStateSearch_Click(object sender, EventArgs e)
         {
-            _messageCore.NodeMonitorService[DevKey.ToString()].DeviceStateQuery();
+            DevMonitor?.DeviceStateQuery();
         }
 
         //设备详细信息查询
         private void btnDevSearch_Click(object sender, EventArgs e)
         {
-            _messageCore.NodeMonitorService[DevKey.ToString()].DeviceInfoQuery();
+            DevMonitor?.DeviceInfoQuery();
         }
 
         //设备信息查询回调函数
@@ -522,7 +699,7 @@ namespace GB28181.WinTool
         //设备重启
         private void brnRenboot_Click(object sender, EventArgs e)
         {
-            _messageCore.NodeMonitorService[DevKey.ToString()].DeviceReboot();
+            DevMonitor?.DeviceReboot();
         }
 
         //设备配置
@@ -536,7 +713,7 @@ namespace GB28181.WinTool
             int expiration = (int)numIntervalTimeOut.Value;
             int heartBeatInterval = (int)numIntervalTime.Value;
             int heartBeatToal = (int)numIntervalTotal.Value;
-            _messageCore.NodeMonitorService[DevKey.ToString()].DeviceConfig(name, expiration, heartBeatInterval, heartBeatToal);
+            DevMonitor?.DeviceConfig(name, expiration, heartBeatInterval, heartBeatToal);
         }
         public byte[] ConvertUnicodeToUTF8(string message)
         {
@@ -557,25 +734,25 @@ namespace GB28181.WinTool
         //事件订阅
         private void btnEventSubscribe_Click(object sender, EventArgs e)
         {
-            _messageCore.NodeMonitorService[DevKey.ToString()].DeviceEventSubscribe();
+            DevMonitor?.DeviceEventSubscribe();
         }
 
         //布防
         private void btnSetGuard_Click(object sender, EventArgs e)
         {
-            _messageCore.NodeMonitorService[DevKey.ToString()].DeviceControlSetGuard();
+            DevMonitor?.DeviceControlSetGuard();
         }
 
         //撤防
         private void btResetGuard_Click(object sender, EventArgs e)
         {
-            _messageCore.NodeMonitorService[DevKey.ToString()].DeviceControlResetGuard();
+            DevMonitor?.DeviceControlResetGuard();
         }
 
         //报警复位
         private void btnAlarmReset_Click(object sender, EventArgs e)
         {
-            _messageCore.NodeMonitorService[DevKey.ToString()].DeviceControlResetAlarm();
+            DevMonitor?.DeviceControlResetAlarm();
         }
         #endregion
 
@@ -583,16 +760,19 @@ namespace GB28181.WinTool
         //目录订阅
         private void btnCatalogSubscribe_Click(object sender, EventArgs e)
         {
-            _messageCore.NodeMonitorService[DevKey.ToString()].DeviceCatalogSubscribe(true);
+            DevMonitor?.DeviceCatalogSubscribe(false);
         }
 
         //目录查询
         private void btnCatalogSearch_Click(object sender, EventArgs e)
         {
-            _devSN = 1;
             lvDev.Items.Clear();
             //lvCata.Items.Clear();
-            _devList.Clear();
+            lock (_devListLock)
+            {
+                _devSN = 1;
+                _devList.Clear();
+            }
             //_bg.Nodes.Clear();
             _messageCore.DeviceCatalogQuery();
         }
@@ -602,21 +782,36 @@ namespace GB28181.WinTool
         //开始实时视频
         private void BtnReal_Click(object sender, EventArgs e)
         {
-            SIPAccount account = SipStorage.Instance.Accounts.FirstOrDefault();
+            // 账号读取失败要给出明确提示：原实现直接 FirstOrDefault() 后取属性，配置缺失即 NRE
+            SIPAccount account = null;
+            try
+            {
+                account = SipStorage.Instance.GetLocalSipAccout();
+            }
+            catch (Exception ex)
+            {
+                ShowTip("读取本地 SIP 账号失败：" + ex.Message);
+                return;
+            }
 
-            int[] mediaPort =  { account.MediaPort };
+            var monitor = DevMonitor;
+            if (monitor == null)
+            {
+                return;
+            }
+
+            int[] mediaPort = { account.MediaPort };
             string ip = account.MediaIP.ToString();
             _analyzer = new StreamAnalyzer();
-            _messageCore.NodeMonitorService[DevKey.ToString()].RealVideoReq(mediaPort, ip, true);
-            //_messageCore.NodeMonitorService[DevKey.ToString()].RealVideoReq();
-            _messageCore.NodeMonitorService[DevKey.ToString()].OnStreamReady += Form1_OnStreamReady;
+            monitor.RealVideoReq(mediaPort, ip, true);
+            SubscribeStreamReady(monitor);
         }
 
         //停止实时视频
         private void BtnBye_Click(object sender, EventArgs e)
         {
-            _messageCore.NodeMonitorService[DevKey.ToString()].OnStreamReady -= Form1_OnStreamReady;
-            _messageCore.NodeMonitorService[DevKey.ToString()].ByeVideoReq();
+            UnsubscribeStreamReady();
+            DevMonitor?.ByeVideoReq();
         }
 
         FileStream m_fs;
@@ -672,54 +867,54 @@ namespace GB28181.WinTool
         //录像播放(点播)
         private void btnRecord_Click(object sender, EventArgs e)
         {
-            _analyzer = new StreamAnalyzer();
-            var key = DevKey;
-            key.CmdType = CommandType.Playback;
+            var monitor = DevMonitor;
+            if (monitor == null)
+            {
+                return;
+            }
 
-            DateTime startTime = DateTime.Parse(txtStartTime.Text.Trim());
-            DateTime stopTime = DateTime.Parse(txtStopTime.Text.Trim());
-            _messageCore.NodeMonitorService[key.ToString()].BackVideoReq(startTime, stopTime);
-            //      _messageCore.NodeMonitorService[key.ToString()].OnStreamReady += Form1_OnStreamReady;
+            DateTime startTime, stopTime;
+            if (!TryGetRecordTimes(out startTime, out stopTime))
+            {
+                return;
+            }
+
+            _analyzer = new StreamAnalyzer();
+            monitor.BackVideoReq(startTime, stopTime);
         }
 
         //终止点播(停止)
         private void btnStopRecord_Click(object sender, EventArgs e)
         {
-            var key = DevKey;
-            key.CmdType = CommandType.Playback;
-            _messageCore.NodeMonitorService[key.ToString()].ByeVideoReq();
-            _messageCore.NodeMonitorService[key.ToString()].OnStreamReady -= Form1_OnStreamReady;
+            UnsubscribeStreamReady();
+            DevMonitor?.ByeVideoReq();
         }
 
         //暂停播放
         private void btnPause_Click(object sender, EventArgs e)
         {
-            var key = DevKey;
-            key.CmdType = CommandType.Playback;
-            _messageCore.NodeMonitorService[key.ToString()].BackVideoPauseControlReq();
+            DevMonitor?.BackVideoPauseControlReq();
         }
         //继续播放
         private void btnPlay_Click(object sender, EventArgs e)
         {
-            var key = DevKey;
-            key.CmdType = CommandType.Playback;
-            _messageCore.NodeMonitorService[key.ToString()].BackVideoContinuePlayingControlReq();
+            DevMonitor?.BackVideoContinuePlayingControlReq();
         }
         //播放倍数设置
         private void btnSdu_Click(object sender, EventArgs e)
         {
-            var key = DevKey;
-            key.CmdType = CommandType.Playback;
-            string range = txtScale.Text.Trim();
-            _messageCore.NodeMonitorService[key.ToString()].BackVideoPlaySpeedControlReq(range);
+            DevMonitor?.BackVideoPlaySpeedControlReq(txtScale.Text.Trim());
         }
         //拖动播放
         private void button17_Click(object sender, EventArgs e)
         {
-            var key = DevKey;
-            key.CmdType = CommandType.Playback;
-            int time = int.Parse(txtDragDrop.Text.Trim());
-            _messageCore.NodeMonitorService[key.ToString()].BackVideoPlayPositionControlReq(time);
+            int time;
+            if (!int.TryParse(txtDragDrop.Text.Trim(), out time))
+            {
+                ShowTip("拖动位置必须是整数（秒）：" + txtDragDrop.Text.Trim());
+                return;
+            }
+            DevMonitor?.BackVideoPlayPositionControlReq(time);
         }
 
 
@@ -727,38 +922,50 @@ namespace GB28181.WinTool
         //录像文件查询
         private void btnRecordGet_Click(object sender, EventArgs e)
         {
+            DateTime startTime, stopTime;
+            if (!TryGetRecordTimes(out startTime, out stopTime))
+            {
+                return;
+            }
+
             _recordSN = 1;
             lvRecord.Items.Clear();
-            DateTime startTime = DateTime.Parse(txtStartTime.Text.Trim());
-            DateTime stopTime = DateTime.Parse(txtStopTime.Text.Trim());
-            //key.CmdType = CommandType.Playback;
-            string type = cbxRecordType.SelectedValue.ToString();
-            _messageCore.NodeMonitorService[DevKey.ToString()].RecordFileQuery(startTime, stopTime, type);
+            string type = cbxRecordType.SelectedValue == null ? "all" : cbxRecordType.SelectedValue.ToString();
+            DevMonitor?.RecordFileQuery(startTime, stopTime, type);
         }
 
         //录像文件下载
         private void btnRecordDownload_Click(object sender, EventArgs e)
         {
-            var key = DevKey;
-            key.CmdType = CommandType.Playback;
+            var monitor = DevMonitor;
+            if (monitor == null)
+            {
+                return;
+            }
 
-            DateTime startTime = DateTime.Parse(txtStartTime.Text.Trim());
-            DateTime stopTime = DateTime.Parse(txtStopTime.Text.Trim());
+            DateTime startTime, stopTime;
+            if (!TryGetRecordTimes(out startTime, out stopTime))
+            {
+                return;
+            }
 
-            _messageCore.NodeMonitorService[key.ToString()].VideoDownloadReq(startTime, stopTime);
-            _messageCore.NodeMonitorService[key.ToString()].OnStreamReady += Form1_OnStreamReady;
+            // 原实现漏了 _analyzer 初始化，帧回调里 _analyzer 为 null，
+            // 异常又被空 catch 吞掉，表现为"下载没有任何画面且不报错"
+            _analyzer = new StreamAnalyzer();
+            monitor.VideoDownloadReq(startTime, stopTime);
+            SubscribeStreamReady(monitor);
         }
 
         //开始手动录像
         private void btnStartRecord_Click(object sender, EventArgs e)
         {
-            _messageCore.NodeMonitorService[DevKey.ToString()].DeviceControlRecord(true);
+            DevMonitor?.DeviceControlRecord(true);
         }
 
         //停止手动录像
         private void btnStopRd_Click(object sender, EventArgs e)
         {
-            _messageCore.NodeMonitorService[DevKey.ToString()].DeviceControlRecord(false);
+            DevMonitor?.DeviceControlRecord(false);
         }
         #endregion
 
@@ -767,55 +974,55 @@ namespace GB28181.WinTool
         //上
         private void btnUP_Click(object sender, EventArgs e)
         {
-            _messageCore.NodeMonitorService[DevKey.ToString()].PtzContrl(PTZCommand.Up, int.Parse(numberSpeed.Value.ToString()));
+            DevMonitor?.PtzContrl(PTZCommand.Up, int.Parse(numberSpeed.Value.ToString()));
         }
 
         //下
         private void btnDown_Click(object sender, EventArgs e)
         {
-            _messageCore.NodeMonitorService[DevKey.ToString()].PtzContrl(PTZCommand.Down, int.Parse(numberSpeed.Value.ToString()));
+            DevMonitor?.PtzContrl(PTZCommand.Down, int.Parse(numberSpeed.Value.ToString()));
         }
 
         //左
         private void btnLeft_Click(object sender, EventArgs e)
         {
-            _messageCore.NodeMonitorService[DevKey.ToString()].PtzContrl(PTZCommand.Left, int.Parse(numberSpeed.Value.ToString()));
+            DevMonitor?.PtzContrl(PTZCommand.Left, int.Parse(numberSpeed.Value.ToString()));
         }
 
         //右
         private void btnRight_Click(object sender, EventArgs e)
         {
-            _messageCore.NodeMonitorService[DevKey.ToString()].PtzContrl(PTZCommand.Right, int.Parse(numberSpeed.Value.ToString()));
+            DevMonitor?.PtzContrl(PTZCommand.Right, int.Parse(numberSpeed.Value.ToString()));
         }
 
         //左上
         private void btnLeftUP_Click(object sender, EventArgs e)
         {
-            _messageCore.NodeMonitorService[DevKey.ToString()].PtzContrl(PTZCommand.UpLeft, int.Parse(numberSpeed.Value.ToString()));
+            DevMonitor?.PtzContrl(PTZCommand.UpLeft, int.Parse(numberSpeed.Value.ToString()));
         }
 
         //右上
         private void btnRightUP_Click(object sender, EventArgs e)
         {
-            _messageCore.NodeMonitorService[DevKey.ToString()].PtzContrl(PTZCommand.UpRight, int.Parse(numberSpeed.Value.ToString()));
+            DevMonitor?.PtzContrl(PTZCommand.UpRight, int.Parse(numberSpeed.Value.ToString()));
         }
 
         //左下
         private void btnLeftDown_Click(object sender, EventArgs e)
         {
-            _messageCore.NodeMonitorService[DevKey.ToString()].PtzContrl(PTZCommand.DownLeft, int.Parse(numberSpeed.Value.ToString()));
+            DevMonitor?.PtzContrl(PTZCommand.DownLeft, int.Parse(numberSpeed.Value.ToString()));
         }
 
         //右下
         private void btnRightDown_Click(object sender, EventArgs e)
         {
-            _messageCore.NodeMonitorService[DevKey.ToString()].PtzContrl(PTZCommand.DownRight, int.Parse(numberSpeed.Value.ToString()));
+            DevMonitor?.PtzContrl(PTZCommand.DownRight, int.Parse(numberSpeed.Value.ToString()));
         }
 
         //停止
         private void btnPTZStop_Click(object sender, EventArgs e)
         {
-            _messageCore.NodeMonitorService[DevKey.ToString()].PtzContrl(PTZCommand.Stop, int.Parse(numberSpeed.Value.ToString()));
+            DevMonitor?.PtzContrl(PTZCommand.Stop, int.Parse(numberSpeed.Value.ToString()));
         }
         #endregion
 
@@ -823,14 +1030,14 @@ namespace GB28181.WinTool
         //设置预置位
         private void btnSetPreset_Click(object sender, EventArgs e)
         {
-            _messageCore.NodeMonitorService[DevKey.ToString()].PtzContrl(PTZCommand.SetPreset, int.Parse(numberSpeed.Value.ToString()));
+            DevMonitor?.PtzContrl(PTZCommand.SetPreset, int.Parse(numberSpeed.Value.ToString()));
         }
 
         //查询预置位
         private void btnSearchPreset_Click(object sender, EventArgs e)
         {
             cbxPreset.Items.Clear();
-            _messageCore.NodeMonitorService[DevKey.ToString()].DevicePresetQuery();
+            DevMonitor?.DevicePresetQuery();
         }
 
         //private Dictionary<string, string> presetList = new Dictionary<string, string>();
@@ -868,7 +1075,7 @@ namespace GB28181.WinTool
         /// 调用预置位
         private void btnGetPreset_Click(object sender, EventArgs e)
         {
-            _messageCore.NodeMonitorService[DevKey.ToString()].PtzContrl(PTZCommand.GetPreset, int.Parse(numberSpeed.Value.ToString()));
+            DevMonitor?.PtzContrl(PTZCommand.GetPreset, int.Parse(numberSpeed.Value.ToString()));
         }
 
         //删除预置位
@@ -876,7 +1083,7 @@ namespace GB28181.WinTool
         {
             if (cbxPreset.SelectedItem != null)
             {
-                _messageCore.NodeMonitorService[DevKey.ToString()].PtzContrl(PTZCommand.RemovePreset, int.Parse(cbxPreset.SelectedItem.ToString()));
+                DevMonitor?.PtzContrl(PTZCommand.RemovePreset, int.Parse(cbxPreset.SelectedItem.ToString()));
                 cbxPreset.Items.Remove(cbxPreset.SelectedItem);
                 //presetList.Remove(cbxPreset.SelectedText.ToString());
                 //reloadPreset();
@@ -889,37 +1096,37 @@ namespace GB28181.WinTool
         //变倍+
         private void btnZoom1_Click(object sender, EventArgs e)
         {
-            _messageCore.NodeMonitorService[DevKey.ToString()].PtzContrl(PTZCommand.Zoom1, int.Parse(numberSpeed.Value.ToString()));
+            DevMonitor?.PtzContrl(PTZCommand.Zoom1, int.Parse(numberSpeed.Value.ToString()));
         }
 
         //变倍-
         private void btnZoom2_Click(object sender, EventArgs e)
         {
-            _messageCore.NodeMonitorService[DevKey.ToString()].PtzContrl(PTZCommand.Zoom2, int.Parse(numberSpeed.Value.ToString()));
+            DevMonitor?.PtzContrl(PTZCommand.Zoom2, int.Parse(numberSpeed.Value.ToString()));
         }
 
         //聚焦+
         private void btnFocus1_Click(object sender, EventArgs e)
         {
-            _messageCore.NodeMonitorService[DevKey.ToString()].PtzContrl(PTZCommand.Focus1, int.Parse(numberSpeed.Value.ToString()));
+            DevMonitor?.PtzContrl(PTZCommand.Focus1, int.Parse(numberSpeed.Value.ToString()));
         }
 
         //聚焦-
         private void btnFocus2_Click(object sender, EventArgs e)
         {
-            _messageCore.NodeMonitorService[DevKey.ToString()].PtzContrl(PTZCommand.Focus2, int.Parse(numberSpeed.Value.ToString()));
+            DevMonitor?.PtzContrl(PTZCommand.Focus2, int.Parse(numberSpeed.Value.ToString()));
         }
 
         //光圈开
         private void btnIris1_Click(object sender, EventArgs e)
         {
-            _messageCore.NodeMonitorService[DevKey.ToString()].PtzContrl(PTZCommand.Iris1, int.Parse(numberSpeed.Value.ToString()));
+            DevMonitor?.PtzContrl(PTZCommand.Iris1, int.Parse(numberSpeed.Value.ToString()));
         }
 
         //光圈关
         private void btnIris2_Click(object sender, EventArgs e)
         {
-            _messageCore.NodeMonitorService[DevKey.ToString()].PtzContrl(PTZCommand.Iris2, int.Parse(numberSpeed.Value.ToString()));
+            DevMonitor?.PtzContrl(PTZCommand.Iris2, int.Parse(numberSpeed.Value.ToString()));
         }
         #endregion
 
@@ -948,14 +1155,14 @@ namespace GB28181.WinTool
         private void btnZoomIn_Click(object sender, EventArgs e)
         {
             var zoom = DragZoomValue();
-            _messageCore.NodeMonitorService[DevKey.ToString()].DragZoomContrl(zoom, true);
+            DevMonitor?.DragZoomContrl(zoom, true);
         }
 
         //拉框缩小
         private void btnZoomOut_Click(object sender, EventArgs e)
         {
             var zoom = DragZoomValue();
-            _messageCore.NodeMonitorService[DevKey.ToString()].DragZoomContrl(zoom, false);
+            DevMonitor?.DragZoomContrl(zoom, false);
         }
         #endregion
 
@@ -963,13 +1170,13 @@ namespace GB28181.WinTool
         //看守位开
         private void btnPositionOpen_Click(object sender, EventArgs e)
         {
-            _messageCore.NodeMonitorService[DevKey.ToString()].HomePositionControl(true);
+            DevMonitor?.HomePositionControl(true);
         }
 
         //看守位关
         private void btnPositionClose_Click(object sender, EventArgs e)
         {
-            _messageCore.NodeMonitorService[DevKey.ToString()].HomePositionControl(false);
+            DevMonitor?.HomePositionControl(false);
         }
         #endregion
         #endregion
@@ -1037,6 +1244,12 @@ namespace GB28181.WinTool
 
         private void doPsByte(byte[] psDate)
         {
+            // 原实现直接取 psDate[0..3]：短帧/空帧会抛 IndexOutOfRangeException（且被上层静默吞掉）
+            if (psDate == null || psDate.Length < 5)
+            {
+                logger.Warn("doPsByte：PS 数据长度不足，已丢弃（len=" + (psDate == null ? "null" : psDate.Length.ToString()) + "）");
+                return;
+            }
             if (!(psDate[0] == 0 && psDate[1] == 0 && psDate[2] == 1 && psDate[3] == 0xBA))
             {
                 Console.WriteLine("出错了！！！！！！！！");
@@ -1098,6 +1311,8 @@ namespace GB28181.WinTool
             }
             catch (Exception ex)
             {
+                // 原实现是空 catch：解码/播放出错时完全静默，画面不动也查不到原因
+                logger.Error("HandlES 处理视频帧失败：" + ex.Message);
             }
         }
 
@@ -1238,14 +1453,14 @@ a=rtpmap:97 MPEG4/90000";
         /// <param name="e"></param>
         private void BtnAudioNotify_Click(object sender, EventArgs e)
         {
-            _messageCore.NodeMonitorService[DevKey.ToString()].AudioPublishNotify();
+            DevMonitor?.AudioPublishNotify();
         }
 
 
         private void btnSubPositionInfo_Click(object sender, EventArgs e)
         {
             int interval = (int)numInterval.Value;
-            _messageCore.NodeMonitorService[DevKey.ToString()].MobilePositionQueryRequest(interval, true);
+            DevMonitor?.MobilePositionQueryRequest(interval, false);
         }
 
         #endregion
@@ -1253,7 +1468,7 @@ a=rtpmap:97 MPEG4/90000";
         private void btnSubscribeCancel_Click(object sender, EventArgs e)
         {
             int interval = (int)numInterval.Value;
-            _messageCore.NodeMonitorService[DevKey.ToString()].MobilePositionQueryRequest(interval, false);
+            DevMonitor?.MobilePositionQueryRequest(interval, true);
         }
         #region 移动设备位置数据订阅/通知
 
@@ -1286,7 +1501,7 @@ a=rtpmap:97 MPEG4/90000";
         /// <param name="e"></param>
         private void btnKeyFrame_Click(object sender, EventArgs e)
         {
-            _messageCore.NodeMonitorService[DevKey.ToString()].MakeKeyFrameRequest();
+            DevMonitor?.MakeKeyFrameRequest();
         }
 
         private void tvCalatog_AfterSelect(object sender, TreeViewEventArgs e)
@@ -1298,16 +1513,23 @@ a=rtpmap:97 MPEG4/90000";
             lvDev.Items.Clear();
             if (e.Node.Tag.ToString() == DevCataType.CityCata.ToString())
             {
-                foreach (var item in _devList)
+                // 先取快照再遍历：目录线程可能同时往 _devList 里加条目
+                List<ListViewItem> snapshot;
+                lock (_devListLock)
+                {
+                    snapshot = new List<ListViewItem>(_devList);
+                }
+                foreach (var item in snapshot)
                 {
                     lvDev.Items.Add(item);
                 }
             }
         }
 
+        //按钮文案「目录订阅取消订阅」
         private void button2_Click_1(object sender, EventArgs e)
         {
-            _messageCore.NodeMonitorService[DevKey.ToString()].DeviceCatalogSubscribe(false);
+            DevMonitor?.DeviceCatalogSubscribe(true);
         }
     }
 

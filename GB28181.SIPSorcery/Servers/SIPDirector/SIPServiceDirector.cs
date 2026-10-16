@@ -1,4 +1,4 @@
-﻿
+
 using System;
 using System.Collections.Generic;
 using System.Net.Sockets;
@@ -27,15 +27,132 @@ namespace GB28181.Servers
         public List<Dictionary<string, DateTime>> VideoSessionAlive => _VideoSessionKeepAlive;
         private List<Dictionary<string, DateTime>> _VideoSessionKeepAlive = new List<Dictionary<string, DateTime>>();
 
+        // 设备异步上报的结果缓存：设备回响应时写入，REST 接口按设备编码读取
+        private readonly Dictionary<string, DeviceInfo> _deviceInfos = new Dictionary<string, DeviceInfo>();
+        public Dictionary<string, DeviceInfo> DeviceInfos => _deviceInfos;
+        private readonly Dictionary<string, PresetInfo> _presetInfos = new Dictionary<string, PresetInfo>();
+        public Dictionary<string, PresetInfo> PresetInfos => _presetInfos;
+        private readonly Dictionary<string, DeviceConfigDownload> _deviceConfigs = new Dictionary<string, DeviceConfigDownload>();
+        public Dictionary<string, DeviceConfigDownload> DeviceConfigs => _deviceConfigs;
+
+        // 设备主动上报（报警/语音广播）：队列式缓存，等接口来拉取
+        private const int MaxPendingReports = 200;
+        private readonly Queue<Alarm> _alarmQueue = new Queue<Alarm>();
+        public Queue<Alarm> Alarms => _alarmQueue;
+        private readonly Queue<VoiceBroadcastNotify> _voiceBroadcastQueue = new Queue<VoiceBroadcastNotify>();
+        public Queue<VoiceBroadcastNotify> VoiceBroadcasts => _voiceBroadcastQueue;
+        private readonly Queue<MobilePositionNotify> _mobilePositionQueue = new Queue<MobilePositionNotify>();
+        public Queue<MobilePositionNotify> MobilePositions => _mobilePositionQueue;
+
         public SIPServiceDirector(ISipMessageCore sipCoreMessageService)
         {
             _sipCoreMessageService = sipCoreMessageService;
-            //_sipCoreMessageService.OnCatalogReceived += _sipCoreMessageService_OnCatalogReceived;
+            _sipCoreMessageService.OnCatalogReceived += _sipCoreMessageService_OnCatalogReceived;
             _sipCoreMessageService.OnNotifyCatalogReceived += _sipCoreMessageService_OnNotifyCatalogReceived;
             //_sipCoreMessageService.OnAlarmReceived += _sipCoreMessageService_OnAlarmReceived;
             _sipCoreMessageService.OnDeviceStatusReceived += _sipCoreMessageService_OnDeviceStatusReceived;
             _sipCoreMessageService.OnRecordInfoReceived += _sipCoreMessageService_OnRecordInfoReceived;
+            _sipCoreMessageService.OnDeviceInfoReceived += _sipCoreMessageService_OnDeviceInfoReceived;
+            _sipCoreMessageService.OnPresetQueryReceived += _sipCoreMessageService_OnPresetQueryReceived;
+            _sipCoreMessageService.OnDeviceConfigDownloadReceived += _sipCoreMessageService_OnDeviceConfigDownloadReceived;
+            _sipCoreMessageService.OnAlarmReceived += _sipCoreMessageService_OnAlarmReceived;
+            _sipCoreMessageService.OnVoiceBroadcaseReceived += _sipCoreMessageService_OnVoiceBroadcaseReceived;
+            _sipCoreMessageService.OnMobilePositionReceived += _sipCoreMessageService_OnMobilePositionReceived;
         }
+
+        #region 设备异步上报结果缓存
+
+        /// <summary>设备信息查询响应</summary>
+        private void _sipCoreMessageService_OnDeviceInfoReceived(SIPEndPoint remoteEP, DeviceInfo device)
+        {
+            if (device == null || string.IsNullOrEmpty(device.DeviceID))
+            {
+                return;
+            }
+            lock (_deviceInfos)
+            {
+                _deviceInfos[device.DeviceID] = device;
+            }
+        }
+
+        /// <summary>预置位查询响应</summary>
+        private void _sipCoreMessageService_OnPresetQueryReceived(SIPEndPoint remoteEP, PresetInfo preset)
+        {
+            if (preset == null || string.IsNullOrEmpty(preset.DeviceID))
+            {
+                return;
+            }
+            lock (_presetInfos)
+            {
+                _presetInfos[preset.DeviceID] = preset;
+            }
+        }
+
+        /// <summary>设备配置查询（ConfigDownload）响应</summary>
+        private void _sipCoreMessageService_OnDeviceConfigDownloadReceived(SIPEndPoint remoteEP, DeviceConfigDownload config)
+        {
+            if (config == null || string.IsNullOrEmpty(config.DeviceID))
+            {
+                return;
+            }
+            lock (_deviceConfigs)
+            {
+                _deviceConfigs[config.DeviceID] = config;
+            }
+        }
+
+        /// <summary>设备报警上报（入队，供接口拉取；超过上限丢最旧的，避免无界增长）</summary>
+        private void _sipCoreMessageService_OnAlarmReceived(Alarm alarm)
+        {
+            if (alarm == null)
+            {
+                return;
+            }
+            lock (_alarmQueue)
+            {
+                if (_alarmQueue.Count >= MaxPendingReports)
+                {
+                    _alarmQueue.Dequeue();
+                }
+                _alarmQueue.Enqueue(alarm);
+            }
+        }
+
+        /// <summary>语音广播通知（入队，供接口拉取）</summary>
+        private void _sipCoreMessageService_OnVoiceBroadcaseReceived(VoiceBroadcastNotify voice)
+        {
+            if (voice == null)
+            {
+                return;
+            }
+            lock (_voiceBroadcastQueue)
+            {
+                if (_voiceBroadcastQueue.Count >= MaxPendingReports)
+                {
+                    _voiceBroadcastQueue.Dequeue();
+                }
+                _voiceBroadcastQueue.Enqueue(voice);
+            }
+        }
+
+        /// <summary>移动设备位置数据上报（入队，供接口拉取）</summary>
+        private void _sipCoreMessageService_OnMobilePositionReceived(SIPEndPoint remoteEP, MobilePositionNotify position)
+        {
+            if (position == null)
+            {
+                return;
+            }
+            lock (_mobilePositionQueue)
+            {
+                if (_mobilePositionQueue.Count >= MaxPendingReports)
+                {
+                    _mobilePositionQueue.Dequeue();
+                }
+                _mobilePositionQueue.Enqueue(position);
+            }
+        }
+
+        #endregion
 
         //#region 报警通知
         //private void _sipCoreMessageService_OnAlarmReceived(Alarm obj)
@@ -88,6 +205,12 @@ namespace GB28181.Servers
                 var result = target.WaitRequestResult();
                 return result;
             });
+            // WaitRequestResult 现在带超时（超时返回 null），必须先判空再解引用
+            if (taskResult == null)
+            {
+                logger.Warn("RealVideoReq 超时，未收到设备 SIP 响应: " + gbid);
+                return null;
+            }
             var ipaddress = _sipCoreMessageService.GetReceiveIP(taskResult.Item2.Body);
             var port = _sipCoreMessageService.GetReceivePort(taskResult.Item2.Body, SDPMediaTypesEnum.video);
             var header = taskResult.Item1.Header;
@@ -116,6 +239,12 @@ namespace GB28181.Servers
                 var result = target.WaitRequestResult();
                 return result;
             });
+            // 同上：超时返回 null，需判空
+            if (taskResult == null)
+            {
+                logger.Warn("BackVideoReq 超时，未收到设备 SIP 响应: " + gbid);
+                return null;
+            }
             var ipaddress = _sipCoreMessageService.GetReceiveIP(taskResult.Item2.Body);
             var port = _sipCoreMessageService.GetReceivePort(taskResult.Item2.Body, SDPMediaTypesEnum.video);
             var header = taskResult.Item1.Header;
@@ -141,18 +270,23 @@ namespace GB28181.Servers
         #endregion
 
         #region 设备目录
-        //private void _sipCoreMessageService_OnCatalogReceived(Catalog obj)
-        //{
-        //    if (!Catalogs.ContainsKey(obj.DeviceID))
-        //    {
-        //        Catalogs.Add(obj.DeviceID, obj);
-        //    }
-        //    else
-        //    {
-        //        Catalogs.Remove(obj.DeviceID);
-        //        Catalogs.Add(obj.DeviceID, obj);
-        //    }
-        //}
+        /// <summary>
+        /// 目录查询响应：设备回目录后写入缓存，REST 接口按设备编码读取。
+        /// 注意：原实现里这段处理逻辑被整段注释、且构造函数中也没有订阅该事件，
+        /// 因此 Catalogs 永远为空 —— 目录接口必然超时返回空。
+        /// </summary>
+        private void _sipCoreMessageService_OnCatalogReceived(Catalog obj)
+        {
+            if (obj == null || string.IsNullOrEmpty(obj.DeviceID))
+            {
+                return;
+            }
+
+            lock (_Catalogs)
+            {
+                _Catalogs[obj.DeviceID] = obj;
+            }
+        }
         /// <summary>
         /// Device Catalog Query
         /// </summary>
@@ -266,6 +400,12 @@ namespace GB28181.Servers
                 var result = target.WaitRequestResult();
                 return result;
             });
+            // 同上：超时返回 null，需判空
+            if (taskResult == null)
+            {
+                logger.Warn("VideoDownloadReq 超时，未收到设备 SIP 响应: " + gbid);
+                return null;
+            }
             var ipaddress = _sipCoreMessageService.GetReceiveIP(taskResult.Item2.Body);
             var port = _sipCoreMessageService.GetReceivePort(taskResult.Item2.Body, SDPMediaTypesEnum.video);
             var header = taskResult.Item1.Header;

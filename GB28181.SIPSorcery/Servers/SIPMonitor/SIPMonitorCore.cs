@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
@@ -46,6 +46,9 @@ namespace GB28181.Servers.SIPMonitor
         private string _toTag;
         //  private SIPViaSet _via;
         private int _recordTotal = -1;
+
+        /// <summary>等待设备 SIP 响应的上限（秒），避免无响应时永久阻塞</summary>
+        private const int WaitResultSeconds = 15;
         //   private DevStatus _Status;
         private SIPAccount _sipAccount;
 
@@ -615,7 +618,27 @@ namespace GB28181.Servers.SIPMonitor
         {
             SIPAccount account = SipStorage.Instance.Accounts.FirstOrDefault();
 
-            var sdpConn = new SDPConnectionInformation(account.MediaIP.ToString());
+            // 优先使用调用方传入的媒体接收地址/端口（接口契约中的 ipaddr / port）；
+            // 仅在调用方未提供时才回退到平台配置里的流媒体服务器。
+            // 原实现无条件使用 account.MediaIP / account.MediaPort，把入参完全忽略，
+            // 导致“回放流被固定打到一个地址”，与接口声明不符。
+            string mediaIp = !string.IsNullOrWhiteSpace(localIp)
+                ? localIp
+                : (account != null && account.MediaIP != null ? account.MediaIP.ToString() : null);
+            if (string.IsNullOrWhiteSpace(mediaIp))
+            {
+                throw new InvalidOperationException("回放缺少媒体接收地址：调用未传 ipaddr，且平台配置中也没有 MediaIP");
+            }
+
+            int mediaPortValue = (mediaPort != null && mediaPort.Length > 0 && mediaPort[0] > 0)
+                ? mediaPort[0]
+                : (account != null ? account.MediaPort : 0);
+            if (mediaPortValue <= 0)
+            {
+                throw new InvalidOperationException("回放缺少媒体接收端口：调用未传 port，且平台配置中也没有 MediaPort");
+            }
+
+            var sdpConn = new SDPConnectionInformation(mediaIp);
 
             SDP sdp = new SDP
             {
@@ -625,7 +648,7 @@ namespace GB28181.Servers.SIPMonitor
                 SessionName = CommandType.Playback.ToString(),
                 Connection = sdpConn,
                 Timing = startTime + " " + stopTime,
-                Address = account.MediaIP.ToString(),// localIp,
+                Address = mediaIp,
                 URI = DeviceId + ":" + 0
             };
 
@@ -658,11 +681,15 @@ namespace GB28181.Servers.SIPMonitor
             }
             media.AddFormatParameterAttribute(psFormat.FormatID, psFormat.Name);
             media.AddFormatParameterAttribute(h264Format.FormatID, h264Format.Name);
-            media.Port = account.MediaPort;// mediaPort[0];
+            media.Port = mediaPortValue;
 
             sdp.Media.Add(media);
 
-            return sdp.ToString();
+            string sdpText = sdp.ToString();
+            // 便于核对回放流的实际接收地址/端口（与入参 ipaddr/port 是否一致）
+            logger.Debug("回放 SDP（接收 " + mediaIp + ":" + mediaPortValue + "）: " +
+                         sdpText.Replace("\r\n", " | ").Replace("\n", " | "));
+            return sdpText;
         }
 
         /// <summary>
@@ -1784,10 +1811,16 @@ namespace GB28181.Servers.SIPMonitor
         }
 
         /// <summary>
-        /// 目录订阅
+        /// 目录订阅 / 取消订阅（isStop=true 表示退订）。
+        /// 原实现是空方法，WinTool 的「目录订阅」按钮点了没有任何反应。
+        /// 直接用本监控实例的 RemoteEndPoint 下发：
+        /// SIPMessageCore 的"按设备编码"重载是靠 _remoteTransEPs 里存的平台编码匹配的，
+        /// 用通道编码去查会匹配不到而静默失败。
         /// </summary>
         public void DeviceCatalogSubscribe(bool isStop)
         {
+            _sipMsgCoreService.DeviceCatalogSubscribe(RemoteEndPoint, DeviceId, isStop ? 0 : 60000);
+            logger.Debug("DeviceCatalogSubscribe: device=" + DeviceId + ", isStop=" + isStop);
         }
 
         /// <summary>
@@ -2012,14 +2045,34 @@ namespace GB28181.Servers.SIPMonitor
         private SIPViaSet _vvia;
         //  private int sn = 1;
         /// <summary>
-        /// 移动设备位置订阅
+        /// 移动设备位置数据订阅 / 取消订阅。
+        /// 参数语义按参数名 isStop 为准：true=取消订阅，false=订阅
+        /// （原 XML 注释写成 "true订阅/false取消订阅"，与参数名相反，已纠正）。
+        /// 原实现是空方法（只剩一句 "code conflict" 注释），WinTool 的
+        /// 「移动位置数据订阅」「移动位置取消订阅」两个按钮点了都没有任何反应，
+        /// 平台侧的 /v1/DeviceEvent/MobilePositionSubscribe 也接到这个方法上。
+        /// 报文体按 GB/T 28181-2016 附录 A.2.4.1 构造：&lt;Query&gt; + CmdType/SN/DeviceID/Interval，
+        /// 取消订阅时 Interval=0。（仓库里原有的 PositioninfoSubNotify 用的是 Notify 根节点、
+        /// 且没有任何调用方，与规范不一致，故这里改用规范的 Query 模型。）
         /// </summary>
-        /// <param name="interval">移动设备位置信息上报时间间隔</param>
-        /// <param name="isStop">true订阅/false取消订阅</param>
         public void MobilePositionQueryRequest(int interval, bool isStop)
         {
-            // code conflict
+            int reportInterval = isStop ? 0 : (interval > 0 ? interval : 10);
 
+            SIPRequest catalogReq = QueryItems(RemoteEndPoint, DeviceId);
+            MobilePositionQuery query = new MobilePositionQuery
+            {
+                CmdType = CommandType.MobilePosition,
+                DeviceID = DeviceId,
+                SN = new Random().Next(1, ushort.MaxValue),
+                Interval = reportInterval
+            };
+            string xmlBody = MobilePositionQuery.Instance.Save<MobilePositionQuery>(query);
+            catalogReq.Body = xmlBody;
+            _sipMsgCoreService.SendRequest(RemoteEndPoint, catalogReq);
+
+            logger.Debug("MobilePositionQueryRequest: device=" + DeviceId
+                + ", interval=" + reportInterval + ", isStop=" + isStop);
         }
 
         public void PositioninfoSubNotify()
@@ -2149,9 +2202,18 @@ namespace GB28181.Servers.SIPMonitor
         }
 
         //Wait Result of the Operation
+        /// <summary>
+        /// 等待本次操作对应的 SIP 响应（由 AckRequest 唤醒）。
+        /// 原实现用 WaitOne() 无超时等待，设备不响应时会永久阻塞，进而挂住 gRPC 请求；
+        /// 这里限定等待上限，超时返回 null，由调用方按“未收到响应”处理。
+        /// </summary>
         public Tuple<SIPRequest, SIPResponse> WaitRequestResult()
         {
-            _autoResetEventForRpc.WaitOne();
+            if (!_autoResetEventForRpc.WaitOne(TimeSpan.FromSeconds(WaitResultSeconds)))
+            {
+                logger.Warn("WaitRequestResult 超时（" + WaitResultSeconds + "s），未收到设备 SIP 响应: " + DeviceId);
+                return null;
+            }
             _syncResponseContext.TryDequeue(out Tuple<SIPRequest, SIPResponse> sipResult);
             return sipResult;
         }

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Net.Sockets;
 using System.Threading.Tasks;
@@ -14,6 +14,36 @@ namespace GB28181.Servers
         Dictionary<string, DeviceStatus> DeviceStatuses { get; }
         Dictionary<string, RecordInfo> RecordInfoes { get; }
         List<Dictionary<string, DateTime>> VideoSessionAlive { get; }
+
+        /// <summary>
+        /// 设备信息查询响应缓存（key=设备编码），设备异步上报后由业务层读取
+        /// </summary>
+        Dictionary<string, DeviceInfo> DeviceInfos { get; }
+
+        /// <summary>
+        /// 预置位查询响应缓存（key=设备编码）
+        /// </summary>
+        Dictionary<string, PresetInfo> PresetInfos { get; }
+
+        /// <summary>
+        /// 设备配置查询（ConfigDownload）响应缓存（key=设备编码）
+        /// </summary>
+        Dictionary<string, DeviceConfigDownload> DeviceConfigs { get; }
+
+        /// <summary>
+        /// 设备主动上报的报警队列（队列式，供接口逐条拉取）
+        /// </summary>
+        Queue<Alarm> Alarms { get; }
+
+        /// <summary>
+        /// 语音广播通知队列（队列式，供接口逐条拉取）
+        /// </summary>
+        Queue<VoiceBroadcastNotify> VoiceBroadcasts { get; }
+
+        /// <summary>
+        /// 移动设备位置数据上报队列（队列式，供接口逐条拉取）
+        /// </summary>
+        Queue<MobilePositionNotify> MobilePositions { get; }
 
         //ip/port/protocol/ 
         Task<Tuple<string, int, GB28181.SIPHeader, ProtocolType>> RealVideoReq(string gbid, int[] mediaPort, string receiveIP);

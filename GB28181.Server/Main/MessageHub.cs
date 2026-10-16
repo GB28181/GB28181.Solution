@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Text;
 using GB28181.App;
@@ -221,17 +221,20 @@ namespace GB28181.Server.Main
                 var req = new QueryGBDeviceByGBIDsRequest();
                 logger.Debug("OnAlarmReceived Alarm: " + JsonConvert.SerializeObject(alarm));
                 req.GbIds.Add(alarm.DeviceID);
-                _rep = client.QueryGBDeviceByGBIDs(req);
+                // 加超时：DMS 不可达时不能把 SIP 消息分发线程长时间阻塞在这里
+                _rep = client.QueryGBDeviceByGBIDs(req, deadline: DateTime.UtcNow.AddSeconds(2));
                 if (_rep.Devices != null && _rep.Devices.Count > 0)
                 {
                     alm.DeviceID = _rep.Devices[0].GBID;
                     alm.DeviceName = _rep.Devices[0].Name;
+                    logger.Debug("QueryGBDeviceByGBIDsRequest-Alarm .Devices: " + _rep.Devices[0].ToString());
                 }
                 else
                 {
-                    logger.Debug("QueryGBDeviceByGBIDsResponse Devices.Count: " + _rep.Devices.Count);
+                    // 原来这里在 if 之外又取了一次 _rep.Devices[0]：
+                    // DMS 里查不到该设备（很常见）会抛 IndexOutOfRange，导致后面的 NATS 发布与报警回执都被跳过
+                    logger.Debug("QueryGBDeviceByGBIDsResponse Devices.Count: " + (_rep.Devices == null ? 0 : _rep.Devices.Count));
                 }
-                logger.Debug("QueryGBDeviceByGBIDsRequest-Alarm .Devices: " + _rep.Devices[0].ToString());
                 UInt64 timeStamp = (UInt64)(DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, 0)).TotalSeconds;
                 alm.EndTime = timeStamp;
                 alm.StartTime = timeStamp;
@@ -262,7 +265,17 @@ namespace GB28181.Server.Main
                 {
                     logger.Debug("OnAlarmReceived AlarmResponse: " + alm.ToString());
 
-                    _sipCoreMessageService.NodeMonitorService[alarm.DeviceID].AlarmResponse(alarm);
+                    // 报警可能来自未纳管的设备：直接索引字典会抛 KeyNotFoundException
+                    ISIPMonitorCore monitor;
+                    if (_sipCoreMessageService.NodeMonitorService.TryGetValue(alarm.DeviceID, out monitor)
+                        && monitor != null)
+                    {
+                        monitor.AlarmResponse(alarm);
+                    }
+                    else
+                    {
+                        logger.Warn("收到未纳管设备的报警，未回执：DeviceID=" + alarm.DeviceID);
+                    }
                 }).Invoke();
             }
             catch (Exception ex)
@@ -569,24 +582,59 @@ namespace GB28181.Server.Main
         //    }).Invoke();
         //}
 
+        /// <summary>
+        /// 设备信息查询响应。
+        /// 说明：这几个处理器被挂在 SIP 消息分发链路上（见 MainProcess），原先直接 throw
+        /// NotImplementedException —— 设备只要回一次 DeviceInfo/PresetQuery/MediaStatus/
+        /// ConfigDownload 响应，异常就会抛回分发线程。这里改为只记录日志，
+        /// 响应数据由 SIPServiceDirector 缓存后经 REST 对外提供。
+        /// </summary>
         internal void OnDeviceInfoReceived(SIPEndPoint arg1, DeviceInfo arg2)
         {
-            throw new NotImplementedException();
+            try
+            {
+                logger.Debug("OnDeviceInfoReceived: " + (arg2 == null ? "null" : arg2.DeviceID));
+            }
+            catch (Exception ex)
+            {
+                logger.Error("OnDeviceInfoReceived Exception: " + ex.Message);
+            }
         }
 
         internal void OnMediaStatusReceived(SIPEndPoint arg1, MediaStatus arg2)
         {
-            throw new NotImplementedException();
+            try
+            {
+                logger.Debug("OnMediaStatusReceived: " + (arg2 == null ? "null" : arg2.DeviceID));
+            }
+            catch (Exception ex)
+            {
+                logger.Error("OnMediaStatusReceived Exception: " + ex.Message);
+            }
         }
 
         internal void OnPresetQueryReceived(SIPEndPoint arg1, PresetInfo arg2)
         {
-            throw new NotImplementedException();
+            try
+            {
+                logger.Debug("OnPresetQueryReceived: " + (arg2 == null ? "null" : arg2.DeviceID));
+            }
+            catch (Exception ex)
+            {
+                logger.Error("OnPresetQueryReceived Exception: " + ex.Message);
+            }
         }
 
         internal void OnDeviceConfigDownloadReceived(SIPEndPoint arg1, DeviceConfigDownload arg2)
         {
-            throw new NotImplementedException();
+            try
+            {
+                logger.Debug("OnDeviceConfigDownloadReceived: " + (arg2 == null ? "null" : arg2.DeviceID));
+            }
+            catch (Exception ex)
+            {
+                logger.Error("OnDeviceConfigDownloadReceived Exception: " + ex.Message);
+            }
         }
         internal void OnResponseCodeReceived(SIPResponseStatusCodesEnum status, string msg, SIPEndPoint remoteEP)
         {

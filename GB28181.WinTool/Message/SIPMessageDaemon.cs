@@ -1,4 +1,4 @@
-﻿// ============================================================================
+// ============================================================================
 // FileName: SIPRegistrarDaemon.cs
 //
 // Description:
@@ -26,6 +26,17 @@ using SIPSorcery.SIP;
 
 namespace GB28181.WinTool.Message
 {
+    /// <summary>
+    /// 历史遗留类，全仓库没有任何地方实例化（死代码）。
+    ///
+    /// 直接启用会有两个坑，所以这里加了 Obsolete 标记拦住误用：
+    ///   1) Start() 会自行 ParseSIPChannelsNode + AddSIPChannel，与 WinTool 主服务同时启用时
+    ///      会重复绑定 UDP 5061（SocketException，与已修复的 WinTool 双绑定问题同源）；
+    ///   2) 它用的是不设置 _LocalSipAccount 的旧构造函数，且 MessageCore.Initialize() 目前是空方法，
+    ///      因此后续调用 MessageCore.Start() 不可用。
+    /// 真要启用，请参照 WinTool.Initialize() 的初始化方式改造，不要直接调用本类。
+    /// </summary>
+    [Obsolete("历史遗留、未被引用；直接启用会重复绑定 SIP 端口，需改造后再使用")]
     public class SIPMessageDaemon
     {
         private ILog logger = AppState.logger;

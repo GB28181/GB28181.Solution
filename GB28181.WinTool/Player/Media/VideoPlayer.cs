@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -469,7 +469,7 @@ namespace GB28181.WinTool.Media {
                             _lastPlaySystemTime = Environment.TickCount;
                         }
                     }
-                    GC.Collect();
+                    // 原实现每处理完一轮回退帧就 GC.Collect()：强制全量 GC 会明显拖慢回退播放
                 } else {
                     ThreadEx.Sleep(10);
                 }

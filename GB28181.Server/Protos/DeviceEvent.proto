@@ -1,0 +1,140 @@
+syntax = "proto3";
+
+import "Protos/google/api/annotations.proto";
+
+option csharp_namespace = "GB28181.Service.Protos.DeviceEvent";
+
+package GrpcDeviceEvent;
+
+// 事件/报警：订阅下发 + 设备主动上报的队列式拉取
+service DeviceEvent {
+
+  // 报警订阅（让设备把报警上报到平台）
+  rpc AlarmSubscribe (DeviceEventRequest) returns (DeviceEventOpReply) {
+    option (google.api.http) = {
+      post: "/v1/DeviceEvent/AlarmSubscribe"
+      body: "*"
+    };
+  }
+
+  // 事件订阅（设备事件，如移动侦测、视频遮挡等）
+  rpc EventSubscribe (DeviceEventRequest) returns (DeviceEventOpReply) {
+    option (google.api.http) = {
+      post: "/v1/DeviceEvent/EventSubscribe"
+      body: "*"
+    };
+  }
+
+  // 拉取一条报警上报（队列式：无待处理报警时 has_alarm=false）
+  rpc AlarmNotify (AlarmNotifyRequest) returns (AlarmNotifyReply) {
+    option (google.api.http) = {
+      post: "/v1/DeviceEvent/AlarmNotify"
+      body: "*"
+    };
+  }
+
+  // 拉取一条语音广播通知（队列式）
+  rpc VoiceBroadcastNotify (VoiceBroadcastNotifyRequest) returns (VoiceBroadcastNotifyReply) {
+    option (google.api.http) = {
+      post: "/v1/DeviceEvent/VoiceBroadcastNotify"
+      body: "*"
+    };
+  }
+
+  // 移动设备位置数据订阅 / 取消订阅
+  rpc MobilePositionSubscribe (MobilePositionRequest) returns (DeviceEventOpReply) {
+    option (google.api.http) = {
+      post: "/v1/DeviceEvent/MobilePositionSubscribe"
+      body: "*"
+    };
+  }
+
+  // 拉取一条移动位置上报（队列式，设备按订阅周期上报）
+  rpc MobilePositionNotify (MobilePositionNotifyRequest) returns (MobilePositionNotifyReply) {
+    option (google.api.http) = {
+      post: "/v1/DeviceEvent/MobilePositionNotify"
+      body: "*"
+    };
+  }
+
+  // 语音广播通知下发（平台通知设备做语音输出；真正的音频采集/传输在设备与流媒体侧）
+  rpc AudioPublishNotify (DeviceEventRequest) returns (DeviceEventOpReply) {
+    option (google.api.http) = {
+      post: "/v1/DeviceEvent/AudioPublishNotify"
+      body: "*"
+    };
+  }
+}
+
+// 通用事件请求
+message DeviceEventRequest {
+  string deviceid = 1;
+}
+
+// 通用事件响应
+message DeviceEventOpReply {
+  bool success = 1;
+  string message = 2;
+}
+
+// 报警拉取请求（无参数）
+message AlarmNotifyRequest {
+}
+
+// 报警拉取响应
+message AlarmNotifyReply {
+  bool has_alarm = 1;     // 是否取到一条报警
+  AlarmItem alarm = 2;    // 报警内容
+  int32 pending = 3;      // 队列中剩余待处理数量
+}
+
+// 报警内容
+message AlarmItem {
+  string DeviceID = 1;
+  int32 SN = 2;
+  string AlarmPriority = 3;      // 报警级别
+  string AlarmMethod = 4;        // 报警方式
+  string AlarmTime = 5;          // 报警时间
+  string AlarmDescription = 6;   // 报警描述
+  double Longitude = 7;          // 经度（单兵设备上报）
+  double Latitude = 8;           // 纬度
+  string AlarmType = 9;          // 报警类型
+}
+
+// 语音广播通知拉取请求（无参数）
+message VoiceBroadcastNotifyRequest {
+}
+
+// 语音广播通知拉取响应
+message VoiceBroadcastNotifyReply {
+  bool has_item = 1;      // 是否取到一条通知
+  int32 SN = 2;
+  string SourceID = 3;    // 语音输入设备的设备编码
+  string TargetID = 4;    // 语音输出设备的设备编码
+  int32 pending = 5;      // 队列中剩余待处理数量
+}
+
+// 移动位置订阅请求
+message MobilePositionRequest {
+  string deviceid = 1;
+  int32 interval = 2;     // 位置上报周期（秒），0 表示用设备默认值
+  bool is_stop = 3;       // true=取消订阅
+}
+
+// 移动位置拉取请求（无参数）
+message MobilePositionNotifyRequest {
+}
+
+// 移动位置拉取响应
+message MobilePositionNotifyReply {
+  bool has_item = 1;      // 是否取到一条位置上报
+  int32 SN = 2;
+  string DeviceID = 3;    // 移动设备编码
+  string Time = 4;        // 上报时间
+  double Longitude = 5;   // 经度
+  double Latitude = 6;    // 纬度
+  double Speed = 7;       // 速度（km/h）
+  double Direction = 8;   // 方向（度）
+  double Altitude = 9;    // 海拔（米）
+  int32 pending = 10;     // 队列中剩余待处理数量
+}

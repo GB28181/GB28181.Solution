@@ -1,0 +1,1068 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GB28181 视频监控平台 · 系统说明</title>
+<meta name="description" content="GB28181.Solution 信令接入网关的系统说明：模块结构、实现范围、核心业务逻辑与接口清单">
+<link rel="stylesheet" href="assets/css/base.css">
+<link rel="stylesheet" href="assets/css/app.css">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <button class="nav-toggle" type="button" data-nav-toggle aria-expanded="false" aria-label="打开目录">
+      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M2 4h12M2 8h12M2 12h12" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" fill="none"/>
+      </svg>
+    </button>
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">GB</span>
+      <span class="brand-text">
+        <span class="brand-name">GB28181 视频监控平台</span>
+        <span class="brand-sub">信令接入网关 · 系统说明</span>
+      </span>
+    </div>
+    <div class="topbar-meta">
+      <span class="chip">v2.0.0</span>
+      <span class="chip">.NET 10 / gRPC</span>
+      <span class="chip">Web 控制台已接入</span>
+      <a class="chip chip--brand" href="manual.html">使用手册</a>
+      <a class="chip chip--brand" href="api.html">接口接入说明</a>
+    </div>
+  </div>
+</header>
+
+<button class="scrim" type="button" data-scrim aria-label="关闭目录"></button>
+
+<div class="layout">
+
+  <!-- ================= 目录 ================= -->
+  <aside class="sidebar" data-sidebar>
+    <nav class="sidebar-inner" aria-label="文档目录">
+      <div class="toc-title">目录</div>
+      <ul class="toc-list">
+        <li class="toc-item"><a class="toc-link" href="#overview">1. 项目概述</a></li>
+
+        <li class="toc-item">
+          <a class="toc-link" href="#structure">2. 项目结构</a>
+          <ul class="toc-sub">
+            <li class="toc-item"><a class="toc-link" href="#structure-modules">2.1 解决方案模块</a></li>
+            <li class="toc-item"><a class="toc-link" href="#structure-deps">2.2 依赖方向</a></li>
+          </ul>
+        </li>
+
+        <li class="toc-item">
+          <a class="toc-link" href="#scope">3. 实现范围与外部依赖</a>
+          <ul class="toc-sub">
+            <li class="toc-item"><a class="toc-link" href="#scope-diagram">3.1 职责边界图</a></li>
+            <li class="toc-item"><a class="toc-link" href="#scope-out">3.2 刻意不做的事</a></li>
+          </ul>
+        </li>
+
+        <li class="toc-item">
+          <a class="toc-link" href="#server">4. GB28181.Server</a>
+          <ul class="toc-sub">
+            <li class="toc-item"><a class="toc-link" href="#server-boot">4.1 启动链路</a></li>
+            <li class="toc-item"><a class="toc-link" href="#server-config">4.2 配置来源</a></li>
+            <li class="toc-item"><a class="toc-link" href="#server-grpc">4.3 接口实现模式</a></li>
+            <li class="toc-item"><a class="toc-link" href="#server-hub">4.4 MessageHub</a></li>
+            <li class="toc-item"><a class="toc-link" href="#server-shell">4.5 空壳模块</a></li>
+          </ul>
+        </li>
+
+        <li class="toc-item">
+          <a class="toc-link" href="#sipsorcery">5. GB28181.SIPSorcery</a>
+          <ul class="toc-sub">
+            <li class="toc-item"><a class="toc-link" href="#sip-core">5.1 消息总入口</a></li>
+            <li class="toc-item"><a class="toc-link" href="#sip-registrar">5.2 注册与设备纳管</a></li>
+            <li class="toc-item"><a class="toc-link" href="#sip-monitor">5.3 设备代理</a></li>
+            <li class="toc-item"><a class="toc-link" href="#sip-director">5.4 业务门面</a></li>
+            <li class="toc-item"><a class="toc-link" href="#sip-media">5.5 媒体流边界</a></li>
+          </ul>
+        </li>
+
+        <li class="toc-item"><a class="toc-link" href="#api">6. 对外接口清单</a></li>
+        <li class="toc-item"><a class="toc-link" href="#config">7. 关键配置</a></li>
+        <li class="toc-item"><a class="toc-link" href="#issues">8. 已知问题</a></li>
+        <li class="toc-item"><a class="toc-link" href="#roadmap">9. 前端现状与后续</a>
+          <ul class="toc-sub">
+            <li class="toc-item"><a class="toc-link" href="#roadmap-pages">9.1 页面现状</a></li>
+            <li class="toc-item"><a class="toc-link" href="#roadmap-api">9.2 接入方式与后续</a></li>
+          </ul>
+        </li>
+      </ul>
+    </nav>
+  </aside>
+
+  <!-- ================= 正文 ================= -->
+  <main class="main">
+    <div class="content">
+
+      <section class="hero">
+        <h1 class="hero-title">GB28181 视频监控平台</h1>
+        <p class="hero-lead">
+          本项目主要实现的是 <span class="hero-key">「GB28181 信令接入网关 + 微服务接口层」</span>，
+          而不是一套完整的视频监控系统。摄像头通讯与指令操作只占其中一半；
+          另一半是把国标信令包装成 gRPC / REST 接口，供上层业务系统调用。
+        </p>
+        <div class="hero-meta">
+          <span class="pill pill--brand">信令面</span>
+          <span class="pill">媒体面外包</span>
+          <span class="pill">业务面外包</span>
+          <span class="pill">gRPC / REST 双通道</span>
+          <span class="pill">微服务架构</span>
+        </div>
+      </section>
+
+      <!-- ========== 1. 项目概述 ========== -->
+      <section class="section" id="overview">
+        <div class="section-head">
+          <span class="section-no">01</span>
+          <h2 class="section-title">项目概述</h2>
+        </div>
+        <p class="section-lead">
+          <code>GB28181.Solution</code> 是一个开源的 GB/T 28181（公共安全视频监控联网系统）国标信令平台，
+          基于 sipsorcery SIP 协议栈实现，把国标 SIP 信令收敛成对外的 gRPC / REST 接口。
+          README 明确说明它<strong>不是生产就绪</strong>的成品，需要按自身架构做适配。
+        </p>
+
+        <div class="card-grid">
+          <div class="card card--focus">
+            <h3 class="card-title">信令服务端</h3>
+            <p class="card-text">
+              作为平台侧接收设备注册、心跳、目录、告警；并主动下发点播、回放、云台、设备控制等指令。
+            </p>
+          </div>
+          <div class="card card--focus">
+            <h3 class="card-title">接口服务化</h3>
+            <p class="card-text">
+              用 gRPC 承载业务能力，并开启 REST + Swagger 转码，同一套接口同时服务内部微服务与 Web 前端。
+            </p>
+          </div>
+          <div class="card">
+            <h3 class="card-title">生态对接</h3>
+            <p class="card-text">
+              对接配置服务、设备管理服务（DMS）、消息队列（NATS）、服务注册（Consul，代码就绪但未接线）。
+            </p>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table class="data">
+            <thead>
+              <tr><th>维度</th><th>说明</th></tr>
+            </thead>
+            <tbody>
+              <tr><th>技术栈</th><td>.NET 10 / ASP.NET Core / gRPC（含 gRPC-HTTP 转码与 Swagger）</td></tr>
+              <tr><th>运行环境</th><td>Linux、Docker、Windows</td></tr>
+              <tr><th>标准依据</th><td>GB/T 28181-2016（仓库内附标准 PDF 与抓包样本）</td></tr>
+              <tr><th>部署形态</th><td>Dockerfile + Helm Chart（<code>charts/development</code>）；另有 <code>GB28181.WebAdmin/deploy</code> 一键部署脚本（服务端托管控制台 + 设备模拟器）</td></tr>
+              <tr><th>许可</th><td>MIT &amp; BSD v3；引用 sipsorcery 的部分代码为 GPL，商用需评估</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="callout callout--info">
+          <div class="callout-title">当前状态（2026-10-17）</div>
+          <ul>
+            <li><strong>Web 控制台已落地</strong>，由服务端自己托管（<code>GB28181.Server/wwwroot/</code>）：平台概览、设备管理、实时预览、录像回放、事件中心，以及本文档站 <code>wiki/</code>；</li>
+            <li>为替代 WinTool 的平台侧功能，新增 <strong>29 个 REST 接口</strong>（云台扩展、设备控制、事件与告警、移动位置、录像下载、流媒体服务器管理，以及平台自身接入配置的读写），服务端对外接口合计 <strong>40 个</strong>；</li>
+            <li><strong>WinTool 予以保留</strong>，作为本地采集 / 推流客户端（本机摄像头采集推流、本地播放）；平台侧运维全部走 Web；</li>
+            <li>视频流的接收与转出由<strong>流媒体服务器</strong>完成（默认 ZLMediaKit，可在控制台「系统设置 → 流媒体服务器」维护与探测），服务端只做 SIP 信令与状态缓存（见 3.2 与第 8 节）。</li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- ========== 2. 项目结构 ========== -->
+      <section class="section" id="structure">
+        <div class="section-head">
+          <span class="section-no">02</span>
+          <h2 class="section-title">项目结构</h2>
+        </div>
+        <p class="section-lead">
+          一个解决方案含 11 个项目，可分为四层：宿主层 → 业务层 → 协议/流处理层 → 支撑层。
+        </p>
+
+        <div class="block" id="structure-modules">
+          <h3 class="block-title">2.1 解决方案模块</h3>
+          <div class="table-wrap">
+            <table class="data">
+              <thead>
+                <tr><th>模块</th><th>所在层</th><th>职责</th></tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th class="mono">GB28181.Server</th>
+                  <td>宿主层</td>
+                  <td>服务入口与承载；对外 gRPC/REST；对接 DMS、NATS、配置服务</td>
+                </tr>
+                <tr>
+                  <th class="mono">GB28181.SIPSorcery</th>
+                  <td>业务层</td>
+                  <td>国标业务核心：SIP 消息、注册、设备纳管、目录/心跳/告警、点播与回放控制、媒体协商</td>
+                </tr>
+                <tr>
+                  <th class="mono">sipsorcery</th>
+                  <td>协议层</td>
+                  <td>SIP 协议栈源码（含单元测试），支持 WebRTC / WebSocket</td>
+                </tr>
+                <tr>
+                  <th class="mono">StreamingKit</th>
+                  <td>流处理层</td>
+                  <td>TS/PS 流、MP4 打包、H264 SPS/PPS 解析、封装与缩略图</td>
+                </tr>
+                <tr>
+                  <th class="mono">Common</th>
+                  <td>支撑层</td>
+                  <td>泛型、网络、流、加密、线程等通用能力</td>
+                </tr>
+                <tr>
+                  <th class="mono">Logger4Net</th>
+                  <td>支撑层</td>
+                  <td>兼容 log4net 接口的日志库（文件 / Socket 输出）</td>
+                </tr>
+                <tr>
+                  <th class="mono">GrpcHttpApi</th>
+                  <td>支撑层</td>
+                  <td>REST ↔ gRPC 转码扩展（HttpApi + Swagger）</td>
+                </tr>
+                <tr>
+                  <th class="mono">Testing</th>
+                  <td>支撑层</td>
+                  <td>面向业务的测试用例</td>
+                </tr>
+                <tr>
+                  <th class="mono">GB28181.WinTool</th>
+                  <td>工具</td>
+                  <td>Windows 桌面客户端。原为调试工具，<strong>现保留为本地采集 / 推流客户端</strong>（本机摄像头采集、本地播放、音频采集），平台侧运维功能已全部 Web 化</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p>
+            <code>GB28181.Server/wwwroot/</code> 现在是<strong>Web 控制台</strong>：静态页面 + <code>assets/js/api.js</code>（接口封装）+
+            <code>pages/</code>（各业务页面）+ <code>wiki/</code>（本文档站），随服务端发布产物一起上线，不需要独立的 web 容器。
+          </p>
+        </div>
+
+        <div class="block" id="structure-deps">
+          <h3 class="block-title">2.2 依赖方向</h3>
+          <pre class="code"><code>GB28181.Server ──► GB28181.SIPSorcery ──► sipsorcery
+      │                    │                  ▲
+      ├──► StreamingKit ────┴──► Common       │
+      ├──► Logger4Net                         │
+      └──► GrpcHttpApi ◄───────────────────────┘
+WinTool ──► StreamingKit / GB28181.SIPSorcery（Windows 专用）</code></pre>
+          <p>
+            简单说：<strong>Server 是壳</strong>（对外接口 + 托管），
+            <strong>SIPSorcery 是核心</strong>（SIP 信令与设备业务），
+            <strong>sipsorcery + StreamingKit 是底层能力</strong>（协议栈 + 流处理），其余为支撑库。
+            落地时主要改动集中在 Server 与 SIPSorcery 两层。
+          </p>
+        </div>
+      </section>
+
+      <!-- ========== 3. 实现范围 ========== -->
+      <section class="section" id="scope">
+        <div class="section-head">
+          <span class="section-no">03</span>
+          <h2 class="section-title">实现范围与外部依赖</h2>
+        </div>
+        <p class="section-lead">
+          这张图回答了最关键的问题：哪些能力在本项目内部实现，哪些被明确划给了外部系统。
+        </p>
+
+        <div class="block" id="scope-diagram">
+          <h3 class="block-title">3.1 职责边界图</h3>
+
+          <figure class="figure">
+            <svg class="dg-svg" viewBox="0 0 720 372" role="img" aria-label="本项目包含 Server 与 SIPSorcery 两个模块，外部依赖设备管理服务与流媒体服务器">
+              <defs>
+                <marker id="dgArrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+                  <path class="dg-arrow-head" d="M1 1 L7 4 L1 7 Z"/>
+                </marker>
+              </defs>
+
+              <rect class="dg-boundary" x="196" y="68" width="286" height="272" rx="12"/>
+              <text class="dg-boundary-label" x="196" y="58">GB28181.Solution（本项目实现）</text>
+
+              <g class="dg-brand">
+                <rect x="216" y="92" width="246" height="96" rx="8"/>
+                <text class="dg-th" x="339" y="130" text-anchor="middle">GB28181.Server</text>
+                <text class="dg-ts" x="339" y="154" text-anchor="middle">宿主 · gRPC/REST · 外部集成</text>
+              </g>
+              <g class="dg-brand">
+                <rect x="216" y="220" width="246" height="96" rx="8"/>
+                <text class="dg-th" x="339" y="258" text-anchor="middle">GB28181.SIPSorcery</text>
+                <text class="dg-ts" x="339" y="282" text-anchor="middle">SIP 信令业务 · 设备指令</text>
+              </g>
+
+              <g class="dg-neutral">
+                <rect x="40" y="220" width="140" height="96" rx="8"/>
+                <text class="dg-th" x="110" y="258" text-anchor="middle">前端设备</text>
+                <text class="dg-ts" x="110" y="282" text-anchor="middle">SIP 信令接入</text>
+              </g>
+              <g class="dg-neutral">
+                <rect x="530" y="92" width="150" height="96" rx="8"/>
+                <text class="dg-th" x="605" y="130" text-anchor="middle">设备管理服务</text>
+                <text class="dg-ts" x="605" y="154" text-anchor="middle">gRPC · 设备资产</text>
+              </g>
+              <g class="dg-neutral">
+                <rect x="530" y="220" width="150" height="96" rx="8"/>
+                <text class="dg-th" x="605" y="258" text-anchor="middle">流媒体服务器</text>
+                <text class="dg-ts" x="605" y="282" text-anchor="middle">RTP/PS 接收</text>
+              </g>
+
+              <path class="dg-arr" d="M180 268 H210" marker-end="url(#dgArrow)"/>
+              <path class="dg-arr" d="M330 188 V214" marker-end="url(#dgArrow)"/>
+              <path class="dg-arr" d="M348 220 V194" marker-end="url(#dgArrow)"/>
+              <text class="dg-tb" x="362" y="208">双向调用</text>
+
+              <path class="dg-arr" d="M462 140 H524" marker-end="url(#dgArrow)"/>
+              <rect class="dg-capsule" x="474" y="128" width="44" height="24" rx="8"/>
+              <text class="dg-tb" x="496" y="145" text-anchor="middle">gRPC</text>
+
+              <path class="dg-arr" d="M462 268 H524" marker-end="url(#dgArrow)"/>
+              <rect class="dg-capsule" x="477" y="256" width="37" height="24" rx="8"/>
+              <text class="dg-tb" x="495" y="273" text-anchor="middle">RTP</text>
+            </svg>
+
+            <div class="legend">
+              <span class="legend-item"><span class="swatch swatch--brand"></span>本项目实现</span>
+              <span class="legend-item"><span class="swatch"></span>外部系统</span>
+              <span class="legend-item"><span class="swatch swatch--boundary"></span>实现边界</span>
+            </div>
+
+            <figcaption class="figure-cap">
+              图 1　本项目实现范围与外部依赖：信令面在边界内，媒体面与资产面在边界外。
+            </figcaption>
+          </figure>
+        </div>
+
+        <div class="block" id="scope-out">
+          <h3 class="block-title">3.2 刻意不做的事</h3>
+          <p>视频流本身、业务逻辑、存储全部外包，这是理解本项目定位的关键。</p>
+
+          <div class="table-wrap">
+            <table class="data">
+              <thead>
+                <tr><th>不做的事</th><th>依据</th></tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th>不接收 / 转发 / 转码视频流</th>
+                  <td>服务端只把 SDP 协商出的 ip/port 交给外部流媒体服务器；<code>SIPMonitorCore</code> 中 RTP 接收与 <code>OnStreamReady</code> 已注释</td>
+                </tr>
+                <tr>
+                  <th>不做录像存储与检索服务</th>
+                  <td>仅下发 <code>RecordQuery</code> XML 并解析设备返回的录像列表，不落地文件</td>
+                </tr>
+                <tr>
+                  <th>不做语音对讲（浏览器侧音频采集）</th>
+                  <td>平台侧只有「语音广播通知」这一条信令（<code>AudioPublishNotify</code>）；真正的对讲需要浏览器采集麦克风并推流，属浏览器能力边界</td>
+                </tr>
+                <tr>
+                  <th>不做服务端录像落盘</th>
+                  <td>下载 / 回放 / 预览都只下发信令并返回媒体接收地址；收流与落盘由流媒体服务器负责（默认 ZLMediaKit，可在控制台维护），平台侧只维护其配置与连通性</td>
+                </tr>
+                <tr>
+                  <th>没有数据库持久化</th>
+                  <td>默认 XML 存储，设备/目录/会话全在进程内存字典</td>
+                </tr>
+                <tr>
+                  <th>不做鉴权</th>
+                  <td><code>Authentication</code> 默认 <code>false</code>；鉴权分支的账号是临时构造的，实际不可用</td>
+                </tr>
+                <tr>
+                  <th>不做上下级平台级联</th>
+                  <td><code>appsettings.json</code> 的 <code>Remotes</code>（supDomain/subDomain）无任何代码消费；<code>SIPMessageCore.Initialize(..., _platformList, ...)</code> 是空方法</td>
+                </tr>
+                <tr>
+                  <th>不做设备层级 / 资产模型</th>
+                  <td>交给外部设备管理服务（DMS）</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="callout callout--info">
+            <div class="callout-title">配置现状提示</div>
+            <p>
+              <code>appsettings.json</code> 的 <code>SipAccounts</code> 段没有被任何代码绑定；
+              <code>DbConfig</code> 仅用 <code>services.Configure&lt;DbConfig&gt;()</code> 注册后无人注入读取。
+              真实 SIP 账号来自 <code>Config/gb28181.xml</code> 或 gRPC 配置服务。
+              这两段配置目前是「文档性质」的，不代表已实现的能力。
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <!-- ========== 4. Server ========== -->
+      <section class="section" id="server">
+        <div class="section-head">
+          <span class="section-no">04</span>
+          <h2 class="section-title">GB28181.Server 业务逻辑</h2>
+        </div>
+        <p class="section-lead">
+          Server 侧只做三件事：托管进程、把 gRPC 请求转成业务调用、把异步 SIP 结果搬回同步返回值。
+          <strong>它从不直接碰 SIP socket。</strong>
+        </p>
+
+        <div class="block" id="server-boot">
+          <h3 class="block-title">4.1 启动链路</h3>
+          <pre class="code"><code>Program.Main
+  └─ CreateHostBuilder          # 把 Config/gb28181.xml 挂成配置源
+  └─ Startup.ConfigureServices  # DI 注册表（全项目最关键的一张表）
+  └─ Startup.Configure          # gRPC / HTTP 管道 + Swagger + HttpApi
+  └─ GBService.ExecuteAsync     # BackgroundService
+       └─ MainProcess.Run()
+            ├─ SIP 主服务        # 订阅事件后 _mainSipService.Start()
+            ├─ 注册队列消费      # registry.ProcessRegisterRequest()
+            └─ 设备状态巡检      # messageCenter.DeviceStatusReport()  每 8 秒一轮</code></pre>
+          <p>
+            DI 表就是整个系统的对象图：<code>ISipStorage</code>（配置）、<code>ISIPTransport</code>（SIP 通道）、
+            <code>ISIPRegistrarCore</code>（注册）、<code>ISipMessageCore</code>（消息总入口）、
+            <code>IMemoCache&lt;Camera&gt;</code>（设备缓存）、<code>ISIPServiceDirector</code>（业务门面），
+            外加 6 个 gRPC 服务实现。
+          </p>
+          <div class="callout callout--warn">
+            <div class="callout-title"><code>ISIPServiceDirector</code> 必须注册为 Singleton</div>
+            <p>
+              它既是<strong>跨请求共享</strong>的会话/设备缓存（会话保活列表、目录通知队列、设备异步上报结果都要跨请求可见），
+              又在构造函数里订阅单例 <code>SIPMessageCore</code> 的事件。曾经用 <code>AddScoped</code>，
+              结果每个请求都会新增一批事件处理器且永不退订（内存与重复回调累积），同时让上述缓存"每请求一份"而形同虚设。
+            </p>
+          </div>
+        </div>
+
+        <div class="block" id="server-config">
+          <h3 class="block-title">4.2 配置来源（两级回退）</h3>
+          <ol>
+            <li>优先通过 gRPC 从<strong>配置服务</strong>（<code>systemconfigurationservice:8080</code>）拉取 <code>GetIntegratedPlatformConfig</code>；</li>
+            <li>失败则回退读取本地 <code>Config/gb28181.xml</code>。</li>
+          </ol>
+          <p>判断逻辑写在 <code>SipStorage.Accounts</code> 的属性 getter 中，惰性求值。</p>
+          <p>
+            这两级回退只管<strong>平台自身的 SIP 账号</strong>。文件里各字段的含义、以及设备侧对应怎么填，
+            见使用手册 <a href="manual.html#deploy-sip">2.4 设备 / 下级平台接入 SIP 配置</a>；
+            控制台「系统设置 → 平台配置」页可读写该文件（对应新增的 <code>PlatformConfig</code> 服务，
+            写前自动备份），保存后需重启服务端才生效。
+          </p>
+        </div>
+
+        <div class="block" id="server-grpc">
+          <h3 class="block-title">4.3 接口实现模式</h3>
+          <p>6 个 gRPC 实现套路一致，都是「薄封装 + 有上限的等待」：</p>
+          <ol>
+            <li>构造注入 <code>ISIPServiceDirector</code>（唯一依赖，说明它们不碰协议细节）；</li>
+            <li><strong>先校验设备是否已注册</strong>：<code>GetTargetMonitorService(gbid) == null</code> 时直接返回明确失败原因，<strong>不允许假回 OK</strong>（目录订阅曾因此返回假成功）；</li>
+            <li>调用 <code>_sipServiceDirector.Xxx()</code> 下发信令；</li>
+            <li>设备<strong>异步上报</strong>的结果（状态 / 信息 / 预置位 / 配置 / 告警 / 位置）在 <strong>10 秒</strong>内轮询共享缓存或队列，超时返回"等待超时"，不做无限阻塞；</li>
+            <li>结果经 <code>JsonConvert</code> 序列化 → 字符串替换补空值 → 反序列化成 proto message 返回。</li>
+          </ol>
+
+          <div class="callout">
+            <div class="callout-title">三个关键设计</div>
+            <ul>
+              <li>
+                <strong>会话句柄 = SIP 头部。</strong>
+                <code>StartLive</code> 从 200 OK 的 SDP 解析出 ip/port，
+                再把 SIP 的 <code>CSeq/CallId</code> 映射成 proto 的 <code>Sequence/Sessionid</code> 返回；
+                后续 <code>Stop</code> / <code>PlaybackControl</code> 都靠 <code>Hdr.Sessionid</code> 找回会话。
+              </li>
+              <li>
+                <strong>云台有两条入口。</strong>
+                <code>PtzDirect</code> 用 <code>xyz</code> 分量（±4）映射方向与变倍、速度 <code>speed × 50</code>（兼容既有调用方）；
+                <code>PtzCommand</code> 用命令名覆盖全部 18 种动作（方向 / 变倍 / 聚焦 / 光圈 / 预置位设置调用删除 / 停止），
+                参数换算规则（方向 ×50、变倍 1~15、聚焦光圈取原值、预置位用 preset 编号）见实现注释。
+              </li>
+              <li>
+                <strong>异步上报走队列。</strong>
+                设备主动上报的告警 / 语音广播 / 移动位置在 <code>SIPServiceDirector</code> 入队（上限 200 条，超限丢最旧），
+                接口以"每次拉一条"的方式消费（<code>AlarmNotify</code> / <code>VoiceBroadcastNotify</code> / <code>MobilePositionNotify</code>）。
+              </li>
+            </ul>
+          </div>
+
+          <div class="callout callout--warn">
+            <div class="callout-title">新增接口时的两个硬约束</div>
+            <ul>
+              <li>proto 中<strong>不能用本服务自定义 enum 作为请求字段</strong>：gRPC-HTTP 转码器按枚举名解析会返回 400
+                <code>Unable to resolve descriptor</code>，请改用 <code>string</code> 由服务端映射
+                （参见 <code>PtzControl.proto</code> 的 <code>command</code> 字段）；</li>
+              <li>Swagger 的 schemaId 必须是<strong>含命名空间的全名</strong>（<code>CustomSchemaIds(type =&gt; type.FullName)</code>）：
+                不同 proto 包下存在同名消息（<code>DeviceFeature.Instance</code> / <code>DeviceCatalog.Instance</code>），
+                否则 <code>/swagger</code> 直接 500。</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="block" id="server-hub">
+          <h3 class="block-title">4.4 MessageHub：消息汇聚与对外集成</h3>
+          <p>
+            这是 Server 侧唯一有业务含量的类，维护 <code>DeviceStatuses</code>、<code>Catalogs</code>、
+            <code>GBSIPTransactions</code> 三个内存字典，并做两件对外的事：调 DMS 的 gRPC、发 NATS 消息。
+            它订阅的 4 个回调（设备信息 / 媒体状态 / 预置位 / 配置查询）<strong>原先直接抛 <code>NotImplementedException</code></strong>，
+            等于把异常抛回 SIP 分发线程；现已改为只记日志，响应数据由 <code>SIPServiceDirector</code> 缓存后经 REST 提供。
+          </p>
+
+          <div class="table-wrap">
+            <table class="data">
+              <thead>
+                <tr><th>触发</th><th>处理逻辑</th></tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th>注册成功</th>
+                  <td>记录 <code>SIPTransaction</code> 到 <code>GBSIPTransactions</code>，<strong>立刻反向发起</strong> <code>DeviceCatalogQuery</code>（注册即拉目录）</td>
+                </tr>
+                <tr>
+                  <th>目录返回</th>
+                  <td>遍历目录项，只处理 <code>DevCataType.Device</code> 节点：<code>DeviceDmsRegister</code>（gRPC AddDevice）+ <code>DeviceEditEvent</code>（NATS 发布）</td>
+                </tr>
+                <tr>
+                  <th>告警</th>
+                  <td>gRPC 查设备拿 GUID/名称（<strong>已加 2 秒 deadline</strong>）→ 组装 <code>Event.Alarm</code> → NATS 发布 → 回 <code>AlarmResponse</code> 给设备；<strong>未纳管设备的报警只记日志</strong>，不再抛异常</td>
+                </tr>
+                <tr>
+                  <th>状态巡检</th>
+                  <td><code>while(true)</code> 每 8 秒对每个设备发 <code>DeviceStateQuery</code>，等 500ms 读结果，在线状态发 NATS</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="callout callout--warn">
+            <div class="callout-title">这条链路仍跑在 SIP 分发线程上</div>
+            <p>
+              DMS gRPC 与 NATS 都是同步调用。虽然已加 2 秒超时，网络慢时仍会拖慢 SIP 消息处理；
+              彻底解决应改为投递到后台队列异步处理（见第 8 节）。
+            </p>
+          </div>
+        </div>
+
+        <div class="block" id="server-shell">
+          <h3 class="block-title">4.5 空壳、死代码与已补齐项</h3>
+          <div class="table-wrap">
+            <table class="data">
+              <thead>
+                <tr><th>文件 / 成员</th><th>实际情况</th></tr>
+              </thead>
+              <tbody>
+                <tr><th class="mono">Message/*EventsProc.cs</th><td>全是<strong>空类</strong>，虽注册进 DI，实际逻辑都在 MessageHub</td></tr>
+                <tr><th class="mono">MediaEventSource.cs</th><td>定义了 2 个事件但<strong>全解决方案无人订阅</strong>，是给「点播需先通知流媒体服务器」预留的钩子</td></tr>
+                <tr><th class="mono">ServicesRegistry.cs</th><td>Consul 注册代码完整，但<strong>没有任何调用点</strong></td></tr>
+                <tr><th class="mono">Server/GrpcServer.cs</th><td>自建 gRPC Server；ASP.NET Core 已内置，README 明确说该移除</td></tr>
+                <tr><th class="mono">SIPMonitorCore.PositioninfoSubNotify()</th><td><strong>死代码</strong>：根节点用 <code>Notify</code>（与 GB/T 28181-2016 A.2.4.1 的 <code>Query</code> 不符），全仓库无调用方；实际使用 <code>MobilePositionQuery</code> 模型</td></tr>
+                <tr><th class="mono">WinTool/Message/SIPMessageDaemon.cs</th><td><strong>死代码</strong>：全仓库无实例化；直接启用会与服务主通道重复绑定 UDP 5061，已加 <code>[Obsolete]</code> 拦住误用（未删除）</td></tr>
+                <tr><th class="mono">Common/Common.Networks/TCPService</th><td><strong>未被实例化</strong>；其 <code>Stop()</code> 已从 <code>Thread.Abort</code> 改为关闭监听套接字让线程自行退出</td></tr>
+                <tr>
+                  <th class="mono">SIPMonitorCore.DeviceCatalogSubscribe(bool)</th>
+                  <td><span class="pill pill--brand">已补齐</span> 原为空实现（点「目录订阅」无任何反应），现下发 SUBSCRIBE(Event: Catalog)，退订用 <code>Expires=0</code></td>
+                </tr>
+                <tr>
+                  <th class="mono">SIPMonitorCore.MobilePositionQueryRequest(int, bool)</th>
+                  <td><span class="pill pill--brand">已补齐</span> 原为空实现（注释仅剩 <code>code conflict</code>），现按 A.2.4.1 下发 <code>&lt;Query&gt;</code>，退订时 <code>Interval=0</code></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ========== 5. SIPSorcery ========== -->
+      <section class="section" id="sipsorcery">
+        <div class="section-head">
+          <span class="section-no">05</span>
+          <h2 class="section-title">GB28181.SIPSorcery 业务逻辑</h2>
+        </div>
+        <p class="section-lead">
+          真正的协议交互全部在这一层：SIP 收发、注册、设备纳管、指令拼装。
+          <strong>它不知道 gRPC 存在</strong>，只通过事件把消息抛给 Server。
+        </p>
+
+        <div class="block" id="sip-core">
+          <h3 class="block-title">5.1 SIPMessageCore：消息总入口</h3>
+          <p>
+            构造函数把 <code>ISIPTransport</code> 的收发事件挂到自己的处理器；<code>Start()</code> 按 SIP 账号创建通道（UDP/TCP、GB2312）。
+            <code>AddMessageRequest</code> 按 SIP 方法分派，真正实现的只有 5 个：
+            <code>REGISTER</code> / <code>MESSAGE</code> / <code>NOTIFY</code> / <code>INVITE</code> / <code>ACK</code>，
+            其余（OPTIONS / INFO / SUBSCRIBE / CANCEL…）全部留空。
+          </p>
+          <p>
+            <code>MESSAGE</code> 是国标业务的「万能载体」：先无条件回 200，再用 XML 消息体逐个尝试解析，命中就抛对应事件。
+            这就是国标「用 SIP 承载自定义 XML」的典型实现方式。
+          </p>
+          <pre class="code"><code>KeepAlive → Catalog → RecordInfo → MediaStatus → DeviceStatus
+→ DeviceInfo → ConfigDownload → PresetQuery → Alarm     # 依次尝试，命中即抛事件</code></pre>
+
+          <div class="callout callout--info">
+            <div class="callout-title">同步桥：把异步 SIP 变成同步返回</div>
+            <p>
+              <code>RealVideoReq</code> 发包时按 <code>callId</code> 登记请求；
+              收到 200 OK 时 <code>AckRequest</code> 发 ACK 并把 (请求, 响应) 入队 + <code>AutoResetEvent.Set()</code>；
+              <code>WaitRequestResult</code> 阻塞等待被唤醒后出队返回。
+              这是全项目最关键的一处设计，也是 gRPC 层能「等结果」的原因。
+            </p>
+          </div>
+        </div>
+
+        <div class="block" id="sip-registrar">
+          <h3 class="block-title">5.2 注册与设备纳管</h3>
+          <p>
+            <code>SIPRegistrarCore</code> 是标准的生产者-消费者：入队只做校验，单线程出队处理。
+            核心分支是：<code>_needAuthentication</code> 为 <code>false</code> 时<strong>直接 200 OK 放行</strong>，
+            然后写设备缓存并触发 DMS 注册。
+          </p>
+          <p>
+            <code>NodeMonitorService</code>（<code>ConcurrentDictionary&lt;gbid, ISIPMonitorCore&gt;</code>）
+            是整个系统<strong>唯一的设备寻址表</strong>，三条路径往里写：
+          </p>
+          <ol>
+            <li><strong>目录响应</strong>：每个 Device 类型节点建一个设备代理；</li>
+            <li><strong>注册成功</strong>：<code>CacheDeviceItem</code> → <code>DeviceObjectCache.PlaceIn</code> 触发 <code>OnItemAdded</code> → 用设备 Via 头的 IP/Port 建代理；</li>
+            <li><strong>后续响应</strong>：直接按 <code>toUser</code> 索引取用。</li>
+          </ol>
+        </div>
+
+        <div class="block" id="sip-monitor">
+          <h3 class="block-title">5.3 SIPMonitorCore：每设备一个「设备代理」</h3>
+          <p>全项目代码量最大的类，覆盖国标设备控制的全家桶。它的指令拼装方式分三类：</p>
+
+          <div class="table-wrap">
+            <table class="data">
+              <thead>
+                <tr><th>类别</th><th>承载方式</th><th>典型方法</th></tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th>点播 / 回放 / 下载</th>
+                  <td><code>INVITE</code> + SDP（PS + H264，<code>a=recvonly</code>，<code>y=&lt;ssrc&gt;</code>）</td>
+                  <td class="mono">RealVideoReq / BackVideoReq / VideoDownloadReq</td>
+                </tr>
+                <tr>
+                  <th>回放控制</th>
+                  <td><code>INFO</code> + <strong>MANSRTSP</strong> 文本体</td>
+                  <td class="mono">Play / Pause / Scale / Range</td>
+                </tr>
+                <tr>
+                  <th>设备控制与查询</th>
+                  <td><code>MESSAGE</code> + 国标 XML</td>
+                  <td class="mono">PtzContrl / DeviceStateQuery / DeviceConfig</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <p><strong>PTZ 指令</strong>拼的是国标 8 字节前端指令，共实现 19 个动作：</p>
+          <pre class="code"><code>0xA5 0x0F 0x01 + 命令码 + 水平速度 + 垂直速度 + (变倍 << 4) + 校验和
+校验和 = 所有字节累加 % 256，最终逐字节转十六进制字符串
+
+上/下/左/右 = 08/04/02/01    左上/右上/左下/右下 = 0A/09/06/05
+变倍放大/缩小 = 10/20         聚焦+/− = 42/41        光圈开/关 = 44/48
+设置/调用/删除预置位 = 81/82/83</code></pre>
+          <div class="callout callout--warn">
+            <div class="callout-title">注意落差</div>
+            <p>
+              这里实现了 19 个动作，但 gRPC 层 <code>PtzControlImpl</code> 只暴露了 6 个
+              （上/下/左/右 + 变倍 + 停止）。8 方向斜向、聚焦、光圈、预置位都没有接出来。
+            </p>
+          </div>
+          <p><strong>回放控制</strong>走的是另一套协议（MANSRTSP），而非 XML：</p>
+          <div class="table-wrap">
+            <table class="data">
+              <thead>
+                <tr><th>操作</th><th>请求体</th></tr>
+              </thead>
+              <tbody>
+                <tr><th>倍速</th><td class="mono">PLAY MANSRTSP/1.0 + Scale: &lt;scale&gt;</td></tr>
+                <tr><th>暂停</th><td class="mono">PAUSE MANSRTSP/1.0 + PauseTime: now</td></tr>
+                <tr><th>恢复</th><td class="mono">PLAY MANSRTSP/1.0 + Range: npt=now-</td></tr>
+                <tr><th>拖拽</th><td class="mono">PLAY MANSRTSP/1.0 + Range: npt=&lt;time&gt;-</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="block" id="sip-director">
+          <h3 class="block-title">5.4 SIPServiceDirector：纯门面</h3>
+          <p>每个方法都是同一个模板，不做协议：</p>
+          <pre class="code"><code>var target = GetTargetMonitorService(gbid);   // 从 NodeMonitorService 按 gbid 找代理
+if (target == null) return false / null;
+target.XXX(...);                              // 委托给设备代理</code></pre>
+          <p>
+            它额外承担「结果汇聚」职责：<code>Catalogs</code>、<code>DeviceStatuses</code>、<code>RecordInfoes</code>、
+            <code>NotifyCatalogItem</code>、<code>VideoSessionAlive</code> 五个公共容器都是给 gRPC 层轮询用的，
+            相当于 SIPSorcery 与 Server 之间的<strong>数据黑板</strong>。
+          </p>
+        </div>
+
+        <div class="block" id="sip-media">
+          <h3 class="block-title">5.5 媒体流边界</h3>
+          <p>
+            <code>Net/</code> 下 RTP/RTCP/RTSP/SDP 与 <code>AudioPSAnalyze</code>（PS 流拆包）代码齐全，
+            但服务端侧 RTP 接收逻辑<strong>全部被注释</strong>，只有 <code>GB28181.WinTool</code> 真正订阅了
+            <code>OnStreamReady</code> 做播放与落盘。
+          </p>
+          <div class="callout callout--info">
+            <div class="callout-title">结论</div>
+            <p>
+              服务端本体不做收流。它只把 SDP 协商出来的 ip/port 交给上层的流媒体服务器去收 RTP/PS。
+              回放场景更直接：SDP 里的连接地址被强制写成配置里的 <code>MediaIP:MediaPort</code>。
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <!-- ========== 6. 接口清单 ========== -->
+      <section class="section" id="api">
+        <div class="section-head">
+          <span class="section-no">06</span>
+          <h2 class="section-title">对外接口清单</h2>
+        </div>
+        <p class="section-lead">
+          服务端提供 <strong>8 组 gRPC 服务、共 40 个方法</strong>，全部经 gRPC-HTTP 转码暴露为 REST
+          （<code>POST /v1/{Service}/{Method}</code>）。标 <span class="pill pill--brand">新增</span> 的
+          是相对最初的 11 个接口新增的 29 个（Web 化 20 个 + 流媒体服务器管理 7 个 + 平台配置 2 个）。
+        </p>
+
+        <div class="table-wrap">
+          <table class="data">
+            <thead>
+              <tr><th>服务</th><th>方法</th><th>说明</th><th>实现类</th></tr>
+            </thead>
+            <tbody>
+              <tr><th class="mono" rowspan="6">VideoSession</th><td class="mono">StartLive</td><td>实时点播，返回 ip / port / 会话句柄</td><td class="mono" rowspan="6">SSMediaSessionImpl</td></tr>
+              <tr><td class="mono">StartPlayback</td><td>录像回放</td></tr>
+              <tr><td class="mono">StartDownload</td><td>录像下载（返回媒体接收地址，落盘由流媒体服务器完成）<span class="pill pill--brand">新增</span></td></tr>
+              <tr><td class="mono">Stop</td><td>停止（按业务类型分派：0 实时 / 1 回放 / 2 下载）</td></tr>
+              <tr><td class="mono">PlaybackControl</td><td>暂停 / 继续 / 拖拽 / 倍速（下载倍速复用此接口）</td></tr>
+              <tr><td class="mono">KeepAlive</td><td>会话心跳保活</td></tr>
+
+              <tr><th class="mono" rowspan="6">PtzControl</th><td class="mono">PtzDirect</td><td>云台控制（xyz 分量映射，兼容既有调用方）</td><td class="mono" rowspan="6">PtzControlImpl</td></tr>
+              <tr><td class="mono">PtzCommand</td><td>云台命令：方向 / 变倍 / 聚焦 / 光圈 / 预置位设置调用删除 / 停止<span class="pill pill--brand">新增</span></td></tr>
+              <tr><td class="mono">PresetQuery</td><td>预置位查询（设备异步上报，服务端等 10 秒）<span class="pill pill--brand">新增</span></td></tr>
+              <tr><td class="mono">HomePosition</td><td>看守位开 / 关<span class="pill pill--brand">新增</span></td></tr>
+              <tr><td class="mono">DragZoom</td><td>拉框放大 / 缩小<span class="pill pill--brand">新增</span></td></tr>
+              <tr><td class="mono">KeyFrame</td><td>关键帧请求<span class="pill pill--brand">新增</span></td></tr>
+
+              <tr><th class="mono" rowspan="7">MediaServer</th><td class="mono">ListMediaServers</td><td>流媒体服务器清单<span class="pill pill--brand">新增</span></td><td class="mono" rowspan="7">MediaServerImpl</td></tr>
+              <tr><td class="mono">GetActiveMediaServer</td><td>当前使用的流媒体服务器<span class="pill pill--brand">新增</span></td></tr>
+              <tr><td class="mono">ProbeMediaServer</td><td>探测单台状态（在线 / 版本 / 流数 / 客户端数 / 耗时）<span class="pill pill--brand">新增</span></td></tr>
+              <tr><td class="mono">ProbeAllMediaServers</td><td>探测全部<span class="pill pill--brand">新增</span></td></tr>
+              <tr><td class="mono">SaveMediaServer</td><td>新增 / 保存配置（类型 zlm / srs / custom）<span class="pill pill--brand">新增</span></td></tr>
+              <tr><td class="mono">DeleteMediaServer</td><td>删除配置<span class="pill pill--brand">新增</span></td></tr>
+              <tr><td class="mono">SetActiveMediaServer</td><td>指定"当前使用"<span class="pill pill--brand">新增</span></td></tr>
+
+              <tr><th class="mono">VideoOnDemand</th><td class="mono">RecordFileQuery</td><td>录像文件检索</td><td class="mono">VideoOnDemandImpl</td></tr>
+
+              <tr><th class="mono" rowspan="3">DeviceCatalog</th><td class="mono">DeviceCatalogQuery</td><td>设备目录查询</td><td class="mono" rowspan="3">DeviceCatalogImpl</td></tr>
+              <tr><td class="mono">DeviceCatalogSubscribe</td><td>目录订阅</td></tr>
+              <tr><td class="mono">DeviceCatalogNotify</td><td>目录变更通知</td></tr>
+
+              <tr><th class="mono" rowspan="8">DeviceFeature</th><td class="mono">DeviceStateQuery</td><td>设备状态查询</td><td class="mono" rowspan="8">DeviceFeatureImpl</td></tr>
+              <tr><td class="mono">DeviceInfoQuery</td><td>设备信息查询（异步上报，等 10 秒）<span class="pill pill--brand">新增</span></td></tr>
+              <tr><td class="mono">DeviceReboot</td><td>设备重启<span class="pill pill--brand">新增</span></td></tr>
+              <tr><td class="mono">DeviceConfigQuery</td><td>配置查询（异步上报，返回配置 JSON）<span class="pill pill--brand">新增</span></td></tr>
+              <tr><td class="mono">DeviceConfigSet</td><td>配置下发（名称 / 注册有效期 / 心跳周期 / 心跳次数）<span class="pill pill--brand">新增</span></td></tr>
+              <tr><td class="mono">GuardSet</td><td>布防<span class="pill pill--brand">新增</span></td></tr>
+              <tr><td class="mono">GuardReset</td><td>撤防<span class="pill pill--brand">新增</span></td></tr>
+              <tr><td class="mono">AlarmReset</td><td>报警复位<span class="pill pill--brand">新增</span></td></tr>
+
+              <tr><th class="mono" rowspan="7">DeviceEvent</th><td class="mono">AlarmSubscribe</td><td>报警订阅<span class="pill pill--brand">新增</span></td><td class="mono" rowspan="7">DeviceEventImpl</td></tr>
+              <tr><td class="mono">EventSubscribe</td><td>事件订阅<span class="pill pill--brand">新增</span></td></tr>
+              <tr><td class="mono">AlarmNotify</td><td>拉取一条报警上报（队列式）<span class="pill pill--brand">新增</span></td></tr>
+              <tr><td class="mono">VoiceBroadcastNotify</td><td>拉取一条语音广播通知（队列式）<span class="pill pill--brand">新增</span></td></tr>
+              <tr><td class="mono">MobilePositionSubscribe</td><td>移动位置订阅 / 取消订阅<span class="pill pill--brand">新增</span></td></tr>
+              <tr><td class="mono">MobilePositionNotify</td><td>拉取一条移动位置上报（队列式）<span class="pill pill--brand">新增</span></td></tr>
+              <tr><td class="mono">AudioPublishNotify</td><td>语音广播通知下发<span class="pill pill--brand">新增</span></td></tr>
+
+              <tr><th class="mono" rowspan="2">PlatformConfig</th><td class="mono">GetPlatformConfig</td><td>读取平台自身接入配置（服务端 <code>Config/gb28181.xml</code>）<span class="pill pill--brand">新增</span></td><td class="mono" rowspan="2">PlatformConfigImpl</td></tr>
+              <tr><td class="mono">SavePlatformConfig</td><td>保存接入配置（写前自动备份，返回"需重启生效"标记）<span class="pill pill--brand">新增</span></td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <p>此外 <code>AsClient/</code> 下是<strong>反向调用外部微服务</strong>的客户端契约：</p>
+        <div class="table-wrap">
+          <table class="data">
+            <thead>
+              <tr><th>服务</th><th>用途</th></tr>
+            </thead>
+            <tbody>
+              <tr><th class="mono">DevicesManager</th><td>AddDevice / UpdateDevice / DeleteDevice / QueryGBDeviceByGBIDs 等，设备资产与查询</td></tr>
+              <tr><th class="mono">ServiceConfig</th><td>GetIntegratedPlatformConfig，拉取平台账号配置</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="callout callout--info">
+          <div class="callout-title">REST 调用示例（gRPC-HTTP 转码）</div>
+          <pre class="code"><code>POST http://localhost:60500/v1/PtzControl/PtzDirect
+Content-Type: application/json
+
+{ "xyz": { "X": 0, "Y": 4, "Z": 0 }, "speed": 3, "deviceid": "78978201001320000025" }</code></pre>
+          <p>Swagger 文档地址：<code>/swagger</code>。</p>
+        </div>
+      </section>
+
+      <!-- ========== 7. 配置 ========== -->
+      <section class="section" id="config">
+        <div class="section-head">
+          <span class="section-no">07</span>
+          <h2 class="section-title">关键配置</h2>
+        </div>
+
+        <div class="table-wrap">
+          <table class="data">
+            <thead>
+              <tr><th>来源</th><th>内容</th><th>状态</th></tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th class="mono">Config/gb28181.xml</th>
+                <td>本级平台 SIP 账号：LocalID / LocalIP / LocalPort、MediaIP / MediaPort、UDP-TCP、GB2312</td>
+                <td><span class="pill pill--brand">生效</span></td>
+              </tr>
+              <tr>
+                <th class="mono">appsettings.json</th>
+                <td>SipAccounts、Remotes、DbConfig 参考配置；Kestrel urls</td>
+                <td><span class="pill pill--warn">部分未消费</span></td>
+              </tr>
+              <tr>
+                <th class="mono">环境变量</th>
+                <td>DeviceManagementServiceAddress、GBNatsChannelAddress、SystemConfigurationServiceAddress、MicroRegistryAddress</td>
+                <td><span class="pill pill--brand">生效</span></td>
+              </tr>
+              <tr>
+                <th class="mono">配置服务（gRPC）</th>
+                <td>SystemConfigurationServiceAddress，优先级高于 XML</td>
+                <td><span class="pill pill--brand">生效</span></td>
+              </tr>
+              <tr>
+                <th class="mono">wwwroot/config/appsettings.js</th>
+                <td>控制台的 <code>apiPrefix</code>（默认同源 <code>/v1</code>）、媒体接收地址、默认设备编码、轮询间隔、ZLM 播放参数；控制台「接口设置」可用 localStorage（<code>gb_api_prefix_v1</code>）临时覆盖前缀</td>
+                <td><span class="pill pill--brand">生效</span></td>
+              </tr>
+              <tr>
+                <th class="mono">Config/mediaServers.json</th>
+                <td>流媒体服务器清单（类型 / API 基址 / Secret / 媒体 IP / RTP 端口 / 播放基址 / 应用名 / 当前使用），由控制台「流媒体服务器」页维护；首次运行自动生成 ZLMediaKit + SRS 两条默认配置</td>
+                <td><span class="pill pill--brand">生效</span></td>
+              </tr>
+              <tr>
+                <th class="mono">GB28181.WebAdmin/deploy</th>
+                <td>测试环境一键部署：发布服务端 + 打包 + 上传 + compose 起容器 + 冒烟（含 GB28181 设备模拟器）</td>
+                <td><span class="pill pill--brand">就绪</span></td>
+              </tr>
+              <tr>
+                <th class="mono">Dockerfile / Helm</th>
+                <td>容器化与 k8s 部署（charts/development）</td>
+                <td><span class="pill pill--brand">就绪</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- ========== 8. 已知问题 ========== -->
+      <section class="section" id="issues">
+        <div class="section-head">
+          <span class="section-no">08</span>
+          <h2 class="section-title">已知问题与风险</h2>
+        </div>
+        <p class="section-lead">接入接口前必须先了解这些坑，否则会踩到性能与稳定性问题。</p>
+
+        <div class="table-wrap">
+          <table class="data">
+            <thead>
+              <tr><th>级别</th><th>问题</th><th>影响</th></tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><span class="pill pill--brand">已修复</span></td>
+                <th>4 个回调直接抛异常</th>
+                <td><code>OnDeviceInfoReceived</code> / <code>OnMediaStatusReceived</code> / <code>OnPresetQueryReceived</code> / <code>OnDeviceConfigDownloadReceived</code> 原为 <code>NotImplementedException</code>（异常会抛回 SIP 分发线程）。现改为只记日志，数据由 <code>SIPServiceDirector</code> 缓存后经 REST 提供</td>
+              </tr>
+              <tr>
+                <td><span class="pill pill--brand">已修复</span></td>
+                <th>gRPC 层轮询无上限</th>
+                <td><code>DeviceCatalogQuery</code> / <code>RecordFileQuery</code> 已加超时（最长 10 秒）并返回空结果；本次新增接口一律按"最多等 10 秒"实现</td>
+              </tr>
+              <tr>
+                <td><span class="pill pill--warn">中</span></td>
+                <th>同步桥只能一个等待者</th>
+                <td><code>AutoResetEvent</code> + 队列，<code>WaitRequestResult</code> 无超时（靠 gRPC 层 1 秒兜底），并发点播可能拿错结果</td>
+              </tr>
+              <tr>
+                <td><span class="pill pill--warn">中</span></td>
+                <th>单字段会话被覆盖</th>
+                <td><code>SIPMonitorCore._reqSession</code> 是所有控制方法共用的单字段，同一设备并发多会话会串</td>
+              </tr>
+              <tr>
+                <td><span class="pill pill--warn">中</span></td>
+                <th>状态巡检无法退出</th>
+                <td><code>DeviceStatusReport</code> 的 <code>while(true)</code> 无退出条件，<code>Stop()</code> 也未取消其令牌</td>
+              </tr>
+              <tr>
+                <td><span class="pill pill--warn">中</span></td>
+                <th>注册算法是简化版</th>
+                <td>绑定表逻辑几乎全被注释，账号临时构造，真实摘要鉴权不可用，只适配 <code>Authentication=false</code></td>
+              </tr>
+              <tr>
+                <td>低</td>
+                <th>返回码不可靠</th>
+                <td><code>BackVideoContinuePlayingControlReq(sessionid)</code> 成功返回 <code>false</code>、异常返回 <code>true</code>，与其他方法相反</td>
+              </tr>
+              <tr>
+                <td>低</td>
+                <th>硬编码残留</th>
+                <td>默认设备号、<code>D:\audio.g711</code>、拉框缩放坐标、看守位参数、下载速度均为写死值</td>
+              </tr>
+              <tr>
+                <td>低</td>
+                <th>全内存态</th>
+                <td>设备/目录/会话全在进程字典，重启即丢；<code>DeviceObjectCache.FindOut</code> 未实现</td>
+              </tr>
+              <tr>
+                <td>低</td>
+                <th>静态事件累积订阅</th>
+                <td><code>SipStorage.RPCGBServerConfigReceived</code> 是 <code>static event</code>，多次启动会累积</td>
+              </tr>
+              <tr>
+                <td><span class="pill pill--warn">待办</span></td>
+                <th>服务端录制策略（如需平台侧录制）</th>
+                <td>流媒体服务器已就位（默认 ZLMediaKit，可在控制台维护与探测），平台只负责信令与配置；若要求"平台侧录制 / 录像落盘"，需要在流媒体服务器上确定录制策略（触发方式、存储位置、保留时长），平台侧目前不含此逻辑</td>
+              </tr>
+              <tr>
+                <td><span class="pill pill--warn">中</span></td>
+                <th>报警链路仍在 SIP 分发线程上</th>
+                <td><code>MessageHub.OnAlarmReceived</code> 内同步调 DMS gRPC（已加 2 秒 deadline）与 NATS，网络慢时会拖慢 SIP 消息处理，建议改为后台队列异步</td>
+              </tr>
+              <tr>
+                <td><span class="pill pill--warn">中</span></td>
+                <th>事件上报若走 NOTIFY 会被丢弃</th>
+                <td><code>NotifyHandle</code> 目前只解析 Catalog / Broadcast / MobilePosition（报警走 MESSAGE）。若设备用 NOTIFY 上报报警或事件，需要补解析分支——待真机确认设备行为</td>
+              </tr>
+              <tr>
+                <td><span class="pill pill--warn">中</span></td>
+                <th>WinTool 修复尚未真机验证</th>
+                <td>「停止」不再抛 <code>PlatformNotSupportedException</code>、录像下载有画面、目录/位置订阅真的会发报文 —— 目前仅完成编译与静态核对，需 GUI + 真机复核</td>
+              </tr>
+              <tr>
+                <td>低</td>
+                <th>内存队列不持久</th>
+                <td>告警 / 语音广播 / 位置上报队列上限 200 条，超限丢最旧，进程重启即丢；需要留存必须落库</td>
+              </tr>
+              <tr>
+                <td>低</td>
+                <th>位置订阅报文编码固定 utf-8</th>
+                <td><code>XmlHelper</code> 固定用 utf-8 序列化；若设备只认 GB2312，需要调整序列化编码</td>
+              </tr>
+              <tr>
+                <td>低</td>
+                <th>前端无实时推送</th>
+                <td>事件中心的报警 / 广播 / 位置靠手动"拉取一条"，要做实时需引入 SSE 或 WebSocket</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- ========== 9. 前端规划 ========== -->
+      <section class="section" id="roadmap">
+        <div class="section-head">
+          <span class="section-no">09</span>
+          <h2 class="section-title">前端现状与后续</h2>
+        </div>
+        <p class="section-lead">
+          Web 控制台已经落地并随服务端托管（<code>wwwroot/</code>），接口封装集中在 <code>assets/js/api.js</code>，
+          页面与菜单在 <code>pages/*.html</code> 与 <code>main.html</code> 的 <code>MENUS</code> 里维护。
+          本文档站本身就放在 <code>wwwroot/wiki/</code>，与控制台共存。
+        </p>
+
+        <div class="block" id="roadmap-pages">
+          <h3 class="block-title">9.1 页面现状</h3>
+          <div class="table-wrap">
+            <table class="data">
+              <thead>
+                <tr><th>页面</th><th>依赖接口</th><th>状态</th></tr>
+              </thead>
+              <tbody>
+                <tr><th>平台概览</th><td>接口连通性探测（<code>/api/gb/_ping</code> 或直连 <code>/v1</code>）</td><td><span class="pill pill--brand">已完成</span></td></tr>
+                <tr><th>设备管理</th><td>DeviceCatalogQuery / Subscribe / Notify、DeviceStateQuery，以及设备控制（信息 / 重启 / 配置 / 布防撤防 / 报警复位）</td><td><span class="pill pill--brand">已完成</span></td></tr>
+                <tr><th>实时预览</th><td>VideoSession.StartLive / KeepAlive / Stop、PtzDirect 与云台扩展（PtzCommand / PresetQuery / HomePosition / DragZoom / KeyFrame）</td><td><span class="pill pill--brand">已完成</span></td></tr>
+                <tr><th>录像回放</th><td>VideoOnDemand.RecordFileQuery、StartPlayback / PlaybackControl / Stop，以及 StartDownload（录像下载含倍速）</td><td><span class="pill pill--brand">已完成</span></td></tr>
+                <tr><th>事件中心</th><td>DeviceEvent 全部 7 个接口（订阅 + 队列式拉取报警 / 语音广播 / 移动位置 + 语音广播下发）</td><td><span class="pill pill--brand">已完成</span></td></tr>
+                <tr><th>流媒体服务器</th><td>MediaServer 全部 7 个接口（清单 / 当前使用 / 探测 / 保存 / 删除 / 指定当前使用）</td><td><span class="pill pill--brand">已完成</span></td></tr>
+                <tr><th>平台配置</th><td>PlatformConfig 2 个接口（读取 / 保存 <code>Config/gb28181.xml</code>，写前备份，保存后需重启生效）</td><td><span class="pill pill--brand">已完成</span></td></tr>
+                <tr><th>文档站</th><td>无（纯文档：<code>/wiki/index.html</code> 系统说明、<code>/wiki/manual.html</code> 使用手册、<code>/wiki/api.html</code> 接口接入说明）</td><td><span class="pill pill--brand">已完成</span></td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="block" id="roadmap-api">
+          <h3 class="block-title">9.2 接入方式与后续</h3>
+          <p>三种可选路径，按接入成本从低到高：</p>
+          <div class="card-grid">
+            <div class="card card--focus">
+              <h3 class="card-title">REST（推荐起步）</h3>
+              <p class="card-text">
+                直接调用 gRPC-HTTP 转码出的 REST 接口，无需 gRPC 运行时，
+                <code>POST /v1/{Service}/{Method}</code>，Swagger 自带文档。适合先跑通链路。
+              </p>
+            </div>
+            <div class="card">
+              <h3 class="card-title">gRPC-Web</h3>
+              <p class="card-text">
+                浏览器原生 gRPC 需 gRPC-Web 代理（如 Envoy）。类型安全、
+                可直接复用 <code>Protos/</code> 生成的契约，适合长期演进。
+              </p>
+            </div>
+            <div class="card">
+              <h3 class="card-title">BFF 网关</h3>
+              <p class="card-text">
+                前端只调统一网关，由网关合并目录、设备、告警数据并补全鉴权。
+                适合页面变多、需要聚合多个微服务的阶段。
+              </p>
+            </div>
+          </div>
+
+          <div class="callout callout--info">
+            <div class="callout-title">控制台已采用的接入方式</div>
+            <p>
+              控制台走<strong>同源 REST</strong>：页面由服务端直接托管，<code>assets/js/api.js</code> 以
+              <code>POST /v1/{Service}/{Method}</code> 调用；接口前缀在 <code>config/appsettings.js</code> 的
+              <code>apiPrefix</code> 中配置，并支持在控制台「接口设置」里临时覆盖（存 localStorage），方便切换环境。
+            </p>
+          </div>
+
+          <div class="callout callout--warn">
+            <div class="callout-title">后续仍需解决</div>
+            <ul>
+              <li>流媒体服务器已接入（默认 ZLMediaKit，可在「系统设置 → 流媒体服务器」维护与探测）；仍需确定<strong>录制 / 落盘策略</strong>（触发方式、存储位置、保留时长），并把现场采用的播放协议（WebRTC / FLV / HLS）固定进预览与回放页；</li>
+              <li>事件中心目前是手动"拉取一条"，要实时需引入 SSE 或 WebSocket；</li>
+              <li>鉴权仍缺失（<code>Authentication=false</code>），对外暴露前必须补；</li>
+              <li>位置订阅报文若真机不认，需与设备厂商核对（当前按 GB/T 28181-2016 A.2.4.1 用 <code>&lt;Query&gt;</code>）；</li>
+              <li>WinTool 的修复项需在真机上复核（见第 8 节）。</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+    </div>
+  </main>
+</div>
+
+<footer class="footer">
+  <div class="footer-inner">
+    <span>GB28181 视频监控平台 · 系统说明</span>
+    <span>基于 GB28181.Solution 源码梳理　·　文档版本 v2.0.0（2026-10-17 更新）</span>
+  </div>
+</footer>
+
+<script src="assets/js/app.js"></script>
+</body>
+</html>

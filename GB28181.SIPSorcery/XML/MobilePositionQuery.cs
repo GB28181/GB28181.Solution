@@ -1,4 +1,4 @@
-﻿using System.Xml.Serialization;
+using System.Xml.Serialization;
 
 namespace GB28181.Sys.XML
 {
@@ -88,10 +88,17 @@ namespace GB28181.Sys.XML
         public int SN { get; set; }
 
         /// <summary>
-        /// 产生通知时间
+        /// 移动设备编码
         /// </summary>
-        [XmlElement("Time ")]
-        public int Time { get; set; }
+        [XmlElement("DeviceID")]
+        public string DeviceID { get; set; }
+
+        /// <summary>
+        /// 产生通知时间（设备发的是 "yyyy-MM-ddTHH:mm:ss" 字符串；
+        /// 原来是 int 且元素名写成了 "Time "（多一个空格），导致时间永远解析不出来）
+        /// </summary>
+        [XmlElement("Time")]
+        public string Time { get; set; }
 
         /// <summary>
         /// 经度

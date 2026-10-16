@@ -1,0 +1,290 @@
+html{overflow: hidden;}
+html, body, div, span, object, iframe, h1, h2, h3, h4, h5, h6, p, blockquote, pre, a, abbr, acronym, address, code, del, dfn, em, img, q, dl, dt, dd, ol, ul, li, fieldset, form, label, legend, table, caption, tbody, tfoot, thead, tr, th, td , i{
+	margin:0;
+	padding:0;
+	border:0;
+	font-weight:inherit;
+	font-style:inherit;
+	font-size:100%;
+	font-family:inherit;
+	vertical-align:baseline;
+}
+
+body {
+	line-height:1.5;
+	font-family:'微软雅黑','Microsoft YaHei',sans-serif;
+	margin:0;
+	padding:0;
+}
+
+/* ========== 容器 ========== */
+#container {
+	width: 100%;
+	height: 100vh;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	background: #f0f4f8;
+}
+
+/* ========== 登录面板：两栏布局 ========== */
+.login-container {
+	display: flex;
+	width: 900px;
+	min-height: 520px;
+	border-radius: 12px;
+	overflow: hidden;
+	box-shadow: 0 8px 40px rgba(0,0,0,0.15);
+}
+
+/* ========== 左侧：浅蓝区域 + 卫星图 ========== */
+.login-left {
+	flex: 0 0 55%;
+	background: linear-gradient(135deg, #f0f8ff 0%, #e6f2ff 100%);
+	display: flex;
+	align-items: center;
+	justify-content: center;
+}
+
+.satellite-image {
+	text-align: center;
+	padding: 40px;
+}
+
+.satellite-image img {
+	max-width: 90%;
+	max-height: 360px;
+	object-fit: contain;
+}
+
+.left-title {
+	font-size: 28px;
+	color: #2b5cbf;
+	font-weight: bold;
+	text-align: center;
+	letter-spacing: 2px;
+}
+
+/* ========== 右侧：深蓝区域 + 表单 ========== */
+.login-right {
+	flex: 0 0 45%;
+	background: linear-gradient(135deg, #2b5cbf 0%, #1a3a8f 100%);
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	padding: 40px 30px;
+	box-sizing: border-box;
+}
+
+.right-inner {
+	width: 100%;
+	max-width: 300px;
+}
+
+/* 欢迎标题 */
+.welcome-section {
+	text-align: center;
+	margin-bottom: 36px;
+}
+
+.welcome-section h2 {
+	font-size: 36px;
+	color: #ffffff;
+	font-weight: bold;
+	text-shadow: 0 2px 8px rgba(0,0,0,0.2);
+	letter-spacing: 4px;
+}
+
+/* 表单输入项 */
+.login-form {
+	width: 100%;
+}
+
+.form-item {
+	position: relative;
+	margin-bottom: 20px;
+}
+
+.form-icon {
+	position: absolute;
+	left: 14px;
+	top: 50%;
+	transform: translateY(-50%);
+	font-size: 18px;
+	z-index: 1;
+	pointer-events: none;
+	line-height: 1;
+}
+
+.form-item input {
+	width: 100%;
+	height: 44px;
+	padding: 0 16px 0 42px;
+	border: none;
+	border-radius: 22px;
+	background: rgba(255,255,255,0.95);
+	font-size: 14px;
+	color: #333;
+	outline: none;
+	box-sizing: border-box;
+	box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+	transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.form-item input:focus {
+	transform: translateY(-2px);
+	box-shadow: 0 6px 20px rgba(0,0,0,0.2);
+}
+
+.form-item input::placeholder {
+	color: #aaa;
+}
+
+/* 登录按钮 */
+.login-button {
+	display: block;
+	width: 100%;
+	height: 44px;
+	border: none;
+	border-radius: 22px;
+	background: linear-gradient(135deg, #4facfe 0%, #00f2fe 100%);
+	color: #fff;
+	font-size: 16px;
+	font-weight: bold;
+	cursor: pointer;
+	letter-spacing: 2px;
+	margin-top: 30px;
+	transition: transform 0.2s ease, box-shadow 0.2s ease;
+	box-shadow: 0 4px 12px rgba(0,0,0,0.2);
+}
+
+.login-button:hover {
+	transform: translateY(-2px);
+	box-shadow: 0 6px 20px rgba(0,0,0,0.3);
+}
+
+.login-button:active {
+	transform: translateY(0);
+}
+
+/* 页脚信息 */
+.footer-info {
+	text-align: center;
+	margin-top: 30px;
+	color: rgba(255,255,255,0.6);
+	font-size: 12px;
+	line-height: 1.8;
+}
+
+/* ========== 自定义弹窗 ========== */
+.custom-alert-overlay {
+	display: none;
+	position: fixed;
+	top: 0;
+	left: 0;
+	width: 100%;
+	height: 100%;
+	background: rgba(0,0,0,0.45);
+	z-index: 9999;
+	align-items: center;
+	justify-content: center;
+}
+
+.custom-alert-overlay.active {
+	display: flex;
+}
+
+.custom-alert-box {
+	background: #fff;
+	border-radius: 10px;
+	padding: 32px 28px 24px;
+	text-align: center;
+	min-width: 300px;
+	max-width: 400px;
+	box-shadow: 0 8px 30px rgba(0,0,0,0.2);
+	animation: alertFadeIn 0.25s ease;
+}
+
+@keyframes alertFadeIn {
+	from { opacity: 0; transform: scale(0.9); }
+	to { opacity: 1; transform: scale(1); }
+}
+
+.custom-alert-box .alert-msg {
+	font-size: 15px;
+	color: #333;
+	margin-bottom: 24px;
+	line-height: 1.6;
+}
+
+.custom-alert-box .alert-btn {
+	display: inline-block;
+	padding: 8px 36px;
+	border: none;
+	border-radius: 20px;
+	background: linear-gradient(135deg, #2b5cbf, #1a3a8f);
+	color: #fff;
+	font-size: 14px;
+	cursor: pointer;
+	transition: opacity 0.2s;
+}
+
+.custom-alert-box .alert-btn:hover {
+	opacity: 0.85;
+}
+
+/* ========== 响应式 ========== */
+@media (max-width: 768px) {
+	.login-container {
+		flex-direction: column;
+		width: 92%;
+		min-height: auto;
+	}
+
+	.login-left {
+		flex: 0 0 auto;
+		padding: 30px 20px;
+	}
+
+	.satellite-image img {
+		max-height: 200px;
+	}
+
+	.login-right {
+		flex: 0 0 auto;
+		padding: 32px 24px;
+	}
+}
+
+@media (max-width: 480px) {
+	.login-container {
+		width: 96%;
+		border-radius: 8px;
+	}
+
+	.login-left {
+		padding: 20px 16px;
+	}
+
+	.satellite-image img {
+		max-height: 140px;
+	}
+
+	.login-right {
+		padding: 24px 18px;
+	}
+
+	.welcome-section h2 {
+		font-size: 28px;
+	}
+
+	.form-item input {
+		height: 40px;
+		font-size: 13px;
+	}
+
+	.login-button {
+		height: 40px;
+		font-size: 14px;
+	}
+}

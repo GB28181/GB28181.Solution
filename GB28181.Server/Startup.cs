@@ -1,4 +1,4 @@
-﻿using System.Globalization;
+using System.Globalization;
 using GB28181.Cache;
 using GB28181.Config;
 using GB28181.Logger4Net;
@@ -9,7 +9,10 @@ using GB28181.Servers;
 using GB28181.Servers.SIPMessages;
 using GB28181.Servers.SIPMonitor;
 using GB28181.Service.Protos.DeviceCatalog;
+using GB28181.Service.Protos.DeviceEvent;
 using GB28181.Service.Protos.DeviceFeature;
+using GB28181.Service.Protos.MediaServer;
+using GB28181.Service.Protos.PlatformConfig;
 using GB28181.Service.Protos.Ptz;
 using GB28181.Service.Protos.Video;
 using GB28181.Service.Protos.VideoRecord;
@@ -59,7 +62,10 @@ namespace GB28181.Service
                             .AddSingleton<CatalogEventsProc>()
                             .AddSingleton<AlarmEventsProc>()
                             .AddSingleton<DeviceEventsProc>()
-                            .AddScoped<ISIPServiceDirector, SIPServiceDirector>()
+                            // 必须是单例：它既是各接口共享的会话/设备缓存（会话保活、目录通知队列、
+                            // 设备异步上报结果都要跨请求可见），又在构造函数里订阅 SIPMessageCore
+                            // 的事件；用 Scoped 会导致每个请求新增一批事件处理器且永不退订。
+                            .AddSingleton<ISIPServiceDirector, SIPServiceDirector>()
                             .AddTransient<ISIPMonitorCore, SIPMonitorCore>()
                             .AddSingleton<ISipMessageCore, SIPMessageCore>()
                             .AddSingleton<ISIPTransport, SIPTransport>()
@@ -70,11 +76,18 @@ namespace GB28181.Service
                             .AddScoped<PtzControl.PtzControlBase, PtzControlImpl>()
                             .AddScoped<DeviceCatalog.DeviceCatalogBase, DeviceCatalogImpl>()
                             .AddScoped<DeviceFeature.DeviceFeatureBase, DeviceFeatureImpl>()
+                            .AddScoped<DeviceEvent.DeviceEventBase, DeviceEventImpl>()
+                            .AddScoped<MediaServer.MediaServerBase, MediaServerImpl>()
+                            .AddScoped<PlatformConfig.PlatformConfigBase, PlatformConfigImpl>()
                             .AddScoped<VideoOnDemand.VideoOnDemandBase, VideoOnDemandImpl>();
 
             services.AddSwaggerGen(c =>
             {
                 c.SwaggerDoc("v1", new OpenApiInfo { Title = "gRPC HTTP API Example", Version = "v1" });
+                // 不同 proto 包下存在同名消息（如 DeviceFeature.Instance / DeviceCatalog.Instance），
+                // Swashbuckle 默认以类型名作为 schemaId，重名会抛 SwaggerGeneratorException，
+                // 使 /swagger/v1/swagger.json 直接 500。改用全名（含命名空间）避免冲突。
+                c.CustomSchemaIds(type => type.FullName ?? type.Name);
             });
             services.AddGrpcSwagger();
 
@@ -125,6 +138,9 @@ namespace GB28181.Service
             {
                 endpoints.MapGrpcService<PtzControlImpl>();
                 endpoints.MapGrpcService<DeviceFeatureImpl>();
+                endpoints.MapGrpcService<DeviceEventImpl>();
+                endpoints.MapGrpcService<MediaServerImpl>();
+                endpoints.MapGrpcService<PlatformConfigImpl>();
                 endpoints.MapGrpcService<DeviceCatalogImpl>();
                 endpoints.MapGrpcService<VideoOnDemandImpl>();
                 endpoints.MapGrpcService<SSMediaSessionImpl>();
