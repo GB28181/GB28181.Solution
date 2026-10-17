@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8" />
+    <title>新增 / 编辑流媒体服务器</title>
+    <link rel="stylesheet" href="../assets/css/admin.css" />
+</head>
+<body>
+
+<div class="toolbar">
+    <strong id="pageTitle">新增流媒体服务器</strong>
+    <span class="grow"></span>
+    <span class="pill" id="modePill">新增</span>
+</div>
+
+<div class="alert info">
+    <div>
+        本窗口用于<strong>新增 / 编辑</strong>一台流媒体服务器；保存成功后窗口会自动关闭，并让列表页刷新。
+        下方「接入说明」随<strong>类型</strong>联动（官方地址 / 部署方法 / 配置说明 / 播放地址 / 注意事项），
+        点「填入默认示例参数」可整组填入后修改。
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-head">
+        <div class="card-title">服务器参数</div>
+    </div>
+    <div class="card-body">
+        <input type="hidden" id="fId" />
+
+        <div class="toolbar" style="margin-bottom:12px;border:none;padding:0;background:transparent;">
+            <div class="form-item">
+                <label>名称 *</label>
+                <input type="text" id="fName" class="w-220" placeholder="如 ZLMediaKit（本机）" />
+            </div>
+            <div class="form-item">
+                <label>类型</label>
+                <select id="fType" class="w-160">
+                    <option value="zlm">ZLMediaKit</option>
+                    <option value="srs">SRS</option>
+                    <option value="m7s">M7S / Monibuca</option>
+                    <option value="custom">其它（仅连通性）</option>
+                </select>
+            </div>
+            <div class="form-item">
+                <label>应用名</label>
+                <input type="text" id="fApp" class="w-160" placeholder="zlm: rtp / srs: live" />
+            </div>
+        </div>
+
+        <!-- 平台说明：随「类型」联动 -->
+        <div class="alert info" id="platInfo" style="margin-bottom:12px;display:block;"></div>
+
+        <div class="toolbar" style="margin-bottom:12px;border:none;padding:0;background:transparent;">
+            <button class="btn btn-plain" id="btnApplyDefault">填入默认示例参数</button>
+            <span class="text-secondary" style="font-size:12px;">
+                切换类型会按该类型的默认示例重填「API 地址 / 密钥 / 播放基址 / 应用名 / 收流端口」（名称与收流 IP 在未手改时跟随）；
+                点按钮则整组覆盖。以上参数均可手工修改。
+            </span>
+        </div>
+
+        <div class="toolbar" style="margin-bottom:12px;border:none;padding:0;background:transparent;">
+            <div class="form-item">
+                <label>API 地址 *</label>
+                <input type="text" id="fApiBase" class="w-220" placeholder="http://192.168.197.31 或 http://ip:1985" />
+            </div>
+            <div class="form-item">
+                <label>API 密钥</label>
+                <input type="text" id="fSecret" class="w-220" placeholder="ZLMediaKit 的 secret，SRS 留空" />
+            </div>
+            <div class="form-item">
+                <label>播放基址</label>
+                <input type="text" id="fPlayBase" class="w-220" placeholder="http://192.168.197.31:8037" />
+            </div>
+        </div>
+
+        <div class="toolbar" style="margin-bottom:12px;border:none;padding:0;background:transparent;">
+            <div class="form-item">
+                <label>收流 IP</label>
+                <input type="text" id="fMediaIp" class="w-160" placeholder="设备把流发到这里" />
+            </div>
+            <div class="form-item">
+                <label>收流端口</label>
+                <input type="number" id="fRtpPort" class="w-120" placeholder="9000" min="0" max="65535" />
+            </div>
+            <div class="form-item">
+                <label>备注</label>
+                <input type="text" id="fRemark" class="w-220" placeholder="用途说明" />
+            </div>
+            <div class="form-item">
+                <label>定时探查(秒)</label>
+                <input type="number" id="fProbeInterval" class="w-120" min="0" max="86400" step="5" value="30" placeholder="30（0=关闭）" />
+            </div>
+        </div>
+
+        <div class="alert" id="formTip" style="margin-bottom:12px;display:none;"></div>
+
+        <div class="form-item">
+            <button class="btn btn-primary" id="btnSave">保存</button>
+            <button class="btn btn-plain" id="btnCancel">取消</button>
+            <button class="btn btn-danger" id="btnDelete" style="margin-left:auto;display:none;">删除该服务器</button>
+            <span class="text-secondary" style="font-size:12px;margin-left:8px;" id="urlHint"></span>
+        </div>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-head"><div class="card-title">操作日志</div></div>
+    <div class="card-body"><div class="log-box" id="logBox"></div></div>
+</div>
+
+<script src="../assets/common/js/jquery-1.12.4.js"></script>
+<script src="../config/appsettings.js"></script>
+<script src="../assets/js/api.js"></script>
+<script src="../assets/js/page.js"></script>
+<script src="../assets/js/media-platforms.js"></script>
+<script>
+    $(function () {
+        var id = getQuery('id');
+        var isNew = !id;
+
+        function getQuery(name) {
+            var m = new RegExp('[?&]' + name + '=([^&]*)').exec(location.search);
+            return m ? decodeURIComponent(m[1]) : '';
+        }
+
+        function renderPlatformInfo() {
+            GBMedia.renderPlatformInfo('#platInfo', $('#fType').val());
+        }
+
+        function updateUrlHint() {
+            $('#urlHint').text(GBMedia.playHint({
+                type: $('#fType').val(), playBase: $('#fPlayBase').val(),
+                apiBase: $('#fApiBase').val(), app: $('#fApp').val()
+            }));
+        }
+
+        function setForm(o) {
+            o = o || {};
+            $('#fId').val(GB.Api.field(o, ['id'], ''));
+            $('#fName').val(GB.Api.field(o, ['name'], ''));
+            $('#fType').val(String(GB.Api.field(o, ['type'], 'zlm')).toLowerCase());
+            $('#fApiBase').val(GB.Api.field(o, ['apiBase'], ''));
+            $('#fSecret').val(GB.Api.field(o, ['secret'], ''));
+            $('#fPlayBase').val(GB.Api.field(o, ['playBase'], ''));
+            $('#fMediaIp').val(GB.Api.field(o, ['mediaIp'], ''));
+            $('#fRtpPort').val(GB.Api.field(o, ['rtpPort'], '') || '');
+            $('#fApp').val(GB.Api.field(o, ['app'], ''));
+            $('#fRemark').val(GB.Api.field(o, ['remark'], ''));
+
+            var schedOn = GB.Api.field(o, ['probeScheduleEnabled'], false) === true;
+            var interval = Number(GB.Api.field(o, ['probeIntervalSeconds'], 0)) || 0;
+            $('#fProbeInterval').val(isNew ? '30' : String(schedOn ? interval : 0));
+
+            $('#formTip').hide();
+            updateUrlHint();
+            renderPlatformInfo();
+        }
+
+        /** 类型默认示例：force=false 只填空字段；force=true 整组覆盖 */
+        function fillPlatformDefaults(force) {
+            var p = GBMedia.platformOf($('#fType').val());
+            var d = p.defaults || {};
+            var host = location.hostname || '127.0.0.1';
+            function rx(v) { return String(v == null ? '' : v).replace(/\{host\}/g, host); }
+            function set(sel, val) {
+                if (val === '' || val === undefined || val === null) { if (force) { $(sel).val(''); } return; }
+                if (force || !$.trim($(sel).val())) { $(sel).val(val); }
+            }
+            set('#fName', p.label);
+            set('#fApiBase', rx(d.apiBase));
+            set('#fSecret', rx(d.secret));
+            set('#fPlayBase', rx(d.playBase));
+            set('#fApp', d.app);
+            set('#fRtpPort', d.rtpPort ? String(d.rtpPort) : '');
+            set('#fMediaIp', host);
+            updateUrlHint();
+            return p;
+        }
+
+        function collect() {
+            return {
+                id: $.trim($('#fId').val()),
+                name: $.trim($('#fName').val()),
+                type: $('#fType').val(),
+                apiBase: $.trim($('#fApiBase').val()),
+                secret: $.trim($('#fSecret').val()),
+                playBase: $.trim($('#fPlayBase').val()),
+                mediaIp: $.trim($('#fMediaIp').val()),
+                rtpPort: parseInt($('#fRtpPort').val(), 10) || 0,
+                app: $.trim($('#fApp').val()),
+                remark: $.trim($('#fRemark').val()),
+                probeIntervalSeconds: (function () {
+                    var v = $.trim($('#fProbeInterval').val());
+                    return v === '' ? 30 : (parseInt(v, 10) || 0);
+                })()
+            };
+        }
+
+        /** 必填校验：提示放在表单内（不用右上角弹层） */
+        function validate(o) {
+            var tips = [];
+            if (!o.name) { tips.push('请填写「名称」'); }
+            if (!o.apiBase) { tips.push('请填写「API 地址」'); }
+            if (o.apiBase && !/^https?:\/\//i.test(o.apiBase)) { tips.push('「API 地址」需以 http:// 或 https:// 开头'); }
+            if (o.probeIntervalSeconds < 0) { tips.push('「定时探查(秒)」不能为负数'); }
+            if (tips.length) {
+                $('#formTip').addClass('error').removeClass('info ok').show().html(tips.join('<br/>'));
+                return false;
+            }
+            $('#formTip').hide();
+            return true;
+        }
+
+        /** 保存/删除成功后：让列表页刷新，然后关闭本窗口 */
+        function finish(message) {
+            GB.log('#logBox', message, 'ok');
+            try {
+                if (window.opener && !window.opener.closed) {
+                    if (typeof window.opener.GBMediaRefresh === 'function') {
+                        window.opener.GBMediaRefresh(true);
+                    } else {
+                        window.opener.location.reload();
+                    }
+                }
+            } catch (e) { /* 跨窗口访问失败时忽略 */ }
+            window.setTimeout(function () { window.close(); }, 250);
+        }
+
+        function save() {
+            var o = collect();
+            if (!validate(o)) { return; }
+
+            var $btn = $('#btnSave').prop('disabled', true).text('保存中…');
+            GB.Api.saveMediaServer(o).done(function (reply) {
+                var ok = GB.Api.field(reply, ['success', 'Success'], null);
+                var msg = GB.Api.field(reply, ['message', 'Message'], 'OK');
+                if (ok === false) {
+                    $('#formTip').addClass('error').removeClass('info ok').show().text('保存失败：' + msg);
+                    GB.log('#logBox', '保存失败：' + msg, 'err');
+                    return;
+                }
+                finish('已保存：' + o.name);
+            }).fail(function (xhr) {
+                $('#formTip').addClass('error').removeClass('info ok').show().text(GB.fail(xhr, '保存失败'));
+                GB.log('#logBox', GB.fail(xhr, '保存失败'), 'err');
+            }).always(function () {
+                $btn.prop('disabled', false).text('保存');
+            });
+        }
+
+        /* ---------------- 类型联动 ---------------- */
+        $('#fType').on('change', function () {
+            var p = GBMedia.platformOf($(this).val());
+            var host = location.hostname || '127.0.0.1';
+            function rx(v) { return String(v == null ? '' : v).replace(/\{host\}/g, host); }
+            var d = p.defaults || {};
+            $('#fApiBase').val(rx(d.apiBase));
+            $('#fSecret').val(rx(d.secret));
+            $('#fPlayBase').val(rx(d.playBase));
+            $('#fApp').val(d.app || '');
+            $('#fRtpPort').val(d.rtpPort ? String(d.rtpPort) : '');
+            if (!$('#fMediaIp').val()) { $('#fMediaIp').val(host); }
+            // 名称：为空、或仍是某个类型的默认名（说明用户没手改过）时才跟随类型更新
+            var curName = $.trim($('#fName').val());
+            var followName = !curName;
+            for (var key in GBMedia.PLATFORMS) {
+                if (GBMedia.PLATFORMS[key].label === curName) { followName = true; break; }
+            }
+            if (followName) { $('#fName').val(p.label); }
+            updateUrlHint();
+            renderPlatformInfo();
+            GB.log('#logBox', '已切换到「' + p.label + '」：带出该类型默认示例参数（可修改）');
+        });
+
+        $('#fPlayBase,#fApiBase,#fApp').on('input', updateUrlHint);
+        $('#btnApplyDefault').on('click', function () {
+            var p = fillPlatformDefaults(true);
+            renderPlatformInfo();
+            GB.log('#logBox', '已填入「' + p.label + '」的默认示例参数');
+        });
+
+        $('#btnSave').on('click', save);
+        $('#btnCancel').on('click', function () {
+            if (window.opener && !window.opener.closed) { window.close(); }
+            else { location.href = 'media.html'; }
+        });
+
+        $('#btnDelete').on('click', function () {
+            if (!id) { return; }
+            var name = $.trim($('#fName').val()) || id;
+            if (!window.confirm('确定删除流媒体服务器「' + name + '」？')) { return; }
+            var $btn = $(this).prop('disabled', true).text('删除中…');
+            GB.Api.deleteMediaServer(id).done(function (reply) {
+                var ok = GB.Api.field(reply, ['success'], null);
+                if (ok === false) {
+                    $('#formTip').addClass('error').removeClass('info ok').show()
+                        .text('删除失败：' + GB.Api.field(reply, ['message'], ''));
+                    return;
+                }
+                finish('已删除：' + name);
+            }).fail(function (xhr) {
+                GB.log('#logBox', GB.fail(xhr, '删除失败'), 'err');
+            }).always(function () {
+                $btn.prop('disabled', false).text('删除该服务器');
+            });
+        });
+
+        /* ---------------- 初始化 ---------------- */
+        if (isNew) {
+            $('#pageTitle').text('新增流媒体服务器');
+            $('#modePill').text('新增');
+            setForm({});
+            fillPlatformDefaults(true);
+            GB.log('#logBox', '新增模式：已按当前类型填入默认示例参数');
+        } else {
+            $('#pageTitle').text('编辑流媒体服务器');
+            $('#modePill').text('编辑');
+            $('#btnDelete').show();
+            GB.log('#logBox', '载入服务器配置…');
+            GB.Api.listMediaServers().done(function (reply) {
+                var list = GB.Api.field(reply, ['servers', 'Servers'], []) || [];
+                var hit = null;
+                for (var i = 0; i < list.length; i++) {
+                    if (GB.Api.field(list[i], ['id'], '') === id) { hit = list[i]; break; }
+                }
+                if (!hit) {
+                    $('#formTip').addClass('error').removeClass('info ok').show()
+                        .text('未找到该服务器（可能已被删除），可点「取消」关闭。');
+                    GB.log('#logBox', '未找到 id=' + id, 'err');
+                    return;
+                }
+                setForm(hit);
+                GB.log('#logBox', '已载入：' + GB.Api.field(hit, ['name'], id), 'ok');
+            }).fail(function (xhr) {
+                GB.log('#logBox', GB.fail(xhr, '载入失败'), 'err');
+            });
+        }
+    });
+</script>
+</body>
+</html>

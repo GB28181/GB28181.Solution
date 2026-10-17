@@ -130,6 +130,12 @@ message MediaServerItem {
   int32 clients = 15;     // 当前客户端/观看数
   int32 latency_ms = 16;  // 探测耗时（毫秒；int32 保证 JSON 里是数字而非字符串）
   string message = 17;    // 探测结果说明
+
+  // ---- 定时探查（由后台定时任务按此间隔自动探测；0 表示关闭定时探查） ----
+  int32 probe_interval_seconds = 18;  // 定时探查间隔（秒），默认 30
+  // 单独给一个布尔位：proto3 的 JSON 会省略默认值，只有 interval 无法区分
+  // 「关闭（0）」和「未设置」，页面就没法回填到表单里
+  bool probe_schedule_enabled = 19;   // 是否启用定时探查
 }
 
 message MediaServerListReply {

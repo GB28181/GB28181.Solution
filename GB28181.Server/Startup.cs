@@ -49,6 +49,8 @@ namespace GB28181.Service
             services.Configure<DbConfig>(Configuration.GetSection("DbConfig"));
             services.AddSingleton<IMainProcess, MainProcess>();
             services.AddHostedService<GBService>();
+            // 流媒体服务器状态定时探查：间隔由 Config/schedule.db 的 probe_schedule 表驱动
+            services.AddHostedService<GB28181.Server.BackgroundJobs.MediaProbeScheduler>();
             services.AddGrpc();
 
             //添加grpchttpapi的引用

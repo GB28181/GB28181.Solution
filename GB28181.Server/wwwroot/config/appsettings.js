@@ -35,7 +35,7 @@ window.APP_CONFIG = {
      *       故 streamId = ssrc.toString(16) 大写补足 8 位（如 100000001 -> 05F5E101）。
      */
     zlm: {
-        base: 'http://192.168.197.31',
+        base: 'http://192.168.197.31:8037',
         app: 'rtp',
         ssrc: 100000001,
         autoPlay: true

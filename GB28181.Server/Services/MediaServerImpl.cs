@@ -40,6 +40,17 @@ namespace GB28181.Service.Protos.MediaServer
             Timeout = TimeSpan.FromSeconds(4)
         };
 
+        /// <summary>
+        /// 最近一次探测结果缓存（进程内）。ListMediaServers 只读配置、不发起探测，
+        /// 若不缓存，页面刷新后会把所有服务器显示成「离线/未探测」。
+        /// static：gRPC 服务是按调用创建的，缓存必须跨请求共享。
+        /// </summary>
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, MediaServerItem> _probeCache
+            = new System.Collections.Concurrent.ConcurrentDictionary<string, MediaServerItem>(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>定时探查默认间隔（秒）；导入旧配置或新增时未填时使用</summary>
+        private const int DefaultProbeInterval = 30;
+
         private static string ConfigPath
         {
             get { return Path.Combine(AppContext.BaseDirectory, "Config", "mediaServers.json"); }
@@ -89,17 +100,31 @@ namespace GB28181.Service.Protos.MediaServer
         /// </summary>
         public override Task<MediaServerListReply> ListMediaServers(MediaServerEmpty request, ServerCallContext context)
         {
+            string activeId;
+            List<ServerConfig> servers;
             lock (_lock)
             {
                 var store = LoadStore();
-                var reply = new MediaServerListReply();
-                foreach (var s in store.Servers)
-                {
-                    reply.Servers.Add(ToItem(s));
-                }
-                reply.Active = reply.Servers.FirstOrDefault(x => x.Id == store.ActiveId);
-                return Task.FromResult(reply);
+                activeId = store.ActiveId;
+                servers = store.Servers.ToList();
             }
+
+            // 进程刚启动（或刚部署）时缓存为空：并发探测一次再返回。
+            // 否则页面拿到的全是「未探测」，会被误认为离线。
+            if (_probeCache.IsEmpty && servers.Count > 0)
+            {
+                var tasks = servers.Select(s => Task.Run(() => Probe(s))).ToArray();
+                Task.WaitAll(tasks, TimeSpan.FromSeconds(5));
+            }
+
+            var intervals = MediaProbeSchedule.GetIntervals();
+            var reply = new MediaServerListReply();
+            foreach (var s in servers)
+            {
+                reply.Servers.Add(ToItem(s, intervals));
+            }
+            reply.Active = reply.Servers.FirstOrDefault(x => x.Id == activeId);
+            return Task.FromResult(reply);
         }
 
         /// <summary>
@@ -115,7 +140,7 @@ namespace GB28181.Service.Protos.MediaServer
                 var store = LoadStore();
                 var s = store.Servers.FirstOrDefault(x => x.Id == store.ActiveId)
                         ?? store.Servers.FirstOrDefault();
-                return Task.FromResult(s == null ? new MediaServerItem() : ToItem(s));
+                return Task.FromResult(s == null ? new MediaServerItem() : ToItem(s, MediaProbeSchedule.GetIntervals()));
             }
         }
 
@@ -161,11 +186,22 @@ namespace GB28181.Service.Protos.MediaServer
             // 探测会走网络，放在锁外并发执行
             var tasks = servers.Select(s => Task.Run(() => Probe(s))).ToArray();
             Task.WaitAll(tasks, TimeSpan.FromSeconds(12));
-            foreach (var t in tasks)
+            for (int i = 0; i < tasks.Length; i++)
             {
-                var item = t.Status == TaskStatus.RanToCompletion
-                    ? t.Result
-                    : new MediaServerItem { Online = false, Message = "探测超时" };
+                var item = tasks[i].Status == TaskStatus.RanToCompletion
+                    ? tasks[i].Result
+                    // 超时项也要带上 Id/Name，否则「当前使用」匹配不上，页面会显示空
+                    : new MediaServerItem
+                    {
+                        Id = servers[i].Id ?? string.Empty,
+                        Name = servers[i].Name ?? string.Empty,
+                        Online = false,
+                        Message = "探测超时"
+                    };
+                if (!string.IsNullOrEmpty(item.Id))
+                {
+                    _probeCache[item.Id] = item.Clone();
+                }
                 reply.Servers.Add(item);
             }
             reply.Active = reply.Servers.FirstOrDefault(x => x.Id == activeId);
@@ -224,6 +260,14 @@ namespace GB28181.Service.Protos.MediaServer
 
                     SyncActiveFlag(store);
                     SaveStore(store);
+                    // 配置变了（尤其 API 地址/密钥），旧的探测结果不再可信
+                    MediaServerItem stale;
+                    _probeCache.TryRemove(cfg.Id, out stale);
+                    // 写入/更新定时探查计划（0 = 关闭该服务器的定时探查）
+                    MediaProbeSchedule.Upsert(cfg.Id, request.ProbeIntervalSeconds);
+                    // 保存后异步补探一次：既让页面立刻有状态，又不用等下一个定时周期
+                    string savedId = cfg.Id;
+                    _ = Task.Run(() => ProbeById(savedId));
                     return Task.FromResult(new MediaServerOpReply { Success = true, Message = isNew ? "已新增" : "已保存" });
                 }
             }
@@ -259,6 +303,9 @@ namespace GB28181.Service.Protos.MediaServer
                     }
                     SyncActiveFlag(store);
                     SaveStore(store);
+                    MediaServerItem removed;
+                    _probeCache.TryRemove(cfg.Id, out removed);
+                    MediaProbeSchedule.Remove(cfg.Id);
                     return Task.FromResult(new MediaServerOpReply { Success = true, Message = "已删除" });
                 }
             }
@@ -301,9 +348,43 @@ namespace GB28181.Service.Protos.MediaServer
 
         // ============================================================ 探测
 
-        private MediaServerItem Probe(ServerConfig s)
+        /// <summary>供后台定时任务调用：按 id 探测并写缓存/计划表；配置不存在时返回 null</summary>
+        internal static MediaServerItem ProbeById(string id)
         {
-            var item = ToItem(s);
+            ServerConfig cfg;
+            lock (_lock)
+            {
+                cfg = LoadStore()?.Servers?.FirstOrDefault(x => x.Id == id);
+            }
+            return cfg == null ? null : ProbeCore(cfg);
+        }
+
+        /// <summary>供后台定时任务调用：清单里全部服务器 id</summary>
+        internal static List<string> GetServerIds()
+        {
+            lock (_lock)
+            {
+                var store = LoadStore();
+                if (store?.Servers == null)
+                {
+                    return new List<string>();
+                }
+                return store.Servers.Select(x => x.Id).Where(x => !string.IsNullOrEmpty(x)).ToList();
+            }
+        }
+
+        private MediaServerItem Probe(ServerConfig s) => ProbeCore(s);
+
+        /// <summary>探测实现（静态，供实例方法与后台任务复用；ServerConfig 为私有类型，故本方法保持 private）</summary>
+        private static MediaServerItem ProbeCore(ServerConfig s)
+        {
+            var item = ToItem(s, MediaProbeSchedule.GetIntervals());
+            // ToItem 会合并上一次的探测结果，探测前先清零，避免旧值混进新结果
+            item.Online = false;
+            item.Version = string.Empty;
+            item.Streams = 0;
+            item.Clients = 0;
+            item.Message = string.Empty;
             var sw = Stopwatch.StartNew();
             try
             {
@@ -330,11 +411,25 @@ namespace GB28181.Service.Protos.MediaServer
             }
             sw.Stop();
             item.LatencyMs = (int)sw.ElapsedMilliseconds;
+            // 记住本次结果：ListMediaServers 下次直接带出，页面刷新不会退回「未探测」
+            if (!string.IsNullOrEmpty(item.Id))
+            {
+                _probeCache[item.Id] = item.Clone();
+                // 记录到定时探查计划表（手动探测也会顺延下一次定时探测的时间）
+                try
+                {
+                    MediaProbeSchedule.MarkRun(item.Id, item.Online, item.Message);
+                }
+                catch (Exception ex)
+                {
+                    logger.Warn("写探查计划表失败：" + ex.Message);
+                }
+            }
             return item;
         }
 
         /// <summary>ZLMediaKit：/index/api/getMediaList 需要 secret</summary>
-        private void ProbeZlm(ServerConfig s, MediaServerItem item)
+        private static void ProbeZlm(ServerConfig s, MediaServerItem item)
         {
             string url = s.ApiBase + "/index/api/getMediaList?secret=" + Uri.EscapeDataString(s.Secret ?? "");
             string body = _http.GetStringAsync(url).GetAwaiter().GetResult();
@@ -363,7 +458,7 @@ namespace GB28181.Service.Protos.MediaServer
         }
 
         /// <summary>SRS：/api/v1/versions + /api/v1/summaries，均无需鉴权</summary>
-        private void ProbeSrs(ServerConfig s, MediaServerItem item)
+        private static void ProbeSrs(ServerConfig s, MediaServerItem item)
         {
             string body = _http.GetStringAsync(s.ApiBase + "/api/v1/versions").GetAwaiter().GetResult();
             var jo = JObject.Parse(body);
@@ -394,7 +489,7 @@ namespace GB28181.Service.Protos.MediaServer
         }
 
         /// <summary>M7S (Monibuca)：/api/summary + /api/stream/list（V5 兼容信封），失败退到 /v6/... 与根路径</summary>
-        private void ProbeM7s(ServerConfig s, MediaServerItem item)
+        private static void ProbeM7s(ServerConfig s, MediaServerItem item)
         {
             string version = string.Empty;
             bool ok = false;
@@ -487,7 +582,7 @@ namespace GB28181.Service.Protos.MediaServer
         }
 
         /// <summary>其它类型：能连通即可</summary>
-        private void ProbeGeneric(ServerConfig s, MediaServerItem item)
+        private static void ProbeGeneric(ServerConfig s, MediaServerItem item)
         {
             var resp = _http.GetAsync(s.ApiBase).GetAwaiter().GetResult();
             item.Online = true;
@@ -557,9 +652,10 @@ namespace GB28181.Service.Protos.MediaServer
             }
         }
 
-        private static MediaServerItem ToItem(ServerConfig s)
+        /// <summary>配置项 → 返回对象，并合并最近一次探测结果（从未探测过则保持「未探测」）</summary>
+        private static MediaServerItem ToItem(ServerConfig s, Dictionary<string, int> intervals = null)
         {
-            return new MediaServerItem
+            var item = new MediaServerItem
             {
                 Id = s.Id ?? string.Empty,
                 Name = s.Name ?? string.Empty,
@@ -573,6 +669,25 @@ namespace GB28181.Service.Protos.MediaServer
                 Active = s.Active,
                 Remark = s.Remark ?? string.Empty
             };
+
+            int interval;
+            item.ProbeIntervalSeconds =
+                (intervals != null && !string.IsNullOrEmpty(item.Id) && intervals.TryGetValue(item.Id, out interval))
+                    ? interval
+                    : DefaultProbeInterval;
+            item.ProbeScheduleEnabled = item.ProbeIntervalSeconds > 0;
+
+            MediaServerItem cached;
+            if (!string.IsNullOrEmpty(item.Id) && _probeCache.TryGetValue(item.Id, out cached))
+            {
+                item.Online = cached.Online;
+                item.Version = cached.Version;
+                item.Streams = cached.Streams;
+                item.Clients = cached.Clients;
+                item.LatencyMs = cached.LatencyMs;
+                item.Message = cached.Message;
+            }
+            return item;
         }
     }
 }
