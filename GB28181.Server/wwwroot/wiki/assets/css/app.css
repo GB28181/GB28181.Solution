@@ -184,6 +184,9 @@
 .content {
   max-width: var(--content-max);
   display: grid;
+  /* minmax(0,1fr)：否则 grid 子项的自动最小尺寸是 min-content，
+     宽表格会把整页撑出横向滚动条 */
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--sp-24);
 }
 
@@ -307,6 +310,8 @@
 /* ---------- 表格 ---------- */
 .table-wrap {
   margin-top: var(--sp-16);
+  /* 允许在 grid 列内收窄，滚动才会落在表格容器上而不是整页 */
+  min-width: 0;
   overflow-x: auto;
   background: var(--surface);
   border: 1px solid var(--border);
