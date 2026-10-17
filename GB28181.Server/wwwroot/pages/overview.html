@@ -18,7 +18,8 @@
     </div>
     <div class="stat">
         <div class="label">已接入页面</div>
-        <div class="value">4</div>
+        <!-- 与控制台菜单保持一致：概览/设备/预览/回放/事件/平台配置/流媒体服务器 -->
+        <div class="value">7</div>
     </div>
 </div>
 
@@ -97,7 +98,7 @@
             <tr>
                 <td class="mono">VideoSession</td>
                 <td class="mono">StartPlayback</td>
-                <td>录像回放</td>
+                <td>开始历史录像回放（按时间段发起 INVITE）</td>
                 <td><a href="playback.html">录像回放</a></td>
             </tr>
             <tr>
@@ -118,7 +119,7 @@
     <div class="card-body">
         <div class="kv">
             <div class="kv-item"><span class="kv-label">1.</span><span class="kv-value">GB28181.Server 已启动并监听 gRPC/REST 端口（默认 60500 或 appsettings 中的 urls）</span></div>
-            <div class="kv-item"><span class="kv-label">2.</span><span class="kv-value">本控制台的接口前缀指向正确（左上角「接口设置」可改）</span></div>
+            <div class="kv-item"><span class="kv-label">2.</span><span class="kv-value">本控制台的接口前缀指向正确（左侧栏底部「接口设置」可改）</span></div>
             <div class="kv-item"><span class="kv-label">3.</span><span class="kv-value">设备已 REGISTER 到平台（否则 NodeMonitorService 中找不到目标设备）</span></div>
             <div class="kv-item"><span class="kv-label">4.</span><span class="kv-value">点播/回放还需 <code>MediaIP:MediaPort</code> 指向的流媒体服务器在线</span></div>
         </div>

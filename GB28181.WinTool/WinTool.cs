@@ -379,6 +379,7 @@ namespace GB28181.WinTool
         private void btnStop_Click(object sender, EventArgs e)
         {
             // 未启动就点「停止」时 playerWin / _messageCore 还是 null，原来会直接 NRE
+            StopRtpReceiver();
             playerWin?.Stop();
             _isRunning = false;
             if (_messageCore != null)
@@ -778,6 +779,115 @@ namespace GB28181.WinTool
         }
         #endregion
 
+        #region 本地 RTP 收流（WinTool 作为平台时，媒体需要自己收）
+        // 背景：本平台只做 SIP 信令，设备把 RTP/PS 发到账号配置的 MediaIP:MediaPort。
+        // 原实现只发 INVITE，没有任何进程在该端口收流，因此 playerWin 永远没有帧。
+        // 这里补一个 UDP 接收器：剥掉 RTP 头后交给既有的 PS 解析链路
+        // （PsToH264 -> doPsByte -> _analyzer -> playerWin.Play）。
+        private System.Net.Sockets.Socket _rtpSock;
+        private Thread _rtpThread;
+        private volatile bool _rtpRunning;
+        /// <summary>PsToH264 使用共享缓冲，必须串行调用（RTP 线程与信令回调都可能进来）</summary>
+        private readonly object _psLock = new object();
+
+        private void StartRtpReceiver(string ip, int port)
+        {
+            StopRtpReceiver();
+            if (port <= 0)
+            {
+                logger.Warn("RTP 收流未启动：MediaPort 配置无效（" + port + "）");
+                return;
+            }
+            try
+            {
+                var sock = new System.Net.Sockets.Socket(
+                    System.Net.Sockets.AddressFamily.InterNetwork,
+                    System.Net.Sockets.SocketType.Dgram,
+                    System.Net.Sockets.ProtocolType.Udp);
+                sock.SetSocketOption(System.Net.Sockets.SocketOptionLevel.Socket,
+                    System.Net.Sockets.SocketOptionName.ReuseAddress, true);
+                // 绑 Any：SDP 通告的可能是本机任一张网卡的地址
+                sock.Bind(new System.Net.IPEndPoint(System.Net.IPAddress.Any, port));
+                sock.ReceiveTimeout = 500;
+                _rtpSock = sock;
+                _rtpRunning = true;
+                _rtpThread = new Thread(RtpReceiveLoop) { IsBackground = true, Name = "rtp-recv" };
+                _rtpThread.Start();
+                logger.Info("RTP 收流已启动，监听 udp/" + port + "（通告地址 " + ip + "）");
+                ShowTip("已开始本地收流：udp/" + port);
+            }
+            catch (Exception ex)
+            {
+                _rtpRunning = false;
+                logger.Error("RTP 收流启动失败：" + ex.Message);
+                ShowTip("RTP 收流启动失败（端口 " + port + "）：" + ex.Message);
+            }
+        }
+
+        private void RtpReceiveLoop()
+        {
+            var buf = new byte[65536];
+            while (_rtpRunning && _rtpSock != null)
+            {
+                try
+                {
+                    System.Net.EndPoint ep = new System.Net.IPEndPoint(System.Net.IPAddress.Any, 0);
+                    int n = _rtpSock.ReceiveFrom(buf, ref ep);
+                    if (n <= 12)
+                    {
+                        continue;
+                    }
+                    // RTP 头：12 字节 + CSRC + 可选扩展
+                    int off = 12 + (buf[0] & 0x0F) * 4;
+                    if ((buf[0] & 0x10) != 0 && n >= off + 4)
+                    {
+                        int extLen = (buf[off + 2] << 8) | buf[off + 3];
+                        off += 4 + extLen * 4;
+                    }
+                    if (off >= n)
+                    {
+                        continue;
+                    }
+                    var payload = new byte[n - off];
+                    Array.Copy(buf, off, payload, 0, payload.Length);
+                    lock (_psLock)
+                    {
+                        PsToH264(payload);
+                    }
+                }
+                catch (System.Net.Sockets.SocketException sx)
+                {
+                    if (!_rtpRunning)
+                    {
+                        break;
+                    }
+                    if (sx.SocketErrorCode != System.Net.Sockets.SocketError.TimedOut)
+                    {
+                        Thread.Sleep(50);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    if (!_rtpRunning)
+                    {
+                        break;
+                    }
+                    logger.Warn("RTP 收流异常：" + ex.Message);
+                    Thread.Sleep(100);
+                }
+            }
+        }
+
+        private void StopRtpReceiver()
+        {
+            _rtpRunning = false;
+            try { _rtpSock?.Close(); } catch { }
+            _rtpSock = null;
+            try { _rtpThread?.Join(800); } catch { }
+            _rtpThread = null;
+        }
+        #endregion
+
         #region 实时视频
         //开始实时视频
         private void BtnReal_Click(object sender, EventArgs e)
@@ -805,11 +915,14 @@ namespace GB28181.WinTool
             _analyzer = new StreamAnalyzer();
             monitor.RealVideoReq(mediaPort, ip, true);
             SubscribeStreamReady(monitor);
+            // 关键补充：平台侧不会自己收流，这里在本机 MediaPort 上收 RTP 并交给播放器
+            StartRtpReceiver(ip, mediaPort[0]);
         }
 
         //停止实时视频
         private void BtnBye_Click(object sender, EventArgs e)
         {
+            StopRtpReceiver();
             UnsubscribeStreamReady();
             DevMonitor?.ByeVideoReq();
         }
@@ -826,7 +939,10 @@ namespace GB28181.WinTool
             //m_fs.Flush();
 
 
-            PsToH264(rtpFrame.GetFramePayload());
+            lock (_psLock)
+            {
+                PsToH264(rtpFrame.GetFramePayload());
+            }
         }
         #endregion
 
