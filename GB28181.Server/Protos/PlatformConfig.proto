@@ -14,8 +14,14 @@ package GrpcPlatformConfig;
 //
 // 注意：SIP 通道在服务端启动时绑定 UDP 端口，保存后必须重启服务端才会生效，
 // 因此写接口会返回 restart_required 与备份文件路径。
+// 服务说明：PlatformConfig —— 平台接入配置服务。供控制台「系统设置 → 平台配置」读写服务端
+// Config/gb28181.xml（平台自身 SIP 接入身份与地址），由 GrpcHttpApi 转码为 REST。
 service PlatformConfig {
 
+  // 接口：PlatformConfig/GetPlatformConfig —— 读取平台接入配置
+  // 作用：读取服务端 Config/gb28181.xml 的平台自身 SIP 接入配置（LocalID / LocalIP / LocalPort / RemotePort / 鉴权 / 心跳 / 媒体地址 / 编码等）。
+  // 入参：空（PlatformConfigEmpty）。
+  // 返回：PlatformConfigReply —— success=true 时返回各字段及 config_path、由 LocalID 前 10 位推导的 sip_domain；restart_required=true 表示配置文件修改时间晚于进程启动时间（改动尚未生效）；文件或 <sipaccount> 节点缺失时 success=false。
   // 读取当前配置文件里的接入配置
   rpc GetPlatformConfig (PlatformConfigEmpty) returns (PlatformConfigReply) {
     option (google.api.http) = {
@@ -24,6 +30,10 @@ service PlatformConfig {
     };
   }
 
+  // 接口：PlatformConfig/SavePlatformConfig —— 保存平台接入配置
+  // 作用：校验通过后写回 Config/gb28181.xml，写前自动备份（文件名 gb28181.xml.yyyyMMddHHmmss.bak）；保存后需要重启服务端才生效（SIP 通道在启动时绑定 UDP 端口）。
+  // 入参：local_id（20 位数字）、local_ip、local_port（1-65535）、remote_port（0-65535）、authentication、sip_username / sip_password、msg_protocol / stream_protocol / msg_encode（空则回退 UDP / UDP / GB2312）、keepalive_interval（1000-600000）、keepalive_number（1-255）、media_ip、media_port（0-65535）。
+  // 返回：PlatformConfigOpReply —— success 表示是否保存成功；restart_required 恒为 true，backup_path 为写入前生成的备份文件路径。
   // 保存接入配置（写回 Config/gb28181.xml，写前自动备份）
   rpc SavePlatformConfig (PlatformConfigSaveRequest) returns (PlatformConfigOpReply) {
     option (google.api.http) = {

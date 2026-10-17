@@ -7,8 +7,15 @@ option objc_class_prefix = "ms";
 package MediaContract;
 
 // The Video Control service definition.
+// 服务：VideoSession —— GB28181 视频会话控制服务
+// 职责：向设备下发实时点播 / 录像回放 / 录像下载等媒体会话指令，并提供会话停止、回放控制与心跳保活能力。
+// 调用方：由本服务以 gRPC（HTTP 路由见各 rpc 的 google.api.http）对外暴露，实现类 SSMediaSessionImpl 转交给 ISIPServiceDirector 操作底层 SIP 设备。
 service VideoSession {
   //LivePlay
+  // 接口：VideoSession/StartLive —— 实时点播
+  // 作用：向设备下发 INVITE 并协商媒体通道，返回本次会话的媒体接收地址与会话信息。
+  // 入参：gbid 设备/通道编码；ipaddr + port 媒体接收地址（流媒体服务器）；trans_proto 传输协议（0=TCP，1=UDP）。
+  // 返回：StartLiveReply —— status.code=200 成功并返回 ipaddr/port/hdr；失败由 status.msg 说明原因（404 设备未注册/请求未发出、408 等待设备响应超时、异常时 code=0）。
   rpc StartLive (StartLiveRequest) returns (StartLiveReply) {
     option (google.api.http) = {
       post: "/v1/VideoSession/StartLive"
@@ -16,6 +23,10 @@ service VideoSession {
     };
   }
   //Playback
+  // 接口：VideoSession/StartPlayback —— 录像回放
+  // 作用：按指定时间段向设备下发回放 INVITE，返回本次回放会话的媒体接收地址与会话信息。
+  // 入参：gbid 设备/通道编码；begin_time + end_time 回放时间段（支持 Unix 秒或日期时间字符串）；ipaddr + port 媒体接收地址；trans_proto 传输协议。
+  // 返回：StartPlaybackReply —— status.code=200 成功并返回 ipaddr/port/hdr；失败由 status.msg 说明原因（400 时间参数不合法、404 设备未注册/请求未发出、408 等待超时、异常时 code=0）。
   rpc StartPlayback (StartPlaybackRequest) returns (StartPlaybackReply) {
     option (google.api.http) = {
       post: "/v1/VideoSession/StartPlayback"
@@ -23,6 +34,10 @@ service VideoSession {
     };
   }
   //Download（录像下载，媒体流由流媒体服务器接收落盘）
+  // 接口：VideoSession/StartDownload —— 录像下载
+  // 作用：按指定时间段向设备下发下载 INVITE，媒体流由流媒体服务器接收落盘；下载速度由 PlaybackControl 的 Scale 控制。
+  // 入参：gbid 设备/通道编码；begin_time + end_time 下载时间段（支持 Unix 秒或日期时间字符串）；ipaddr + port 媒体接收地址；trans_proto 传输协议。
+  // 返回：StartDownloadReply —— status.code=200 成功并返回 ipaddr/port/hdr；失败由 status.msg 说明原因（400 时间参数不合法、404 设备未注册/请求未发出、408 等待超时、异常时 code=0）。
   rpc StartDownload (StartDownloadRequest) returns (StartDownloadReply) {
     option (google.api.http) = {
       post: "/v1/VideoSession/StartDownload"
@@ -30,6 +45,10 @@ service VideoSession {
     };
   }
   //Stop Video
+  // 接口：VideoSession/Stop —— 停止会话
+  // 作用：按业务类型终止实时/回放/下载会话；实时与下载走 BYE 停止，回放走停止播放控制，其余类型兜底走 BYE。
+  // 入参：gbid 设备/通道编码；business_type 业务类型（0=实时，1=回放，2=下载）；hdr.sessionid 会话标识。
+  // 返回：StopReply —— status.code=200 成功、404 停止失败；缺少 gbid 或 sessionid 返回 400，异常返回 400 且 msg=异常信息。
   rpc Stop (StopRequest) returns (StopReply) {
     option (google.api.http) = {
       post: "/v1/VideoSession/Stop"
@@ -37,6 +56,10 @@ service VideoSession {
     };
   }
   //PlaybackControl
+  // 接口：VideoSession/PlaybackControl —— 回放控制
+  // 作用：对回放会话执行定位、暂停、继续、倍速等控制操作；其余类型兜底走 BYE 停止。
+  // 入参：gbid 设备/通道编码；playback_type 控制类型（0=暂停，1=继续，2=定位，3=倍速）；scale 倍速；start_time 定位时间点；hdr.sessionid 会话标识。
+  // 返回：PlaybackControlReply —— status.code=200 成功、404 控制失败；缺少 gbid 或 sessionid 返回 400，异常返回 400 且 msg=异常信息。
   rpc PlaybackControl (PlaybackControlRequest) returns (PlaybackControlReply) {
     option (google.api.http) = {
       post: "/v1/VideoSession/PlaybackControl"
@@ -45,6 +68,10 @@ service VideoSession {
   }
 
   //keepalive between two point
+  // 接口：VideoSession/KeepAlive —— 会话保活
+  // 作用：刷新指定会话在保活列表(VideoSessionAlive)中的心跳时间，避免会话被判定为超时。
+  // 入参：gbid 设备/通道编码；hdr.sessionid 会话标识（以 gbid,sessionid 组合键匹配）。
+  // 返回：KeepAliveReply —— status.code=200 成功，msg=KeepAlive Successful!。
   rpc KeepAlive (KeepAliveRequest) returns (KeepAliveReply) {
     option (google.api.http) = {
       post: "/v1/VideoSession/KeepAlive"

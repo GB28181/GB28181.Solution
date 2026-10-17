@@ -12,6 +12,8 @@ using Grpc.Core;
 namespace GB28181.Service.Protos.PlatformConfig
 {
     /// <summary>
+    /// <para>实现接口：<c>PlatformConfig/GetPlatformConfig</c>、<c>PlatformConfig/SavePlatformConfig</c>（REST: POST /v1/PlatformConfig/{Method}）。</para>
+    /// <para>依赖：不依赖 ISIPServiceDirector 等门面，直接读写服务端 <c>Config/gb28181.xml</c>；两个接口共用同一把 <c>_lock</c> 串行化文件访问。</para>
     /// 平台自身接入配置服务：读写服务端 <c>Config/gb28181.xml</c>。
     ///
     /// 背景：这个文件决定「本平台用哪个 SIP 编码、在哪个 IP 和端口上被设备注册」，
@@ -39,6 +41,12 @@ namespace GB28181.Service.Protos.PlatformConfig
 
         // ============================================================ 读
 
+        /// <summary>
+        /// <para>接口：<c>PlatformConfig/GetPlatformConfig</c> —— 读取平台接入配置（REST: POST /v1/PlatformConfig/GetPlatformConfig）</para>
+        /// <para>作用：读取服务端 <c>Config/gb28181.xml</c> 的平台自身 SIP 接入配置；LocalPort / RemotePort / KeepaliveInterval / KeepaliveNumber / MediaPort 缺省值分别为 5061 / 5060 / 5000 / 3 / 0，sip_domain 取 LocalID 前 10 位。</para>
+        /// <para>入参：空（PlatformConfigEmpty）。</para>
+        /// <para>返回：PlatformConfigReply —— success=true 时返回各字段与 config_path；restart_required=true 表示配置文件修改时间晚于进程启动时间（改动尚未生效）；文件或 <sipaccount> 节点不存在、读取异常时 success=false。</para>
+        /// </summary>
         public override Task<PlatformConfigReply> GetPlatformConfig(PlatformConfigEmpty request, ServerCallContext context)
         {
             var reply = new PlatformConfigReply { ConfigPath = ConfigFilePath };
@@ -99,6 +107,12 @@ namespace GB28181.Service.Protos.PlatformConfig
 
         // ============================================================ 写
 
+        /// <summary>
+        /// <para>接口：<c>PlatformConfig/SavePlatformConfig</c> —— 保存平台接入配置（REST: POST /v1/PlatformConfig/SavePlatformConfig）</para>
+        /// <para>作用：校验通过后写回服务端 <c>Config/gb28181.xml</c>；写前自动备份为 <c>gb28181.xml.yyyyMMddHHmmss.bak</c>，并以缩进 + UTF-8 BOM 保留可读格式。保存后需重启服务端才生效（SIP 通道在服务端启动时绑定 UDP 端口）。</para>
+        /// <para>入参：local_id（必须 20 位数字）、local_ip（非空）、local_port（1-65535）、remote_port（0-65535）、authentication、sip_username / sip_password、msg_protocol / stream_protocol / msg_encode（空则回退 UDP / UDP / GB2312）、keepalive_interval（1000-600000）、keepalive_number（1-255）、media_ip、media_port（0-65535）。</para>
+        /// <para>返回：PlatformConfigOpReply —— success 表示是否保存成功；restart_required 恒为 true，backup_path 为写入前生成的备份文件路径；校验不通过 / 文件或 <sipaccount> 节点不存在 / 异常时 success=false。</para>
+        /// </summary>
         public override Task<PlatformConfigOpReply> SavePlatformConfig(PlatformConfigSaveRequest request, ServerCallContext context)
         {
             var reply = new PlatformConfigOpReply();

@@ -6,7 +6,14 @@ option csharp_namespace = "GB28181.Service.Protos.VideoRecord";
 
 package GrpcVideoOnDemand;
 
+// 服务：VideoOnDemand —— 录像文件按需查询服务
+// 职责：按设备与时间段检索设备侧录像文件列表，供上层业务查询历史录像。
+// 调用方：由实现类 VideoOnDemandImpl 承接，转交 ISIPServiceDirector 向设备下发录像查询并等待异步上报结果。
 service VideoOnDemand {
+  // 接口：VideoOnDemand/RecordFileQuery —— 录像文件查询
+  // 作用：向设备下发录像文件查询，并在超时窗口内等待设备异步上报的录像列表。
+  // 入参：deviceid 设备编码；start_time + end_time 查询时间段（支持日期时间字符串或 Unix 秒）；type 录像类型。
+  // 返回：RecordFileQueryReply —— 成功返回 RecordInfo（含录像明细 Items）；参数不合法或等待超时（上限 10 秒）返回空 RecordInfo。
   rpc RecordFileQuery (RecordFileQueryRequest) returns (RecordFileQueryReply) {
     option (google.api.http) = {
       post: "/v1/VideoOnDemand/RecordFileQuery"

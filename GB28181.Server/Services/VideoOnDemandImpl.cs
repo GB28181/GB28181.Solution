@@ -10,7 +10,12 @@ using Newtonsoft.Json;
 
 namespace GB28181.Service.Protos.VideoRecord
 {
-    public class VideoOnDemandImpl : VideoOnDemand.VideoOnDemandBase
+        /// <summary>
+        /// <para>实现类：<c>VideoOnDemand</c> 服务（对应 HistoryRecord.proto），负责录像文件查询 RecordFileQuery。</para>
+        /// <para>作用：承接录像查询请求，转交门面 <c>ISIPServiceDirector</c> 向设备下发 RecordInfo 查询并等待异步上报结果。</para>
+        /// <para>依赖：<c>ISIPServiceDirector</c> 服务门面（下发 RecordFileQuery 并读取 RecordInfoes 结果缓存）。</para>
+        /// </summary>
+        public class VideoOnDemandImpl : VideoOnDemand.VideoOnDemandBase
     {
         private static ILog logger = LogManager.GetLogger("RpcServer");
         private ISIPServiceDirector _sipServiceDirector = null;
@@ -23,6 +28,12 @@ namespace GB28181.Service.Protos.VideoRecord
             _sipServiceDirector = sipServiceDirector;
         }
 
+        /// <summary>
+        /// <para>接口：<c>VideoOnDemand/RecordFileQuery</c> —— 录像文件查询（REST: POST /v1/VideoOnDemand/RecordFileQuery）</para>
+        /// <para>作用：向设备下发录像文件查询，并在上限内轮询等待设备异步上报的录像列表，再序列化/反序列化为返回结构。</para>
+        /// <para>入参：deviceid 设备编码；start_time/end_time 查询时间段（支持日期时间字符串或 Unix 秒）；type 录像类型。</para>
+        /// <para>返回：RecordFileQueryReply；成功时 RecordInfo 含录像明细 Items；时间解析失败或等待超时（上限 10 秒）返回空 RecordFileQueryReply（RecordInfo=null）。</para>
+        /// </summary>
         public override Task<RecordFileQueryReply> RecordFileQuery(RecordFileQueryRequest request, ServerCallContext context)
         {
             RecordInfo _RecordInfo = null;

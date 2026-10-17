@@ -10,7 +10,14 @@ package GrpcPtzControl;
 /// <summary>
 /// ptz控制 
 ///</summary>
+// 服务说明：PtzControl —— 云台控制服务。向上层控制台 / Web 端提供设备云台的方向控制、变倍、
+// 聚焦、光圈、预置位查询、看守位、拉框缩放、关键帧等指令下发；由 GrpcHttpApi 按各 rpc 的
+// google.api.http 转码为 REST，内部经 ISIPServiceDirector 下发到 SIP 设备。
 service PtzControl {
+  // 接口：PtzControl/PtzDirect —— 方向 / 变倍控制（xyz 分量）
+  // 作用：按 xyz 分量下发云台方向或变倍指令：Y=+4 上、Y=-4 下、X=+4 左、X=-4 右、Z=+4 变倍放大、Z=-4 变倍缩小，其余组合按停止处理。
+  // 入参：deviceid 设备 / 通道编码；xyz 分量对象（不可为空）；speed 速度（方向类后端 ×50，变倍类固定用 2）。
+  // 返回：PtzDirectReply —— message=OK 表示已下发；设备未注册或缺少 xyz 时返回对应错误说明。
   // Sends a greeting
   rpc PtzDirect (PtzDirectRequest) returns (PtzDirectReply) {
   // 添加webapi 设置，需调用上面引用的google api实现（google.api.http），本例谓词选用post（后面是url)，body设置通配符，所以可以接收传入的参数
@@ -21,6 +28,10 @@ service PtzControl {
     };
   }
 
+  // 接口：PtzControl/PtzCommand —— 云台命令（字符串命令名）
+  // 作用：按字符串命令名下发方向 / 变倍 / 聚焦 / 光圈 / 预置位设置·调用·删除 / 停止等指定动作；方向类速度 ×50，变倍类取值 1~15，聚焦 / 光圈用原值，预置位类用 preset 编号。
+  // 入参：deviceid 设备 / 通道编码；command 命令名（大小写不敏感、可省略 Ptz 前缀，也兼容枚举数字；因 GrpcHttpApi 转码器无法解析本服务自定义枚举名，传枚举名会 400，故用 string）；speed 速度（≤0 时默认 3）；preset 预置位编号（设置 / 调用 / 删除时必须 >0）。
+  // 返回：PtzCommandReply —— success 表示指令是否已下发，失败原因见 message（设备未注册 / 不支持的命令类型 / 预置位编号非法）。
   // 云台命令：方向 / 变倍 / 聚焦 / 光圈 / 预置位设置调用删除 / 停止
   rpc PtzCommand (PtzCommandRequest) returns (PtzCommandReply) {
     option (google.api.http) = {
@@ -29,6 +40,10 @@ service PtzControl {
     };
   }
 
+  // 接口：PtzControl/PresetQuery —— 预置位查询
+  // 作用：向设备下发预置位查询，并等待设备异步上报结果（服务端最多等 10 秒），返回预置位编号与名称列表。
+  // 入参：deviceid 设备 / 通道编码。
+  // 返回：PresetQueryReply —— success=true 时 presets 为预置位列表；设备未注册或等待超时（最多 10 秒）时 success=false。
   // 预置位查询（设备异步上报，接口内等待结果后返回）
   rpc PresetQuery (PresetQueryRequest) returns (PresetQueryReply) {
     option (google.api.http) = {
@@ -37,6 +52,10 @@ service PtzControl {
     };
   }
 
+  // 接口：PtzControl/HomePosition —— 看守位开关
+  // 作用：开 / 关设备看守位（巡检位），向设备下发 XML 控制报文体。
+  // 入参：deviceid 设备 / 通道编码；enabled true=开，false=关。
+  // 返回：PtzCommandReply —— success 表示指令是否已下发，失败原因见 message。
   // 看守位开 / 关
   rpc HomePosition (HomePositionRequest) returns (PtzCommandReply) {
     option (google.api.http) = {
@@ -45,6 +64,10 @@ service PtzControl {
     };
   }
 
+  // 接口：PtzControl/DragZoom —— 拉框放大 / 缩小
+  // 作用：把画面上的矩形框（中心点 + 长宽）下发给设备，执行拉框放大 / 缩小。
+  // 入参：deviceid 设备 / 通道编码；zoom_in true=拉框放大，false=拉框缩小；length / width 框尺寸；mid_point_x / mid_point_y 框中心；length_x / length_y 横向 / 纵向长度。
+  // 返回：PtzCommandReply —— success 表示指令是否已下发，失败原因见 message。
   // 拉框放大 / 缩小
   rpc DragZoom (DragZoomRequest) returns (PtzCommandReply) {
     option (google.api.http) = {
@@ -53,6 +76,10 @@ service PtzControl {
     };
   }
 
+  // 接口：PtzControl/KeyFrame —— 关键帧请求
+  // 作用：请求设备立即产生一个关键帧（I 帧），用于快速出图 / 恢复画面。
+  // 入参：deviceid 设备 / 通道编码。
+  // 返回：PtzCommandReply —— success 表示指令是否已下发，失败原因见 message。
   // 关键帧请求
   rpc KeyFrame (KeyFrameRequest) returns (PtzCommandReply) {
     option (google.api.http) = {

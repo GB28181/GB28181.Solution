@@ -9,6 +9,11 @@ using Newtonsoft.Json;
 
 namespace GB28181.Service.Protos.DeviceCatalog
 {
+    /// <summary>
+    /// <para>设备目录服务实现：承载 DeviceCatalog/DeviceCatalogQuery、DeviceCatalogSubscribe、DeviceCatalogNotify 三个接口。</para>
+    /// <para>数据来源：通过 ISIPServiceDirector 与 SIP 设备交互（发起目录查询/订阅、读取 Catalogs 缓存与 NotifyCatalogItem 通知队列），本类不做本地文件持久化。</para>
+    /// <para>关键实现：目录查询为设备异步上报，最多等待 10 秒（CatalogWaitSeconds）轮询 Catalogs，超时返回空；序列化用 Newtonsoft.Json 并对 null 字段做兜底替换。</para>
+    /// </summary>
     public class DeviceCatalogImpl : DeviceCatalog.DeviceCatalogBase
     {
         private static ILog logger = LogManager.GetLogger("RpcServer");
@@ -22,6 +27,12 @@ namespace GB28181.Service.Protos.DeviceCatalog
             _sipServiceDirector = sipServiceDirector;
         }
 
+        /// <summary>
+        /// <para>接口：<c>DeviceCatalog/DeviceCatalogQuery</c> —— 查询指定设备的目录（REST: POST /v1/DeviceCatalog/DeviceCatalogQuery）</para>
+        /// <para>作用：调用 ISIPServiceDirector.DeviceCatalogQuery 发起 Catalog 查询，随后每 500ms 轮询 Catalogs 缓存等待设备异步上报目录，最多等待 10 秒。</para>
+        /// <para>入参：request.Deviceid —— 设备编码。</para>
+        /// <para>返回：DeviceCatalogQueryReply；超时或异常时 Catalog 为 null。</para>
+        /// </summary>
         public override Task<DeviceCatalogQueryReply> DeviceCatalogQuery(DeviceCatalogQueryRequest request, ServerCallContext context)
         {
             Instance instance = null;
@@ -87,6 +98,12 @@ namespace GB28181.Service.Protos.DeviceCatalog
             return Task.FromResult(new DeviceCatalogQueryReply { Catalog = instance });
         }
 
+        /// <summary>
+        /// <para>接口：<c>DeviceCatalog/DeviceCatalogSubscribe</c> —— 订阅设备目录（REST: POST /v1/DeviceCatalog/DeviceCatalogSubscribe）</para>
+        /// <para>作用：先用 GetTargetMonitorService 校验设备是否已注册/可寻址，未注册直接返回原因；否则调用 ISIPServiceDirector.DeviceCatalogSubscribe 发起订阅。</para>
+        /// <para>入参：request.Deviceid —— 设备编码。</para>
+        /// <para>返回：DeviceCatalogSubscribeReply.message —— 成功为 "OK"，失败为具体原因。</para>
+        /// </summary>
         public override Task<DeviceCatalogSubscribeReply> DeviceCatalogSubscribe(DeviceCatalogSubscribeRequest request, ServerCallContext context)
         {
             string msg = "OK";
@@ -112,6 +129,12 @@ namespace GB28181.Service.Protos.DeviceCatalog
             return Task.FromResult(new DeviceCatalogSubscribeReply { Message = msg });
         }
 
+        /// <summary>
+        /// <para>接口：<c>DeviceCatalog/DeviceCatalogNotify</c> —— 拉取一条目录变更通知（REST: POST /v1/DeviceCatalog/DeviceCatalogNotify）</para>
+        /// <para>作用：加锁从 ISIPServiceDirector.NotifyCatalogItem 队列出队一条通知，反序列化为目录项 Item 返回；每次仅取一条，队列为空则返回 null。</para>
+        /// <para>入参：无（DeviceCatalogNotifyRequest 为空）。</para>
+        /// <para>返回：DeviceCatalogNotifyReply.item —— 单个目录项 Item；异常时 item 为 null。</para>
+        /// </summary>
         public override Task<DeviceCatalogNotifyReply> DeviceCatalogNotify(DeviceCatalogNotifyRequest request, ServerCallContext context)
         {
             string msg = "OK";

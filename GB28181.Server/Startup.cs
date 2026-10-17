@@ -78,7 +78,11 @@ namespace GB28181.Service
                             .AddScoped<DeviceFeature.DeviceFeatureBase, DeviceFeatureImpl>()
                             .AddScoped<DeviceEvent.DeviceEventBase, DeviceEventImpl>()
                             .AddScoped<MediaServer.MediaServerBase, MediaServerImpl>()
-                            .AddScoped<PlatformConfig.PlatformConfigBase, PlatformConfigImpl>()
+                            // 注意：这里必须写全名定位——platform 的 proto 服务类
+                            // GB28181.Service.Protos.PlatformConfig.PlatformConfig 与既有的
+                            // GB28181.Config.PlatformConfig 同名，简写会触发 CS0104 二义性错误。
+                            .AddScoped<GB28181.Service.Protos.PlatformConfig.PlatformConfig.PlatformConfigBase,
+                                       GB28181.Service.Protos.PlatformConfig.PlatformConfigImpl>()
                             .AddScoped<VideoOnDemand.VideoOnDemandBase, VideoOnDemandImpl>();
 
             services.AddSwaggerGen(c =>

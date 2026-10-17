@@ -8,6 +8,11 @@ using Grpc.Core;
 
 namespace GB28181.Service.Protos.Ptz
 {
+    /// <summary>
+    /// <para>实现接口：<c>PtzControl</c> 全部 6 个 RPC —— PtzDirect、PtzCommand、PresetQuery、HomePosition、DragZoom、KeyFrame（REST: POST /v1/PtzControl/{Method}）。</para>
+    /// <para>依赖门面：<c>ISIPServiceDirector</c>（构造注入），通过它取设备监控实例 <c>ISIPMonitorCore</c> 并下发云台指令。</para>
+    /// <para>共同实现：HomePosition / DragZoom / KeyFrame 共用私有辅助方法 <c>RunOnMonitor</c>（含未注册校验、异常兜底与统一失败返回）；PtzDirect / PtzCommand / PresetQuery 各自实现自己的参数校验与换算。</para>
+    /// </summary>
     public class PtzControlImpl : PtzControl.PtzControlBase
     {
         private static ILog logger = LogManager.GetLogger("RpcServer");
@@ -21,6 +26,12 @@ namespace GB28181.Service.Protos.Ptz
             _sipServiceDirector = sipServiceDirector;
         }
 
+        /// <summary>
+        /// <para>接口：<c>PtzControl/PtzDirect</c> —— 方向 / 变倍控制（xyz 分量，兼容既有调用方）(REST: POST /v1/PtzControl/PtzDirect)</para>
+        /// <para>作用：按 xyz 分量下发云台指令：Y=+4 上、Y=-4 下、X=+4 左、X=-4 右、Z=+4 变倍放大、Z=-4 变倍缩小，其余组合按停止（Stop）处理。</para>
+        /// <para>入参：deviceid 设备 / 通道编码；xyz 分量对象（不可为空）；speed 速度（方向类后端 ×50，变倍类固定用 2）。</para>
+        /// <para>返回：PtzDirectReply —— message=OK 表示已下发；设备未注册或缺少 xyz 参数时返回对应错误说明（message 非 OK）。</para>
+        /// </summary>
         public override Task<PtzDirectReply> PtzDirect(PtzDirectRequest request, ServerCallContext context)
         {
             string msg = "OK";
@@ -88,7 +99,12 @@ namespace GB28181.Service.Protos.Ptz
         }
 
         /// <summary>
-        /// 云台命令：方向 / 变倍 / 聚焦 / 光圈 / 预置位设置调用删除 / 停止。
+        /// <para>接口：<c>PtzControl/PtzCommand</c> —— 云台命令（字符串命令名）(REST: POST /v1/PtzControl/PtzCommand)</para>
+        /// <para>作用：按字符串命令名下发方向 / 变倍 / 聚焦 / 光圈 / 预置位设置·调用·删除 / 停止等指定动作。
+        /// 与 PtzDirect 的区别：PtzDirect 用 xyz 分量表达（兼容既有调用方），本接口改用字符串命令名以支持更全的动作集；
+        /// command 用 string 是因为当前 GrpcHttpApi 转码器无法解析本服务自定义枚举名，传枚举名会直接 400。</para>
+        /// <para>入参：deviceid 设备 / 通道编码；command 命令名（大小写不敏感、可省略 Ptz 前缀，也兼容枚举数字）；speed 速度（≤0 时默认 3）；preset 预置位编号（设置 / 调用 / 删除时必须 >0）。</para>
+        /// <para>返回：PtzCommandReply —— success 表示指令是否已下发；设备未注册 / 命令不支持 / 预置位编号非法时 success=false。</para>
         /// 说明：服务端 PTZMonitorCore 把第二个参数当作设备命令码里的“速度位”使用
         /// （见 SIPMonitorCore 的 PTZ 命令码拼装），因此这里按命令类型分别换算：
         ///  - 方向类：speed * 50（与 PtzDirect 保持一致）
@@ -154,6 +170,10 @@ namespace GB28181.Service.Protos.Ptz
         }
 
         /// <summary>
+        /// <para>接口：<c>PtzControl/PresetQuery</c> —— 预置位查询 (REST: POST /v1/PtzControl/PresetQuery)</para>
+        /// <para>作用：先清掉旧缓存再下发查询，并等待设备异步上报结果，返回预置位编号与名称列表。</para>
+        /// <para>入参：deviceid 设备 / 通道编码。</para>
+        /// <para>返回：PresetQueryReply —— success=true 时 presets 为预置位列表；设备未注册或等待超时（服务端最多等 10 秒）时 success=false。</para>
         /// 预置位查询：设备是异步上报结果的（OnPresetQueryReceived），
         /// 这里先清掉旧缓存再下发查询，并在超时内等待本次结果。
         /// </summary>
@@ -228,13 +248,25 @@ namespace GB28181.Service.Protos.Ptz
             }
         }
 
-        /// <summary>看守位开 / 关</summary>
+        /// <summary>
+        /// <para>接口：<c>PtzControl/HomePosition</c> —— 看守位开关（REST: POST /v1/PtzControl/HomePosition）</para>
+        /// <para>作用：开 / 关设备看守位，向设备下发 XML 控制报文体。</para>
+        /// <para>入参：deviceid 设备 / 通道编码；enabled true=开，false=关。</para>
+        /// <para>返回：PtzCommandReply；设备未注册时 success=false。</para>
+        /// 看守位开 / 关
+        /// </summary>
         public override Task<PtzCommandReply> HomePosition(HomePositionRequest request, ServerCallContext context)
         {
             return RunOnMonitor(request.Deviceid, "HomePosition", monitor => monitor.HomePositionControl(request.Enabled));
         }
 
-        /// <summary>拉框放大 / 缩小</summary>
+        /// <summary>
+        /// <para>接口：<c>PtzControl/DragZoom</c> —— 拉框放大 / 缩小（REST: POST /v1/PtzControl/DragZoom）</para>
+        /// <para>作用：把画面上的矩形框（中心点 + 长宽）组装成 DragZoomSet 后下发给设备，执行拉框放大 / 缩小。</para>
+        /// <para>入参：deviceid 设备 / 通道编码；zoom_in true=拉框放大，false=拉框缩小；length / width 框尺寸；mid_point_x / mid_point_y 框中心；length_x / length_y 横向 / 纵向长度。</para>
+        /// <para>返回：PtzCommandReply；设备未注册时 success=false。</para>
+        /// 拉框放大 / 缩小
+        /// </summary>
         public override Task<PtzCommandReply> DragZoom(DragZoomRequest request, ServerCallContext context)
         {
             var zoom = new DragZoomSet
@@ -249,7 +281,13 @@ namespace GB28181.Service.Protos.Ptz
             return RunOnMonitor(request.Deviceid, "DragZoom", monitor => monitor.DragZoomContrl(zoom, request.ZoomIn));
         }
 
-        /// <summary>关键帧请求</summary>
+        /// <summary>
+        /// <para>接口：<c>PtzControl/KeyFrame</c> —— 关键帧请求（REST: POST /v1/PtzControl/KeyFrame）</para>
+        /// <para>作用：请求设备立即产生一个关键帧（I 帧），用于快速出图 / 恢复画面。</para>
+        /// <para>入参：deviceid 设备 / 通道编码。</para>
+        /// <para>返回：PtzCommandReply；设备未注册时 success=false。</para>
+        /// 关键帧请求
+        /// </summary>
         public override Task<PtzCommandReply> KeyFrame(KeyFrameRequest request, ServerCallContext context)
         {
             return RunOnMonitor(request.Deviceid, "KeyFrame", monitor => monitor.MakeKeyFrameRequest());

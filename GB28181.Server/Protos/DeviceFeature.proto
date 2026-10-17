@@ -6,8 +6,15 @@ option csharp_namespace = "GB28181.Service.Protos.DeviceFeature";
 
 package GrpcDeviceFeature;
 
+// DeviceFeature —— 设备能力/控制服务。
+// 提供设备状态/信息/配置查询与重启、布防/撤防、报警复位等控制类接口，
+// 由平台 REST/Web 前端经 gRPC 网关调用，最终通过 ISIPServiceDirector → SIPMonitorCore 以 SIP 下发给设备。
 // DeviceFeature
 service DeviceFeature {
+  // 接口：DeviceFeature/DeviceStateQuery —— 设备状态查询
+  // 作用：下发设备状态查询（CmdType=DeviceStatus），设备异步应答后从缓存读取，最多等 10 秒，超时返回空结果。
+  // 入参：deviceid 设备/通道编码。
+  // 返回：DeviceStateQueryReply —— 含设备状态（Instance），超时未取到时为 null。
 // DeviceStateQuery
   rpc DeviceStateQuery (DeviceStateQueryRequest) returns (DeviceStateQueryReply) {
     option (google.api.http) = {
@@ -16,6 +23,10 @@ service DeviceFeature {
     };
   }
 
+  // 接口：DeviceFeature/DeviceInfoQuery —— 设备信息查询
+  // 作用：下发给设备信息查询（CmdType=DeviceInfo），清缓存后在 10 秒内等待设备异步上报结果并回填。
+  // 入参：deviceid 设备/通道编码。
+  // 返回：DeviceInfoQueryReply —— success 表示是否取到；未注册或超时 success=false 且 message 给出原因。
 // 设备信息查询（设备异步上报，接口内等待结果）
   rpc DeviceInfoQuery (DeviceInfoQueryRequest) returns (DeviceInfoQueryReply) {
     option (google.api.http) = {
@@ -24,6 +35,10 @@ service DeviceFeature {
     };
   }
 
+  // 接口：DeviceFeature/DeviceReboot —— 设备重启
+  // 作用：下发设备重启指令（Control/TeleBoot=Boot），仅下发不等待结果，立即返回。
+  // 入参：deviceid 设备/通道编码。
+  // 返回：DeviceOpReply —— success 表示指令是否已下发，失败原因见 message。
 // 设备重启
   rpc DeviceReboot (DeviceOpRequest) returns (DeviceOpReply) {
     option (google.api.http) = {
@@ -32,6 +47,10 @@ service DeviceFeature {
     };
   }
 
+  // 接口：DeviceFeature/DeviceConfigQuery —— 设备配置查询
+  // 作用：下发配置查询（CmdType=ConfigDownload，config_type 留空默认 BasicParam），在 10 秒内等待设备回传配置。
+  // 入参：deviceid 设备/通道编码；config_type 配置类型，留空默认 BasicParam。
+  // 返回：DeviceConfigQueryReply —— success 表示是否取到；超时 success=false，config_json 为配置 JSON 文本。
 // 设备配置查询（设备异步上报，接口内等待结果）
   rpc DeviceConfigQuery (DeviceConfigQueryRequest) returns (DeviceConfigQueryReply) {
     option (google.api.http) = {
@@ -40,6 +59,10 @@ service DeviceFeature {
     };
   }
 
+  // 接口：DeviceFeature/DeviceConfigSet —— 设备配置下发
+  // 作用：向设备下发基本参数配置（名称/注册有效期/心跳周期/心跳次数），仅下发不等待结果。
+  // 入参：deviceid 设备/通道编码；dev_name 名称、expiration 注册有效期、heart_beat_interval 心跳周期、heart_beat_count 心跳次数。
+  // 返回：DeviceOpReply —— success 表示指令是否已下发，失败原因见 message。
 // 设备配置下发（基本参数：名称/注册有效期/心跳周期/心跳次数）
   rpc DeviceConfigSet (DeviceConfigSetRequest) returns (DeviceOpReply) {
     option (google.api.http) = {
@@ -48,6 +71,10 @@ service DeviceFeature {
     };
   }
 
+  // 接口：DeviceFeature/GuardSet —— 布防
+  // 作用：向设备下发布防指令（Control/GuardCmd=SetGuard），让设备进入布防状态（报警上报生效）。
+  // 入参：deviceid 设备/通道编码。
+  // 返回：DeviceOpReply —— success 表示指令是否已下发，失败原因见 message。
 // 布防
   rpc GuardSet (DeviceOpRequest) returns (DeviceOpReply) {
     option (google.api.http) = {
@@ -56,6 +83,10 @@ service DeviceFeature {
     };
   }
 
+  // 接口：DeviceFeature/GuardReset —— 撤防
+  // 作用：向设备下发撤防指令（Control/GuardCmd=ResetGuard），解除布防状态（停止报警上报）。
+  // 入参：deviceid 设备/通道编码。
+  // 返回：DeviceOpReply —— success 表示指令是否已下发，失败原因见 message。
 // 撤防
   rpc GuardReset (DeviceOpRequest) returns (DeviceOpReply) {
     option (google.api.http) = {
@@ -64,6 +95,10 @@ service DeviceFeature {
     };
   }
 
+  // 接口：DeviceFeature/AlarmReset —— 报警复位
+  // 作用：向设备下发报警复位指令（Control/AlarmCmd=ResetAlarm），清除设备当前报警状态。
+  // 入参：deviceid 设备/通道编码。
+  // 返回：DeviceOpReply —— success 表示指令是否已下发，失败原因见 message。
 // 报警复位
   rpc AlarmReset (DeviceOpRequest) returns (DeviceOpReply) {
     option (google.api.http) = {

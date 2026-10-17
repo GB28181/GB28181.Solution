@@ -8,8 +8,13 @@ using Grpc.Core;
 
 namespace GB28181.Service.Protos.Video
 {
-    public class SSMediaSessionImpl : VideoSession.VideoSessionBase
-    {
+        /// <summary>
+        /// <para>实现类：<c>VideoSession</c> 服务（对应 VideoControl.proto），负责实时点播、录像回放、录像下载、停止会话、回放控制、会话保活。</para>
+        /// <para>作用：接收 gRPC/HTTP 请求，转交门面 <c>ISIPServiceDirector</c> 向底层 GB28181 设备下发 SIP 指令并返回结果。</para>
+        /// <para>依赖：<c>ISIPServiceDirector</c> 服务门面；<c>MediaEventSource</c> 事件源（上报点播/回放事件）。</para>
+        /// </summary>
+        public class SSMediaSessionImpl : VideoSession.VideoSessionBase
+        {
         private static ILog logger = LogManager.GetLogger("RpcServer");
         private MediaEventSource _eventSource = null;
         private ISIPServiceDirector _sipServiceDirector = null;
@@ -20,6 +25,12 @@ namespace GB28181.Service.Protos.Video
             _sipServiceDirector = sipServiceDirector;
         }
 
+        /// <summary>
+        /// <para>接口：<c>VideoSession/KeepAlive</c> —— 会话保活（REST: POST /v1/VideoSession/KeepAlive）</para>
+        /// <para>作用：刷新指定会话在 <c>VideoSessionAlive</c> 保活列表中的心跳时间，避免会话被判定为超时。</para>
+        /// <para>入参：gbid 设备/通道编码；hdr.sessionid 会话标识（以 gbid,sessionid 组合键匹配）。</para>
+        /// <para>返回：KeepAliveReply；status.code=200 成功，msg=KeepAlive Successful!。</para>
+        /// </summary>
         public override Task<KeepAliveReply> KeepAlive(KeepAliveRequest request, ServerCallContext context)
         {
             foreach (Dictionary<string, DateTime> dict in _sipServiceDirector.VideoSessionAlive)
@@ -40,6 +51,12 @@ namespace GB28181.Service.Protos.Video
             return Task.FromResult(keepAliveReply);
         }
 
+        /// <summary>
+        /// <para>接口：<c>VideoSession/StartLive</c> —— 实时点播（REST: POST /v1/VideoSession/StartLive）</para>
+        /// <para>作用：向设备下发 INVITE 并协商媒体通道，返回媒体接收地址与会话信息；成功后将会话加入 VideoSessionAlive 保活列表。</para>
+        /// <para>入参：gbid 设备/通道编码；ipaddr/port 媒体接收地址；trans_proto 传输协议（0=TCP，1=UDP）。</para>
+        /// <para>返回：StartLiveReply；status.code=200 成功并返回 ipaddr/port/hdr；失败时 status.msg 给出原因（404 设备未注册或点播请求未发出、408 等待设备响应超时（上限 25 秒）、异常时 code=0 且 msg=异常信息）。</para>
+        /// </summary>
         public override Task<StartLiveReply> StartLive(StartLiveRequest request, ServerCallContext context)
         {
             try
@@ -112,6 +129,12 @@ namespace GB28181.Service.Protos.Video
             }
         }
 
+        /// <summary>
+        /// <para>接口：<c>VideoSession/StartPlayback</c> —— 录像回放（REST: POST /v1/VideoSession/StartPlayback）</para>
+        /// <para>作用：按指定时间段向设备下发回放 INVITE，返回媒体接收地址与会话信息；成功后将会话加入 VideoSessionAlive 保活列表。</para>
+        /// <para>入参：gbid 设备/通道编码；begin_time/end_time 回放时间段（支持 Unix 秒或日期时间字符串）；ipaddr/port 媒体接收地址；trans_proto 传输协议。</para>
+        /// <para>返回：StartPlaybackReply；status.code=200 成功并返回 ipaddr/port/hdr；失败时 status.msg 给出原因（400 时间参数不合法、404 设备未注册或回放请求未发出、408 等待设备响应超时（上限 25 秒）、异常时 code=0）。</para>
+        /// </summary>
         public override Task<StartPlaybackReply> StartPlayback(StartPlaybackRequest request, ServerCallContext context)
         {
             try
@@ -199,6 +222,12 @@ namespace GB28181.Service.Protos.Video
             }
         }
 
+        /// <summary>
+        /// <para>接口：<c>VideoSession/StartDownload</c> —— 录像下载（REST: POST /v1/VideoSession/StartDownload）</para>
+        /// <para>作用：按指定时间段向设备下发下载 INVITE，媒体流由流媒体服务器接收落盘；成功后将会话加入 VideoSessionAlive 保活列表。</para>
+        /// <para>入参：gbid 设备/通道编码；begin_time/end_time 下载时间段（支持 Unix 秒或日期时间字符串）；ipaddr/port 媒体接收地址；trans_proto 传输协议。</para>
+        /// <para>返回：StartDownloadReply；status.code=200 成功并返回 ipaddr/port/hdr；失败时 status.msg 给出原因（400 时间参数不合法、404 设备未注册或下载请求未发出、408 等待设备响应超时（上限 25 秒）、异常时 code=0）。</para>
+        /// </summary>
         public override Task<StartDownloadReply> StartDownload(StartDownloadRequest request, ServerCallContext context)
         {
             try
@@ -322,6 +351,12 @@ namespace GB28181.Service.Protos.Video
         //    }
         //}
 
+        /// <summary>
+        /// <para>接口：<c>VideoSession/Stop</c> —— 停止会话（REST: POST /v1/VideoSession/Stop）</para>
+        /// <para>作用：按业务类型终止会话；实时与下载通过 BYE 停止，回放通过停止播放控制，其余类型兜底走 BYE。</para>
+        /// <para>入参：gbid 设备/通道编码；business_type 业务类型（0=实时，1=回放，2=下载）；hdr.sessionid 会话标识。</para>
+        /// <para>返回：StopReply；status.code=200 成功、404 停止失败；缺少 gbid 或 sessionid 返回 400，异常返回 400 且 msg=异常信息。</para>
+        /// </summary>
         public override Task<StopReply> Stop(StopRequest request, ServerCallContext context)
         {
             bool tf = false;
@@ -402,6 +437,12 @@ namespace GB28181.Service.Protos.Video
             return header;
         }
 
+        /// <summary>
+        /// <para>接口：<c>VideoSession/PlaybackControl</c> —— 回放控制（REST: POST /v1/VideoSession/PlaybackControl）</para>
+        /// <para>作用：对回放会话执行定位、暂停、继续、倍速等控制操作；其余类型兜底走 BYE 停止。</para>
+        /// <para>入参：gbid 设备/通道编码；playback_type 控制类型（0=暂停，1=继续，2=定位，3=倍速）；scale 倍速；start_time 定位时间点；hdr.sessionid 会话标识。</para>
+        /// <para>返回：PlaybackControlReply；status.code=200 成功、404 控制失败；缺少 gbid 或 sessionid 返回 400，异常返回 400 且 msg=异常信息。</para>
+        /// </summary>
         public override Task<PlaybackControlReply> PlaybackControl(PlaybackControlRequest request, ServerCallContext context)
         {
             bool tf = false;

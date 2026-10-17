@@ -6,19 +6,33 @@ option csharp_namespace = "GB28181.Service.Protos.DeviceCatalog";
 
 package GrpcDeviceCatalog;
 
+// 设备目录服务：提供设备目录（GB28181 的 Catalog 查询/订阅/变更通知）能力。
+// 调用方：控制台/前端经 gRPC-Gateway 以 REST 访问 /v1/DeviceCatalog/*；底层由 ISIPServiceDirector 与 SIP 设备交互。
 service DeviceCatalog {
+  // 接口：DeviceCatalog/DeviceCatalogQuery —— 查询指定设备的目录
+  // 作用：向设备发起 Catalog 查询，并轮询 Catalogs 缓存等待设备异步上报目录（最多 10 秒），超时返回空结果。
+  // 入参：deviceid 设备编码。
+  // 返回：DeviceCatalogQueryReply —— Catalog 目录实例（含 DeviceList/SumNum/SN 等）；超时或异常时为 null。
   rpc DeviceCatalogQuery (DeviceCatalogQueryRequest) returns (DeviceCatalogQueryReply) {
     option (google.api.http) = {
       post: "/v1/DeviceCatalog/DeviceCatalogQuery"
       body: "*"
     };
   }
+  // 接口：DeviceCatalog/DeviceCatalogSubscribe —— 订阅设备目录
+  // 作用：先校验设备是否已注册/可寻址，未注册直接返回原因；否则向设备发起目录订阅。
+  // 入参：deviceid 设备编码。
+  // 返回：DeviceCatalogSubscribeReply —— message 成功为 "OK"，失败为具体原因。
   rpc DeviceCatalogSubscribe (DeviceCatalogSubscribeRequest) returns (DeviceCatalogSubscribeReply) {
     option (google.api.http) = {
       post: "/v1/DeviceCatalog/DeviceCatalogSubscribe"
       body: "*"
     };
   }
+  // 接口：DeviceCatalog/DeviceCatalogNotify —— 拉取一条目录变更通知
+  // 作用：从通知队列 NotifyCatalogItem 出队一条目录变更并反序列化为目录项（每次仅取一条）。
+  // 入参：无（DeviceCatalogNotifyRequest 为空）。
+  // 返回：DeviceCatalogNotifyReply —— item 单个目录项；队列为空或异常时为 null。
   rpc DeviceCatalogNotify (DeviceCatalogNotifyRequest) returns (DeviceCatalogNotifyReply) {
     option (google.api.http) = {
       post: "/v1/DeviceCatalog/DeviceCatalogNotify"

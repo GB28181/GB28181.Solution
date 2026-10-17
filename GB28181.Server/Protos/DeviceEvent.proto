@@ -6,9 +6,18 @@ option csharp_namespace = "GB28181.Service.Protos.DeviceEvent";
 
 package GrpcDeviceEvent;
 
+// DeviceEvent —— 事件/报警服务。
+// 分三类：订阅类（AlarmSubscribe/EventSubscribe/MobilePositionSubscribe，告诉设备往哪上报）、
+// 拉取类（AlarmNotify/VoiceBroadcastNotify/MobilePositionNotify，从服务端内存队列逐条取）、
+// 下发类（AudioPublishNotify 语音广播下发）。
+// 由平台 REST/Web 前端经 gRPC 网关调用，最终经 ISIPServiceDirector → SIPMonitorCore 下发或读队列。
 // 事件/报警：订阅下发 + 设备主动上报的队列式拉取
 service DeviceEvent {
 
+  // 接口：DeviceEvent/AlarmSubscribe —— 报警订阅
+  // 作用：向设备下发报警订阅（SIP SUBSCRIBE，Event=presence，报警优先级 1-4），让设备把报警上报到平台。
+  // 入参：deviceid 设备/通道编码。
+  // 返回：DeviceEventOpReply —— success 表示是否已下发；设备未注册或对端地址未知时 success=false 且 message 给出原因。
   // 报警订阅（让设备把报警上报到平台）
   rpc AlarmSubscribe (DeviceEventRequest) returns (DeviceEventOpReply) {
     option (google.api.http) = {
@@ -17,6 +26,10 @@ service DeviceEvent {
     };
   }
 
+  // 接口：DeviceEvent/EventSubscribe —— 事件订阅
+  // 作用：向设备下发事件订阅（SIP SUBSCRIBE，CommandType=Alarm，报警优先级 0-0），订阅设备事件。
+  // 入参：deviceid 设备/通道编码。
+  // 返回：DeviceEventOpReply —— success 表示是否已下发，失败原因见 message。
   // 事件订阅（设备事件，如移动侦测、视频遮挡等）
   rpc EventSubscribe (DeviceEventRequest) returns (DeviceEventOpReply) {
     option (google.api.http) = {
@@ -25,6 +38,10 @@ service DeviceEvent {
     };
   }
 
+  // 接口：DeviceEvent/AlarmNotify —— 拉取一条报警上报
+  // 作用：从服务端内存报警队列每次取一条；队列为空时返回空对象（has_alarm=false）；队列上限 200 条（超出丢弃最旧），重启即清空。
+  // 入参：无。
+  // 返回：AlarmNotifyReply —— has_alarm 是否取到、alarm 报警内容、pending 队列剩余数量。
   // 拉取一条报警上报（队列式：无待处理报警时 has_alarm=false）
   rpc AlarmNotify (AlarmNotifyRequest) returns (AlarmNotifyReply) {
     option (google.api.http) = {
@@ -33,6 +50,10 @@ service DeviceEvent {
     };
   }
 
+  // 接口：DeviceEvent/VoiceBroadcastNotify —— 拉取一条语音广播通知
+  // 作用：从服务端内存语音广播队列每次取一条；队列为空时返回空对象（has_item=false）；队列上限 200 条（超出丢弃最旧），重启即清空。
+  // 入参：无。
+  // 返回：VoiceBroadcastNotifyReply —— has_item 是否取到、SourceID/TargetID、pending 队列剩余数量。
   // 拉取一条语音广播通知（队列式）
   rpc VoiceBroadcastNotify (VoiceBroadcastNotifyRequest) returns (VoiceBroadcastNotifyReply) {
     option (google.api.http) = {
@@ -41,6 +62,10 @@ service DeviceEvent {
     };
   }
 
+  // 接口：DeviceEvent/MobilePositionSubscribe —— 移动位置订阅/取消订阅
+  // 作用：向设备下发移动位置订阅或取消订阅（CmdType=MobilePosition），is_stop=true 时 Interval=0 表示取消订阅。
+  // 入参：deviceid 设备/通道编码；interval 上报周期（秒，0 用设备默认，实际默认 10）；is_stop true=取消订阅。
+  // 返回：DeviceEventOpReply —— success 表示是否已下发，失败原因见 message。
   // 移动设备位置数据订阅 / 取消订阅
   rpc MobilePositionSubscribe (MobilePositionRequest) returns (DeviceEventOpReply) {
     option (google.api.http) = {
@@ -49,6 +74,10 @@ service DeviceEvent {
     };
   }
 
+  // 接口：DeviceEvent/MobilePositionNotify —— 拉取一条移动位置上报
+  // 作用：从服务端内存移动位置队列每次取一条（设备按订阅周期上报）；队列为空时返回空对象（has_item=false）；队列上限 200 条（超出丢弃最旧），重启即清空。
+  // 入参：无。
+  // 返回：MobilePositionNotifyReply —— has_item 是否取到、位置字段、pending 队列剩余数量。
   // 拉取一条移动位置上报（队列式，设备按订阅周期上报）
   rpc MobilePositionNotify (MobilePositionNotifyRequest) returns (MobilePositionNotifyReply) {
     option (google.api.http) = {
@@ -57,6 +86,10 @@ service DeviceEvent {
     };
   }
 
+  // 接口：DeviceEvent/AudioPublishNotify —— 语音广播通知下发
+  // 作用：向设备下发语音广播通知（CmdType=Broadcast），通知设备做语音输出；音频采集/传输在设备与流媒体侧。
+  // 入参：deviceid 设备/通道编码。
+  // 返回：DeviceEventOpReply —— success 表示是否已下发，失败原因见 message。
   // 语音广播通知下发（平台通知设备做语音输出；真正的音频采集/传输在设备与流媒体侧）
   rpc AudioPublishNotify (DeviceEventRequest) returns (DeviceEventOpReply) {
     option (google.api.http) = {

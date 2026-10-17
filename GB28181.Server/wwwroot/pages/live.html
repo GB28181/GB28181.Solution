@@ -53,6 +53,13 @@
                 <button class="btn btn-plain" id="btnPlay">播放</button>
                 <button class="btn btn-primary" id="btnRtc">WebRTC 播放</button>
             </div>
+            <div class="form-item mt-12">
+                <label>流名</label>
+                <input type="text" id="streamName" class="w-220"
+                       placeholder="留空自动推导：ZLM=SSRC 十六进制；SRS/M7S=设备编码" />
+                <button class="btn btn-plain" id="btnGenUrl">生成播放地址</button>
+                <span class="text-secondary" style="font-size:12px;">按「当前流媒体服务器」的类型生成（可在流媒体配置页切换）</span>
+            </div>
             <p class="text-secondary mt-12" style="font-size:12px;">
                 提示：浏览器原生 <code>&lt;video&gt;</code> 仅支持 HLS(m3u8，Safari 原生 / 其他浏览器需 hls.js) 与 MP4；
                 RTSP / RTMP 需要流媒体服务器转协议后再播放。
@@ -230,6 +237,8 @@
                     // 点播成功后若已配置流媒体服务器，自动用 WebRTC 播放
                     // （ZLM 完成流注册约需 3s，故稍作等待；失败还有重试兜底）
                     if (GB_ZLM.autoPlay) { setTimeout(playWebRtc, 2500); }
+                    // 点播成功后按「当前流媒体服务器」类型生成候选播放地址
+                    generatePlayUrls(true);
                 } else {
                     setState('失败', 'off');
                     GB.log('#logBox', '点播失败（code=' + st.code + '）：' + st.msg, 'err');
@@ -522,6 +531,7 @@
          */
         function applyActiveMediaServer(ms) {
             if (!ms) { return false; }
+            ACTIVE_MS = ms;
             var type = String(GB.Api.field(ms, ['type'], '')).toLowerCase();
             var name = GB.Api.field(ms, ['name'], '未命名');
             var apiBase = GB.Api.field(ms, ['apiBase'], '');
@@ -538,9 +548,71 @@
                 return true;
             }
             GB.log('#logBox', '当前流媒体服务器：' + name + '（' + type
-                + '）——不接收本平台的 UDP PS/RTP 流，收流地址沿用本地配置', 'err');
+                + '）——不接收本平台的 UDP PS/RTP 流，收流地址沿用本地配置；可用「生成播放地址」获取其播放地址', 'err');
             return false;
         }
+
+        /* ---------------- 播放地址生成（按当前流媒体服务器类型） ---------------- */
+        var ACTIVE_MS = null;
+
+        function msTypeName(t) {
+            switch (String(t || '').toLowerCase()) {
+                case 'zlm': return 'ZLMediaKit';
+                case 'srs': return 'SRS';
+                case 'm7s': return 'M7S / Monibuca';
+                default: return t || '自定义';
+            }
+        }
+
+        /** 流名：ZLM 用设备 SSRC 的十六进制（8 位大写）；SRS/M7S 用设备编码；也可手工填 */
+        function derivedStreamName() {
+            var manual = $.trim($('#streamName').val());
+            if (manual) { return manual; }
+            var type = ACTIVE_MS ? String(GB.Api.field(ACTIVE_MS, ['type'], '')).toLowerCase() : 'zlm';
+            if (type === 'zlm' && GB_ZLM.ssrc) {
+                var hex = (GB_ZLM.ssrc >>> 0).toString(16).toUpperCase();
+                while (hex.length < 8) { hex = '0' + hex; }
+                return hex;
+            }
+            return $.trim($('#deviceId').val()) || 'stream';
+        }
+
+        /** 按当前流媒体服务器的类型拼出候选播放地址 */
+        function buildPlayUrls() {
+            var ms = ACTIVE_MS || {};
+            var type = String(GB.Api.field(ms, ['type'], 'zlm')).toLowerCase();
+            var app = GB.Api.field(ms, ['app'], '') || (type === 'zlm' ? 'rtp' : 'live');
+            var apiBase = String(GB.Api.field(ms, ['apiBase'], GB_ZLM.base || '')).replace(/\/+$/, '');
+            var playBase = String(GB.Api.field(ms, ['playBase'], '') || apiBase).replace(/\/+$/, '');
+            var name = derivedStreamName();
+            var urls = [];
+            if (type === 'zlm') {
+                urls.push({ k: 'HTTP-FLV', v: playBase + '/' + app + '/' + name + '.live.flv' });
+                urls.push({ k: 'HLS', v: playBase + '/' + app + '/' + name + '/hls.m3u8' });
+                urls.push({ k: 'WebRTC', v: apiBase + '/index/api/webrtc?app=' + app + '&stream=' + name + '&type=play' });
+            } else if (type === 'srs') {
+                urls.push({ k: 'HTTP-FLV', v: playBase + '/' + app + '/' + name + '.flv' });
+                urls.push({ k: 'HLS', v: playBase + '/' + app + '/' + name + '.m3u8' });
+                urls.push({ k: 'WebRTC(WHEP)', v: apiBase + '/rtc/v1/whep/?app=' + app + '&stream=' + name });
+            } else if (type === 'm7s') {
+                urls.push({ k: 'HTTP-FLV', v: playBase + '/flv/' + app + '/' + name + '.flv' });
+                urls.push({ k: 'HLS', v: playBase + '/hls/' + app + '/' + name + '.m3u8' });
+            } else {
+                urls.push({ k: 'HTTP-FLV(示例)', v: playBase + '/' + app + '/' + name + '.flv' });
+            }
+            return { type: type, name: name, urls: urls };
+        }
+
+        function generatePlayUrls(silent) {
+            var r = buildPlayUrls();
+            if (!r.urls.length) { GB.toast('无法生成播放地址'); return; }
+            $('#playUrl').val(r.urls[0].v);
+            GB.log('#logBox', '按「' + msTypeName(r.type) + '」生成播放地址（流名 ' + r.name + '）：');
+            r.urls.forEach(function (u) { GB.log('#logBox', '   ' + u.k + ' → ' + u.v); });
+            if (!silent) { GB.toast('已生成 ' + r.urls.length + ' 个播放地址'); }
+        }
+
+        $('#btnGenUrl').on('click', function () { generatePlayUrls(false); });
 
         GB.Api.getActiveMediaServer().done(function (ms) {
             applyActiveMediaServer(ms);

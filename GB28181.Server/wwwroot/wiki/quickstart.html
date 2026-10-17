@@ -1,0 +1,570 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GB28181 视频监控平台 · 新手上手指南</title>
+<meta name="description" content="从选购摄像头到看到画面的完整链路：部署平台、流媒体服务器选型、配置设备接入 GB28181、点播出图与常见卡点排查">
+<link rel="stylesheet" href="assets/css/base.css">
+<link rel="stylesheet" href="assets/css/app.css">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <button class="nav-toggle" type="button" data-nav-toggle aria-expanded="false" aria-label="打开目录">
+      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M2 4h12M2 8h12M2 12h12" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" fill="none"/>
+      </svg>
+    </button>
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">GB</span>
+      <span class="brand-text">
+        <span class="brand-name">GB28181 视频监控平台</span>
+        <span class="brand-sub">信令接入网关 · 新手上手指南</span>
+      </span>
+    </div>
+    <div class="topbar-meta">
+      <span class="chip">v2.0.0</span>
+      <span class="chip">端到端链路</span>
+      <a class="chip chip--brand" href="index.html">系统说明</a>
+      <a class="chip chip--brand" href="manual.html">使用手册</a>
+    </div>
+  </div>
+</header>
+
+<button class="scrim" type="button" data-scrim aria-label="关闭目录"></button>
+
+<div class="layout">
+
+  <!-- ================= 目录 ================= -->
+  <aside class="sidebar" data-sidebar>
+    <nav class="sidebar-inner" aria-label="文档目录">
+      <div class="toc-title">目录</div>
+      <ul class="toc-list">
+        <li class="toc-item"><a class="toc-link" href="#chain">1. 整条链路一眼看懂</a></li>
+        <li class="toc-item"><a class="toc-link" href="#step1">2. 第一步：选购摄像头 / NVR</a></li>
+        <li class="toc-item"><a class="toc-link" href="#step2">3. 第二步：部署平台</a></li>
+        <li class="toc-item"><a class="toc-link" href="#step3">4. 第三步：流媒体服务器选型</a></li>
+        <li class="toc-item"><a class="toc-link" href="#step4">5. 第四步：平台侧配置接入参数</a></li>
+        <li class="toc-item"><a class="toc-link" href="#step5">6. 第五步：配置摄像头接入 GB28181</a></li>
+        <li class="toc-item"><a class="toc-link" href="#step6">7. 第六步：怎么看到视频</a></li>
+        <li class="toc-item"><a class="toc-link" href="#faq">8. 常见卡点速查</a></li>
+        <li class="toc-item"><a class="toc-link" href="#next">9. 跑通之后</a></li>
+      </ul>
+    </nav>
+  </aside>
+
+  <!-- ================= 正文 ================= -->
+  <main class="main">
+    <div class="content">
+
+      <section class="hero">
+        <h1 class="hero-title">新手上手指南</h1>
+        <p class="hero-lead">
+          从<strong>买摄像头</strong>开始，到<strong>在浏览器里看到画面</strong>为止，把整条链路一次说清：
+          平台怎么部署、流媒体服务器怎么选、摄像头上的 GB28181 参数怎么填、
+          以及每一步<strong>卡住时先看什么</strong>。面向第一次接触 GB28181 的人。
+        </p>
+        <div class="hero-meta">
+          <span class="pill pill--brand">端到端链路</span>
+          <span class="pill">选型建议</span>
+          <span class="pill">设备侧配置对照</span>
+          <span class="pill">出图与排障</span>
+        </div>
+      </section>
+
+      <!-- ========== 1. 整条链路 ========== -->
+      <section class="section" id="chain">
+        <div class="section-head">
+          <span class="section-no">01</span>
+          <h2 class="section-title">整条链路一眼看懂</h2>
+        </div>
+        <p class="section-lead">
+          整件事只有三个角色：<strong>摄像头</strong>（出流）、<strong>本平台</strong>（只做信令，负责「让设备开始发、发到哪」）、
+          <strong>流媒体服务器</strong>（收流并转成浏览器能播的协议）。三步到位就能出画面。
+        </p>
+
+        <figure class="figure">
+          <svg class="dg-svg" viewBox="0 0 720 516" role="img" aria-label="从选购摄像头到看到视频的六步链路：选摄像头、部署平台、装流媒体服务器、配置平台接入参数、配置摄像头、点播看画面">
+            <defs>
+              <marker id="dgArrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+                <path class="dg-arrow-head" d="M1 1 L7 4 L1 7 Z"/>
+              </marker>
+            </defs>
+
+            <g class="dg-neutral">
+              <rect x="60" y="60" width="600" height="56" rx="8"/>
+              <text class="dg-th" x="80" y="84">① 选购摄像头 / NVR</text>
+              <text class="dg-ts" x="80" y="104">必须支持 GB/T 28181-2016，且能「作为下级设备注册到第三方 SIP 平台」</text>
+            </g>
+            <path class="dg-arr" d="M360 118 V132" marker-end="url(#dgArrow)"/>
+
+            <g class="dg-neutral">
+              <rect x="60" y="136" width="600" height="56" rx="8"/>
+              <text class="dg-th" x="80" y="160">② 部署平台（GB28181.Server）</text>
+              <text class="dg-ts" x="80" y="180">一台普通服务器即可，无需 GPU；开放 TCP 82 与 UDP 5061</text>
+            </g>
+            <path class="dg-arr" d="M360 194 V208" marker-end="url(#dgArrow)"/>
+
+            <g class="dg-brand">
+              <rect x="60" y="212" width="600" height="56" rx="8"/>
+              <text class="dg-th" x="80" y="236">③ 装流媒体服务器（收流 + 转协议）</text>
+              <text class="dg-ts" x="80" y="256">平台不接收视频流。没有它，设备发了流也没人收 —— 一定黑屏</text>
+            </g>
+            <path class="dg-arr" d="M360 270 V284" marker-end="url(#dgArrow)"/>
+
+            <g class="dg-neutral">
+              <rect x="60" y="288" width="600" height="56" rx="8"/>
+              <text class="dg-th" x="80" y="312">④ 平台侧配置接入参数</text>
+              <text class="dg-ts" x="80" y="332">控制台「系统设置 → 平台配置」：LocalID / LocalIP / SIP 端口 / 媒体接收地址</text>
+            </g>
+            <path class="dg-arr" d="M360 346 V360" marker-end="url(#dgArrow)"/>
+
+            <g class="dg-neutral">
+              <rect x="60" y="364" width="600" height="56" rx="8"/>
+              <text class="dg-th" x="80" y="388">⑤ 配置摄像头接入 GB28181</text>
+              <text class="dg-ts" x="80" y="408">设备侧填平台的 SIP 服务器 ID / 域 / 地址 / 端口，注册成功即可被纳管</text>
+            </g>
+            <path class="dg-arr" d="M360 422 V436" marker-end="url(#dgArrow)"/>
+
+            <g class="dg-neutral">
+              <rect x="60" y="440" width="600" height="56" rx="8"/>
+              <text class="dg-th" x="80" y="464">⑥ 点播看画面</text>
+              <text class="dg-ts" x="80" y="484">控制台 → 设备管理 → 查询目录 → 实时预览 → 播放地址（WebRTC / FLV）</text>
+            </g>
+          </svg>
+
+          <div class="legend">
+            <span class="legend-item"><span class="swatch swatch--brand"></span>最容易漏装（漏了必然出不了图）</span>
+            <span class="legend-item"><span class="swatch"></span>常规步骤</span>
+          </div>
+
+          <figcaption class="figure-cap">
+            图 1　端到端六步链路。① 决定后面顺不顺（设备不支持国标就全白干）；③ 决定能不能看到画面。
+          </figcaption>
+        </figure>
+
+        <div class="table-wrap">
+          <table class="data">
+            <thead>
+              <tr><th class="nowrap">步骤</th><th class="nowrap">谁来做</th><th>做完的标志</th><th class="nowrap">对应章节</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>① 选设备</td><td>采购 / 使用者</td><td>拿到设备的 20 位编码与「平台接入」配置页入口，厂商确认支持 GB/T 28181-2016</td><td>第 2 节</td></tr>
+              <tr><td>② 部署平台</td><td>运维</td><td>浏览器打开 <code>http://&lt;平台IP&gt;:82/</code> 能进控制台，右上角接口状态变绿</td><td>第 3 节</td></tr>
+              <tr><td>③ 装流媒体服务器</td><td>运维</td><td>控制台「系统设置 → 流媒体服务器」里探测显示<strong>在线</strong>，并设为「当前使用」</td><td>第 4 节</td></tr>
+              <tr><td>④ 平台配接入参数</td><td>运维</td><td>平台配置页的 LocalID / LocalIP / 媒体地址填好并保存（需重启服务端）</td><td>第 5 节</td></tr>
+              <tr><td>⑤ 配摄像头</td><td>现场 / 集成</td><td>控制台「设备管理 → 查询目录」能列出该设备的通道</td><td>第 6 节</td></tr>
+              <tr><td>⑥ 点播出图</td><td>使用者</td><td>实时预览页能看到画面（或播放器里能打开 FLV / WebRTC 地址）</td><td>第 7 节</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- ========== 2. 选购 ========== -->
+      <section class="section" id="step1">
+        <div class="section-head">
+          <span class="section-no">02</span>
+          <h2 class="section-title">第一步：选购摄像头 / NVR</h2>
+        </div>
+        <p class="section-lead">
+          这一步是<strong>最容易埋雷</strong>的地方：设备不支持国标、或只支持「接入厂商自己的平台」，
+          后面无论平台怎么配都注册不上。下单前建议逐条核对下面这张清单。
+        </p>
+
+        <div class="table-wrap">
+          <table class="data">
+            <thead>
+              <tr><th class="nowrap">要点</th><th>要求</th><th>为什么 / 怎么确认</th></tr>
+            </thead>
+            <tbody>
+              <tr><th>国标版本</th><td>支持 <strong>GB/T 28181-2016</strong>（2011 版部分设备也可用，但以 2016 为准）</td><td>让厂商提供「<strong>作为下级设备注册到第三方 SIP 平台</strong>」的说明或实测结论；只写「支持国标」不等于能注册到任意平台</td></tr>
+              <tr><th>接入方式</th><td>有 <strong>SIP 注册</strong>页签（SIP 服务器 ID / 域 / 地址 / 端口）</td><td>只有 ONVIF / RTSP / 私有协议的设备，本平台<strong>接不了</strong>（平台只处理 SIP 信令）</td></tr>
+              <tr><th>传输协议</th><td>信令与媒体支持 <strong>UDP</strong>（本平台默认 UDP）</td><td>部分设备只给 TCP 开关，或只支持 TCP 单端口；采前确认</td></tr>
+              <tr><th>视频编码</th><td>H.264 兼容性最好；H.265 需流媒体服务器与前端都支持</td><td>链路里任何一环不支持 H.265，画面就出不来</td></tr>
+              <tr><th>音频</th><td>默认按<strong>无音频</strong>规划</td><td>本平台当前收流链路不含音轨；若确需音频，要选支持 <strong>AAC</strong> 的设备（SRS 的国标收流也强制要求 AAC）</td></tr>
+              <tr><th>供电 / 网络</th><td>PoE 供电优先；千兆或至少百兆独享交换；正式点位不建议用 WiFi IPC</td><td>丢包与带宽抖动直接表现为画面卡顿、花屏</td></tr>
+              <tr><th>分辨率 / 码率</th><td>按场景选 1080p / 4MP 等；路由与磁盘按码率预估</td><td>2 Mbps 的 1080p 约 <strong>21 GB / 天 / 路</strong>（2 ÷ 8 × 86400 秒），存多久按这个折算</td></tr>
+              <tr><th>时间同步</th><td>设备可配 NTP，或至少能手动对齐时间</td><td>设备与平台时间偏差大时，<strong>录像检索按时间段查不到</strong></td></tr>
+              <tr><th>NVR 场景</th><td>确认 NVR 自身的国标编码，以及各通道的通道编码</td><td>NVR 作为下级平台接入时，通道编码与单台 IPC 的编码规则不同，现场要能查到</td></tr>
+              <tr><th>避免</th><td>只支持厂商云 App、无任何 GB28181 配置入口的消费级 IPC</td><td>这类设备通常无法作为下级设备注册</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="callout callout--info">
+          <div class="callout-title">先拿一台样机跑通，再批量采购</div>
+          <p>
+            采购前先用一台样机把第 3 ～ 7 节走一遍：能注册、能查询目录、能出画面，再决定批量型号。
+            不同厂商、甚至同厂商不同固件版本，国标实现差异都不小。
+          </p>
+        </div>
+      </section>
+
+      <!-- ========== 3. 部署平台 ========== -->
+      <section class="section" id="step2">
+        <div class="section-head">
+          <span class="section-no">03</span>
+          <h2 class="section-title">第二步：部署平台</h2>
+        </div>
+        <p class="section-lead">
+          本平台是<strong>信令网关</strong>：只处理 SIP 信令与状态缓存，不转码、不落盘、不接收视频流，
+          所以对服务器要求很低（普通 2 核 4 GB 起步即可，无需 GPU）。
+        </p>
+
+        <div class="table-wrap">
+          <table class="data">
+            <thead>
+              <tr><th class="nowrap">项</th><th>要求 / 建议</th></tr>
+            </thead>
+            <tbody>
+              <tr><th>运行环境</th><td>.NET 10（直接跑发布产物或 Docker 均可）；Windows / Linux 都行</td></tr>
+              <tr><th>硬件</th><td>2 核 4 GB 起；平台本身几乎不占资源，压力在<strong>流媒体服务器</strong>与网络</td></tr>
+              <tr><th>网络</th><td>与设备、流媒体服务器、浏览器在同一可达网络；<strong>平台 IP 必须是设备能访问到的地址</strong></td></tr>
+              <tr><th>启动</th><td>仓库根目录：<code>dotnet run --project GB28181.Solution/GB28181.Server/GB28181.Server.csproj</code>（或直接运行发布产物）</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="table-wrap">
+          <table class="data">
+            <thead>
+              <tr><th class="nowrap">端口</th><th class="nowrap">协议</th><th>用途</th><th>开放给谁</th></tr>
+            </thead>
+            <tbody>
+              <tr><td class="mono">82</td><td class="mono">TCP</td><td>控制台 + REST 接口 + Swagger</td><td>运维 / 使用者浏览器、集成方</td></tr>
+              <tr><td class="mono">5061</td><td class="mono">UDP</td><td>SIP 信令：设备注册 / 心跳 / 上报（<strong>必需</strong>）</td><td>所有摄像头 / NVR / 下级平台</td></tr>
+              <tr><td class="mono">9000</td><td class="mono">UDP</td><td>媒体接收端口（实际由<strong>流媒体服务器</strong>监听，本平台不监听）</td><td>所有摄像头 / NVR</td></tr>
+              <tr><td class="mono">8080</td><td class="mono">TCP</td><td>HTTPS 端点（自签证书，可选）</td><td>按需</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="callout callout--warn">
+          <div class="callout-title">验收：三件事同时成立才算部署成功</div>
+          <p>
+            ① 浏览器能打开 <code>http://&lt;平台IP&gt;:82/</code> 进入控制台；
+            ② 控制台右上角<strong>接口状态变绿</strong>（说明接口前缀与控制台同源可达）；
+            ③ 打开 <code>/swagger</code> 能看到接口清单。缺任何一条，先解决部署问题，不要往下走。
+          </p>
+        </div>
+      </section>
+
+      <!-- ========== 4. 流媒体服务器 ========== -->
+      <section class="section" id="step3">
+        <div class="section-head">
+          <span class="section-no">04</span>
+          <h2 class="section-title">第三步：流媒体服务器选型</h2>
+        </div>
+        <p class="section-lead">
+          这是<strong>新手最容易漏掉的一环</strong>。平台只把「媒体接收地址」通过 SDP 告诉设备，
+          设备把 PS/RTP 流发到那个地址 —— 收流、转协议（WebRTC / FLV / HLS）由流媒体服务器完成。
+          没装它，信令全绿也永远黑屏。
+        </p>
+
+        <div class="table-wrap">
+          <table class="data">
+            <thead>
+              <tr><th class="nowrap">方案</th><th class="nowrap">推荐度</th><th>特点</th><th>注意</th></tr>
+            </thead>
+            <tbody>
+              <tr><th>ZLMediaKit</th><td><span class="pill pill--brand">首选</span></td><td>GB28181 收流（UDP PS/RTP）成熟，收流端口与 SSRC 流名规则清晰，WebRTC / FLV / HLS 都能出，社区活跃</td><td>需配 <code>secret</code> 才能探测状态；本平台默认按 <code>app=rtp</code>、收流端口 <code>9000</code> 配置</td></tr>
+              <tr><th>SRS</th><td>按需</td><td>分发与转发能力强（FLV / HLS / WebRTC，可 forward 到下游）</td><td>其国标收流要求 <strong>TCP 单端口 + AAC 音频</strong>，与常见 UDP PS 收流链路不一致；用它做<strong>收流</strong>要先确认设备满足条件</td></tr>
+              <tr><th>M7S / Monibuca</th><td>备选</td><td>Go 编写、插件化，自带 Web 面板，协议覆盖广</td><td>本平台内置探测只覆盖 ZLMediaKit / SRS，其余类型按「通用连通性」探测（只看端口通不通）</td></tr>
+              <tr><th>其它 / 自研</th><td>—</td><td>只要能收到 PS/RTP 并转出浏览器可播的地址即可</td><td>注册为「其它」类型，平台只做连通性探测</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="block">
+          <h3 class="block-title">4.1 部署与登记（三步）</h3>
+          <ol>
+            <li><strong>装流媒体服务器</strong>：建议<strong>与平台同机</strong>起步，网络最简单（省去跨机端口与路由问题）；</li>
+            <li><strong>确认收流端口</strong>：ZLMediaKit 默认 RTP 收流端口 <code>9000/udp</code>（可在其 config 里改）；</li>
+            <li><strong>在控制台登记</strong>：系统设置 → 流媒体服务器 → 填 API 地址、Secret、收流地址（媒体 IP + 端口）、播放基址、应用名，保存后点「探测」确认<strong>在线</strong>，再「设为当前使用」。</li>
+          </ol>
+        </div>
+
+        <div class="callout callout--info">
+          <div class="callout-title">三个地址别搞混</div>
+          <p>
+            <strong>API 地址</strong>＝平台去探测/管理它的地址（如 <code>http://127.0.0.1</code>，同机可用回环）；<br />
+            <strong>收流地址（媒体 IP:端口）</strong>＝<strong>设备</strong>把流发到哪 —— 必须是<strong>设备可达</strong>的地址（通常是流媒体服务器所在主机的局域网 IP，例如 <code>192.168.1.10:9000</code>），填 <code>127.0.0.1</code> 设备就发不过来；<br />
+            <strong>播放基址</strong>＝<strong>浏览器</strong>取流的地址（如 <code>http://192.168.1.10</code>），也要是浏览器能访问的地址。
+          </p>
+        </div>
+      </section>
+
+      <!-- ========== 5. 平台侧配置 ========== -->
+      <section class="section" id="step4">
+        <div class="section-head">
+          <span class="section-no">05</span>
+          <h2 class="section-title">第四步：平台侧配置接入参数</h2>
+        </div>
+        <p class="section-lead">
+          位置：控制台<strong>系统设置 → 平台配置</strong>（也可以直接改服务端 <code>Config/gb28181.xml</code>）。
+          这一页决定「平台用什么身份、在哪个地址端口上被设备注册」。
+        </p>
+
+        <div class="table-wrap">
+          <table class="data">
+            <thead>
+              <tr><th class="nowrap">字段</th><th class="nowrap">怎么填</th><th>说明</th></tr>
+            </thead>
+            <tbody>
+              <tr><td class="mono">LocalID</td><td class="mono">34020000002000000001</td><td>平台 SIP 编码，<strong>20 位数字</strong>；设备侧的「SIP 服务器 ID / 平台 ID」必须与它一致</td></tr>
+              <tr><td class="mono">LocalIP</td><td class="mono">192.168.1.10</td><td>平台的<strong>设备可达 IP</strong>（局域网地址）。填 <code>127.0.0.1</code> 设备注册不上来</td></tr>
+              <tr><td class="mono">LocalPort</td><td class="mono">5061</td><td>SIP 信令端口（UDP）</td></tr>
+              <tr><td class="mono">MediaIP / MediaPort</td><td class="mono">192.168.1.10 / 9000</td><td>媒体接收地址，通常就是<strong>流媒体服务器</strong>的地址与收流端口（回放的 SDP 也用它）</td></tr>
+              <tr><td class="mono">MsgProtocol / StreamProtocol</td><td class="mono">UDP / UDP</td><td>要与设备侧选择一致</td></tr>
+              <tr><td class="mono">MsgEncode</td><td class="mono">GB2312</td><td>报文编码；设备只认 GB2312 时保持默认</td></tr>
+              <tr><td class="mono">KeepaliveInterval / KeepaliveNumber</td><td class="mono">5000 / 3</td><td>心跳间隔（毫秒）与允许缺失次数，用于判离线</td></tr>
+              <tr><td class="mono">Authentication</td><td class="mono">false</td><td>是否要求设备注册鉴权；起步阶段保持关闭即可</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="callout callout--warn">
+          <div class="callout-title">保存后必须重启服务端</div>
+          <p>
+            SIP 通道在服务端<strong>启动时</strong>绑定 UDP 端口，改 <code>LocalIP</code> / <code>LocalPort</code> 后热加载不会重建 socket。
+            平台配置页保存会先自动备份 <code>gb28181.xml</code>，并在顶部提示「有改动尚未生效」—— 看到这条提示就重启平台。
+          </p>
+        </div>
+      </section>
+
+      <!-- ========== 6. 摄像头配置 ========== -->
+      <section class="section" id="step5">
+        <div class="section-head">
+          <span class="section-no">06</span>
+          <h2 class="section-title">第五步：配置摄像头接入 GB28181</h2>
+        </div>
+        <p class="section-lead">
+          在摄像头的 Web 管理页里找「平台接入 / GB28181 / 国标接入」这一栏（各厂商叫法不同）。
+          把平台侧的值抄进去即可 —— 控制台<strong>平台配置页底部有一张随输入实时联动的对照表</strong>，现场可以直接照抄。
+        </p>
+
+        <div class="table-wrap">
+          <table class="data">
+            <thead>
+              <tr><th class="nowrap">设备界面常见叫法</th><th class="nowrap">填什么</th><th>说明</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>SIP 服务器 ID / 平台 ID / 平台编码</td><td class="mono">平台的 LocalID</td><td>例如 <code>34020000002000000001</code></td></tr>
+              <tr><td>SIP 服务器域 / SIP 域 / Realm</td><td class="mono">LocalID 前 10 位</td><td>例如 <code>3402000000</code></td></tr>
+              <tr><td>SIP 服务器地址</td><td class="mono">平台的 LocalIP</td><td>局域网 IP，不是 <code>127.0.0.1</code></td></tr>
+              <tr><td>SIP 服务器端口</td><td class="mono">5061</td><td>平台的 SIP 端口</td></tr>
+              <tr><td>设备 SIP ID / 设备编码 / 本地 SIP 编号</td><td class="mono">设备自身 20 位编码</td><td>例如 <code>34020000001320000001</code>；不能与平台编码相同</td></tr>
+              <tr><td>注册用户名 / 密码</td><td class="mono">随意填 / 留空</td><td>平台未开启注册鉴权时不做校验</td></tr>
+              <tr><td>传输协议 / 注册协议</td><td class="mono">UDP</td><td>与平台的信令传输一致</td></tr>
+              <tr><td>注册有效期 / 心跳周期 / 心跳次数</td><td class="mono">3600 秒 / 60 秒 / 3 次</td><td>建议值</td></tr>
+              <tr><td>字符集 / 编码</td><td class="mono">GB2312</td><td>与平台的报文编码一致</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="block">
+          <h3 class="block-title">6.1 怎么确认注册成功了</h3>
+          <ul>
+            <li>控制台 <strong>设备管理</strong> → 填设备编码 → <strong>查询目录</strong>：能列出通道（编码 / 名称 / 厂商 / 在线状态）就是通了；</li>
+            <li>再看 <strong>状态查询</strong>：返回在线，或勾选「自动刷新状态」后持续在线；</li>
+            <li>服务端日志里能看到该设备的 <code>REGISTER</code>（含编码与有效期），没有 401 / 超时。</li>
+          </ul>
+        </div>
+
+        <div class="callout callout--info">
+          <div class="callout-title">编码规则（20 位）</div>
+          <p>
+            前 10 位是 SIP 域（行政区划 + 行业编码），后 10 位是「3 位类型 + 7 位序号」：
+            类型 <code>200</code> 表示平台，<code>132</code> 表示网络摄像机。
+            平台与被管设备的<strong>SIP 域应保持一致</strong>。完整规则见 GB/T 28181-2016 附录 D。
+          </p>
+        </div>
+      </section>
+
+      <!-- ========== 7. 看到视频 ========== -->
+      <section class="section" id="step6">
+        <div class="section-head">
+          <span class="section-no">07</span>
+          <h2 class="section-title">第六步：怎么看到视频</h2>
+        </div>
+        <p class="section-lead">
+          点播时其实在跑<strong>两条通道</strong>：一条是信令（平台 ↔ 设备，协商「发到哪」），
+          另一条是媒体（设备 → 流媒体服务器 → 浏览器）。理解这两条线，排障就有方向了。
+        </p>
+
+        <figure class="figure">
+          <svg class="dg-svg" viewBox="0 0 720 350" role="img" aria-label="点播时的两条通道：浏览器经平台向摄像头下发 SIP 点播指令，摄像头把 PS/RTP 流发给流媒体服务器，再由流媒体服务器转出 WebRTC 或 FLV 给浏览器播放">
+            <defs>
+              <marker id="dgArrow2" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+                <path class="dg-arrow-head" d="M1 1 L7 4 L1 7 Z"/>
+              </marker>
+            </defs>
+
+            <text class="dg-boundary-label" x="40" y="42">信令通道（平台负责）</text>
+            <text class="dg-boundary-label" x="40" y="212">媒体通道（流媒体服务器负责）</text>
+
+            <g class="dg-neutral">
+              <rect x="40" y="70" width="160" height="80" rx="8"/>
+              <text class="dg-th" x="120" y="104" text-anchor="middle">浏览器</text>
+              <text class="dg-ts" x="120" y="126" text-anchor="middle">控制台页面</text>
+            </g>
+            <g class="dg-brand">
+              <rect x="280" y="70" width="160" height="80" rx="8"/>
+              <text class="dg-th" x="360" y="104" text-anchor="middle">本平台</text>
+              <text class="dg-ts" x="360" y="126" text-anchor="middle">SIP 信令 / 会话管理</text>
+            </g>
+            <g class="dg-neutral">
+              <rect x="520" y="70" width="160" height="80" rx="8"/>
+              <text class="dg-th" x="600" y="104" text-anchor="middle">摄像头 / NVR</text>
+              <text class="dg-ts" x="600" y="126" text-anchor="middle">已注册的设备</text>
+            </g>
+
+            <path class="dg-arr" d="M200 110 H272" marker-end="url(#dgArrow2)"/>
+            <rect class="dg-capsule" x="207" y="84" width="60" height="22" rx="8"/>
+            <text class="dg-tb" x="237" y="100" text-anchor="middle">① 点播</text>
+
+            <path class="dg-arr" d="M440 110 H512" marker-end="url(#dgArrow2)"/>
+            <rect class="dg-capsule" x="447" y="84" width="60" height="22" rx="8"/>
+            <text class="dg-tb" x="477" y="100" text-anchor="middle">② 邀约</text>
+
+            <g class="dg-neutral">
+              <rect x="280" y="240" width="160" height="80" rx="8"/>
+              <text class="dg-th" x="360" y="274" text-anchor="middle">流媒体服务器</text>
+              <text class="dg-ts" x="360" y="296" text-anchor="middle">收流 + 转协议</text>
+            </g>
+
+            <path class="dg-arr" d="M600 150 V240 H446" marker-end="url(#dgArrow2)"/>
+            <rect class="dg-capsule" x="460" y="212" width="100" height="22" rx="8"/>
+            <text class="dg-tb" x="510" y="228" text-anchor="middle">③ PS / RTP</text>
+
+            <path class="dg-arr" d="M280 280 H160 V154" marker-end="url(#dgArrow2)"/>
+            <rect class="dg-capsule" x="172" y="158" width="126" height="22" rx="8"/>
+            <text class="dg-tb" x="235" y="174" text-anchor="middle">④ WebRTC / FLV</text>
+          </svg>
+
+          <div class="legend">
+            <span class="legend-item"><span class="swatch swatch--brand"></span>平台参与（只发信令）</span>
+            <span class="legend-item"><span class="swatch"></span>设备 / 流媒体服务器 / 浏览器</span>
+          </div>
+
+          <figcaption class="figure-cap">
+            图 2　点播时的两条通道：① 浏览器调用 <code>/v1/VideoSession/StartLive</code>；② 平台向设备发 SIP 邀约，把媒体接收地址写进 SDP；
+            ③ 设备把 PS/RTP 流发到流媒体服务器；④ 流媒体服务器转出 WebRTC / FLV，浏览器播放。<strong>平台自身不接收视频流。</strong>
+          </figcaption>
+        </figure>
+
+        <div class="block">
+          <h3 class="block-title">7.1 操作步骤（三分钟出图）</h3>
+          <ol>
+            <li><strong>查目录</strong>：设备管理 → 填设备编码 → 查询目录，选中要看的通道；</li>
+            <li><strong>点播</strong>：实时预览 → 媒体地址填<strong>流媒体服务器的收流地址</strong>（与平台配置里的 MediaIP:MediaPort 一致）→ 开始预览；</li>
+            <li><strong>拿播放地址</strong>：会话信息里会显示本次会话的 SSRC；按流媒体服务器的规则拼地址（ZLMediaKit 用 SSRC 的<strong>十六进制</strong>做流名）；</li>
+            <li><strong>播放</strong>：把地址粘进「播放地址」框点播放，或直接在浏览器/播放器里打开。</li>
+          </ol>
+        </div>
+
+        <div class="table-wrap">
+          <table class="data">
+            <thead>
+              <tr><th class="nowrap">协议</th><th>地址形态（ZLMediaKit 为例）</th><th>适用</th></tr>
+            </thead>
+            <tbody>
+              <tr><th>WebRTC</th><td class="mono">http://&lt;流媒体服务器&gt;/index/api/webrtc?app=rtp&amp;stream=&lt;十六进制SSRC&gt;</td><td>延迟最低，浏览器原生支持，无需额外 JS 库</td></tr>
+              <tr><th>HTTP-FLV</th><td class="mono">http://&lt;流媒体服务器&gt;/rtp/&lt;十六进制SSRC&gt;.live.flv</td><td>兼容性好，需要 flv.js 类播放器</td></tr>
+              <tr><th>HLS</th><td class="mono">http://&lt;流媒体服务器&gt;/rtp/&lt;十六进制SSRC&gt;/hls.m3u8</td><td>延迟较高，适合分发观察</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="callout callout--info">
+          <div class="callout-title">SSRC 与流名（最容易填错）</div>
+          <p>
+            ZLMediaKit 用 SSRC 的<strong>十六进制</strong>作为流名，且大写补足 8 位：
+            <code>100000001</code> → <code>05F5E101</code>。所以播放地址里的 <code>stream</code> 是 <code>05F5E101</code>，不是 <code>100000001</code>。
+            流名不对，服务器上就查不到这条流。
+          </p>
+        </div>
+      </section>
+
+      <!-- ========== 8. 卡点速查 ========== -->
+      <section class="section" id="faq">
+        <div class="section-head">
+          <span class="section-no">08</span>
+          <h2 class="section-title">常见卡点速查</h2>
+        </div>
+
+        <div class="table-wrap">
+          <table class="data">
+            <thead>
+              <tr><th>现象</th><th>多半是</th><th>先做什么</th></tr>
+            </thead>
+            <tbody>
+              <tr><th>控制台打不开 / 接口状态红</th><td>平台没起、端口不对、被防火墙拦</td><td>确认 <code>82</code> 在监听；控制台「接口设置」恢复默认前缀 <code>/v1</code></td></tr>
+              <tr><th>设备注册不上来</th><td>LocalIP 填了回环地址 / 5061 没开 / 编码或域填错</td><td>平台配置里核对 LocalID 与 LocalIP；确认设备与平台网络可达；查系统说明 2.4 的字段对照</td></tr>
+              <tr><th>日志报「每个套接字地址只允许使用一次」</th><td>5061 被占用（已有实例或别的程序）</td><td>只保留一个平台实例；确认没有别的程序占用 UDP 5061</td></tr>
+              <tr><th>目录查不到通道</th><td>设备未注册成功 / 编码不是已注册的通道编码</td><td>先在设备管理里查目录，用列表里的通道编码做后续操作</td></tr>
+              <tr><th>点播有媒体地址，但一直黑屏</th><td>① 没有流媒体服务器或它不在线 ② 设备没往收流地址发流 ③ 播放地址里的流名（SSRC 十六进制）不对</td><td>按 ①②③ 顺序查：流媒体服务器页探测在线 → 看流媒体服务器日志有没有收到流 → 核对流名</td></tr>
+              <tr><th>画面卡顿 / 花屏</th><td>带宽不足、丢包、WiFi 不稳定</td><td>用有线与独享交换；降低码率/分辨率观察</td></tr>
+              <tr><th>H.265 设备没画面</th><td>链路里某一环不支持 H.265</td><td>先把设备改成 H.264 验证；确认流媒体服务器与前端的 H.265 支持情况</td></tr>
+              <tr><th>录像检索不到</th><td>设备与平台时间偏差大；或设备侧没有录像</td><td>对齐设备时间（建议 NTP）；确认设备本地有录像</td></tr>
+              <tr><th>事件中心一直拉不到数据</th><td>没做订阅；或设备未上报；或上报已被取走</td><td>先「订阅」再触发设备上报，最后点「拉取一条」</td></tr>
+              <tr><th>改了配置不生效</th><td>平台侧 SIP 参数需重启；流媒体配置有「当前使用」项</td><td>重启平台；到流媒体服务器页确认「当前使用」是哪一台</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- ========== 9. 跑通之后 ========== -->
+      <section class="section" id="next">
+        <div class="section-head">
+          <span class="section-no">09</span>
+          <h2 class="section-title">跑通之后</h2>
+        </div>
+
+        <div class="card-grid">
+          <div class="card card--focus">
+            <h3 class="card-title">完整操作手册</h3>
+            <p class="card-text">
+              控制台每个页面的细节、接口调用与排障清单。<a href="manual.html">打开使用手册</a>
+            </p>
+          </div>
+          <div class="card">
+            <h3 class="card-title">接口接入说明</h3>
+            <p class="card-text">
+              要把视频接进自己的系统时看这份：调用约定、40 个接口清单。<a href="api.html">打开接口接入说明</a>
+            </p>
+          </div>
+          <div class="card">
+            <h3 class="card-title">系统说明</h3>
+            <p class="card-text">
+              想弄清平台做了什么、不做什么，以及已知限制。<a href="index.html">打开系统说明</a>
+            </p>
+          </div>
+        </div>
+
+        <div class="callout callout--info">
+          <div class="callout-title">当前版本的能力边界（别踩空）</div>
+          <p>
+            ① <strong>不做语音对讲</strong>（浏览器采集麦克风推流）；
+            ② <strong>不做服务端录像落盘</strong>——录像的存储与检索由设备与流媒体服务器负责，平台只下发查询与回放指令；
+            ③ <strong>接口未启用鉴权</strong>，只适合内网或经访问控制后使用，不要直接暴露公网。
+          </p>
+        </div>
+      </section>
+
+    </div>
+  </main>
+</div>
+
+<footer class="footer">
+  <div class="footer-inner">
+    <span>GB28181 视频监控平台 · 新手上手指南</span>
+    <span>v2.0.0（2026-10-17）　·　配套：<a href="manual.html">使用手册</a>　·　<a href="api.html">接口接入说明</a>　·　<a href="index.html">系统说明</a></span>
+  </div>
+</footer>
+
+<script src="assets/js/app.js"></script>
+</body>
+</html>

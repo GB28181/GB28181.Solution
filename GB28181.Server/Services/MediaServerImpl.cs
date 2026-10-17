@@ -23,6 +23,13 @@ namespace GB28181.Service.Protos.MediaServer
     ///   - 可探测运行状态（在线、版本、流数、客户端数、耗时）
     /// 配置持久化在 Config/mediaServers.json。
     /// </summary>
+        /// <summary>
+        /// <para>实现服务：<c>MediaServer</c>（流媒体服务器配置，7 个接口；REST: POST /v1/MediaServer/*）。</para>
+        /// <para>作用：维护「平台接入哪几台流媒体服务器」的清单（支持多台、多种类型 zlm / srs / 自定义），并探测其运行状态；
+        /// 配置持久化在服务端 <c>Config/mediaServers.json</c>（首次运行自动生成默认清单）。</para>
+        /// <para>为什么要它：平台自身只做 SIP 信令，真正的 PS/RTP 收流与 WebRTC/FLV/HLS 转出由流媒体服务器完成，
+        /// 本服务只负责「接入信息的管理与探测」。HttpClient 超时 4 秒；文件读写用 <c>_lock</c> 串行保护。</para>
+        /// </summary>
     public class MediaServerImpl : MediaServer.MediaServerBase
     {
         private static ILog logger = LogManager.GetLogger("RpcServer");
@@ -74,6 +81,12 @@ namespace GB28181.Service.Protos.MediaServer
 
         // ============================================================ 接口实现
 
+        /// <summary>
+        /// <para>接口：<c>MediaServer/ListMediaServers</c> —— 列出全部流媒体服务器（REST: POST /v1/MediaServer/ListMediaServers）</para>
+        /// <para>作用：读取已保存的服务器清单（不发起网络探测），并标出「当前使用」的一台。</para>
+        /// <para>入参：无（空请求体）。</para>
+        /// <para>返回：MediaServerListReply —— servers 清单 + active（当前使用项，无则为空）。</para>
+        /// </summary>
         public override Task<MediaServerListReply> ListMediaServers(MediaServerEmpty request, ServerCallContext context)
         {
             lock (_lock)
@@ -89,6 +102,12 @@ namespace GB28181.Service.Protos.MediaServer
             }
         }
 
+        /// <summary>
+        /// <para>接口：<c>MediaServer/GetActiveMediaServer</c> —— 取当前使用的流媒体服务器（REST: POST /v1/MediaServer/GetActiveMediaServer）</para>
+        /// <para>作用：返回「当前使用」那一台的配置（新建点播时把流发给它）。</para>
+        /// <para>入参：无。</para>
+        /// <para>返回：MediaServerItem；ActiveId 指向的项不存在时退化为清单第一台，清单为空时返回空对象。</para>
+        /// </summary>
         public override Task<MediaServerItem> GetActiveMediaServer(MediaServerEmpty request, ServerCallContext context)
         {
             lock (_lock)
@@ -100,6 +119,13 @@ namespace GB28181.Service.Protos.MediaServer
             }
         }
 
+        /// <summary>
+        /// <para>接口：<c>MediaServer/ProbeMediaServer</c> —— 探测单台服务器状态（REST: POST /v1/MediaServer/ProbeMediaServer）</para>
+        /// <para>作用：按类型调用该服务器的 HTTP API 取运行信息（zlm: /index/api/getMediaList?secret=…；srs: /api/v1/versions；
+        /// 其它类型走通用连通性探测），返回在线状态、版本、流数、客户端数与耗时。</para>
+        /// <para>入参：id —— 清单里的服务器标识。</para>
+        /// <para>返回：MediaServerItem；id 不存在时 online=false、message="服务器不存在"；探测异常时 online=false 且 message 给出原因。</para>
+        /// </summary>
         public override Task<MediaServerItem> ProbeMediaServer(MediaServerIdRequest request, ServerCallContext context)
         {
             ServerConfig cfg;
@@ -114,6 +140,12 @@ namespace GB28181.Service.Protos.MediaServer
             return Task.FromResult(Probe(cfg));
         }
 
+        /// <summary>
+        /// <para>接口：<c>MediaServer/ProbeAllMediaServers</c> —— 探测全部服务器（REST: POST /v1/MediaServer/ProbeAllMediaServers）</para>
+        /// <para>作用：并发探测清单里的每一台（探测走网络，刻意放在 _lock 之外），整体最多等 12 秒。</para>
+        /// <para>入参：无。</para>
+        /// <para>返回：MediaServerListReply；未在 12 秒内完成的项 online=false、message="探测超时"。</para>
+        /// </summary>
         public override Task<MediaServerListReply> ProbeAllMediaServers(MediaServerEmpty request, ServerCallContext context)
         {
             var reply = new MediaServerListReply();
@@ -140,6 +172,13 @@ namespace GB28181.Service.Protos.MediaServer
             return Task.FromResult(reply);
         }
 
+        /// <summary>
+        /// <para>接口：<c>MediaServer/SaveMediaServer</c> —— 新增或修改一台服务器（REST: POST /v1/MediaServer/SaveMediaServer）</para>
+        /// <para>作用：把表单写入清单并持久化到 Config/mediaServers.json；id 为空视为新增（自动生成 ms-xxxxxxxx）。</para>
+        /// <para>入参：name / api_base 必填；type（zlm / srs / 其它，缺省 custom）、secret、media_ip、rtp_port、play_base、app、remark 选填。</para>
+        /// <para>返回：MediaServerOpReply；校验失败或写盘异常时 success=false 且 message 说明原因；清单为空或没有当前项时，
+        /// 新加的第一台自动成为当前使用（已有清单时不会因此误切换）。</para>
+        /// </summary>
         public override Task<MediaServerOpReply> SaveMediaServer(MediaServerItem request, ServerCallContext context)
         {
             try
@@ -195,6 +234,12 @@ namespace GB28181.Service.Protos.MediaServer
             }
         }
 
+        /// <summary>
+        /// <para>接口：<c>MediaServer/DeleteMediaServer</c> —— 删除一台服务器（REST: POST /v1/MediaServer/DeleteMediaServer）</para>
+        /// <para>作用：从清单中移除并持久化；若删的正是「当前使用」，自动改指向清单第一台（没有则清空 ActiveId）。</para>
+        /// <para>入参：id 服务器标识。</para>
+        /// <para>返回：MediaServerOpReply；id 不存在时 success=false、message="服务器不存在"。</para>
+        /// </summary>
         public override Task<MediaServerOpReply> DeleteMediaServer(MediaServerIdRequest request, ServerCallContext context)
         {
             try
@@ -224,6 +269,12 @@ namespace GB28181.Service.Protos.MediaServer
             }
         }
 
+        /// <summary>
+        /// <para>接口：<c>MediaServer/SetActiveMediaServer</c> —— 指定当前使用的服务器（REST: POST /v1/MediaServer/SetActiveMediaServer）</para>
+        /// <para>作用：把 ActiveId 切到指定项并持久化，影响后续新建点播所使用的媒体服务器。</para>
+        /// <para>入参：id 服务器标识。</para>
+        /// <para>返回：MediaServerOpReply；id 不在清单中时 success=false、message="服务器不存在"。</para>
+        /// </summary>
         public override Task<MediaServerOpReply> SetActiveMediaServer(MediaServerIdRequest request, ServerCallContext context)
         {
             try
@@ -263,6 +314,9 @@ namespace GB28181.Service.Protos.MediaServer
                         break;
                     case "srs":
                         ProbeSrs(s, item);
+                        break;
+                    case "m7s":
+                        ProbeM7s(s, item);
                         break;
                     default:
                         ProbeGeneric(s, item);
@@ -337,6 +391,99 @@ namespace GB28181.Service.Protos.MediaServer
                 logger.Warn("ProbeSrs summaries 失败: " + ex.Message);
             }
             item.Message = "在线（SRS）";
+        }
+
+        /// <summary>M7S (Monibuca)：/api/summary + /api/stream/list（V5 兼容信封），失败退到 /v6/... 与根路径</summary>
+        private void ProbeM7s(ServerConfig s, MediaServerItem item)
+        {
+            string version = string.Empty;
+            bool ok = false;
+
+            try
+            {
+                var jo = JObject.Parse(_http.GetStringAsync(s.ApiBase + "/api/summary").GetAwaiter().GetResult());
+                var dataObj = (jo["data"] as JObject) ?? jo;
+                version = (string)dataObj["version"] ?? string.Empty;
+                ok = true;
+            }
+            catch (Exception ex)
+            {
+                logger.Warn("ProbeM7s /api/summary 失败: " + ex.Message);
+            }
+
+            if (!ok)
+            {
+                try
+                {
+                    var jo2 = JObject.Parse(_http.GetStringAsync(s.ApiBase + "/v6/api/system/info").GetAwaiter().GetResult());
+                    var d2 = (jo2["data"] as JObject) ?? jo2;
+                    version = (string)d2["version"] ?? string.Empty;
+                    ok = true;
+                }
+                catch (Exception ex)
+                {
+                    logger.Warn("ProbeM7s /v6/api/system/info 失败: " + ex.Message);
+                }
+            }
+
+            // 版本：/api/summary 通常不含版本号，再从 /v6/api/system/info 补一次
+            if (string.IsNullOrEmpty(version))
+            {
+                try
+                {
+                    var jv = JObject.Parse(_http.GetStringAsync(s.ApiBase + "/v6/api/system/info").GetAwaiter().GetResult());
+                    var dv = (jv["data"] as JObject) ?? jv;
+                    version = (string)dv["version"] ?? string.Empty;
+                }
+                catch (Exception ex)
+                {
+                    logger.Warn("ProbeM7s 版本获取失败: " + ex.Message);
+                }
+            }
+
+            if (ok)
+            {
+                item.Version = version;
+                item.Message = "在线（M7S/Monibuca）";
+            }
+            else
+            {
+                // 兜底：只要 HTTP 能连通就算在线（裁剪镜像可能没有上述接口）
+                var resp = _http.GetAsync(s.ApiBase).GetAwaiter().GetResult();
+                item.Message = "在线（M7S/Monibuca，HTTP " + (int)resp.StatusCode + "）";
+            }
+            item.Online = true;
+
+            // 流数：优先 V6 REST，其次 V5 兼容接口（后者需管理鉴权，403 时忽略）
+            foreach (var path in new[] { "/v6/api/streams", "/api/stream/list" })
+            {
+                try
+                {
+                    var jl = JObject.Parse(_http.GetStringAsync(s.ApiBase + path).GetAwaiter().GetResult());
+                    var codeToken = jl["code"];
+                    if (codeToken != null && codeToken.Type == JTokenType.Integer && (int)codeToken != 0)
+                    {
+                        continue;
+                    }
+                    var d = jl["data"] ?? jl;
+                    var arr = d as JArray;
+                    if (arr != null) { item.Streams = arr.Count; break; }
+                    var obj = d as JObject;
+                    if (obj == null) { continue; }
+                    var inner = obj["list"] as JArray;
+                    if (inner != null) { item.Streams = inner.Count; break; }
+                    var totalToken = obj["total"];
+                    if (totalToken != null && totalToken.Type == JTokenType.Integer)
+                    {
+                        item.Streams = (int)totalToken;
+                        break;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    logger.Warn("ProbeM7s " + path + " 失败: " + ex.Message);
+                }
+            }
         }
 
         /// <summary>其它类型：能连通即可</summary>

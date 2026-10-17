@@ -8,6 +8,11 @@ using Newtonsoft.Json;
 
 namespace GB28181.Service.Protos.DeviceFeature
 {
+    /// <summary>
+    /// 设备能力/控制服务的 gRPC 实现。
+    /// <para>负责接口：DeviceStateQuery、DeviceInfoQuery、DeviceReboot、DeviceConfigQuery、DeviceConfigSet、GuardSet、GuardReset、AlarmReset。</para>
+    /// <para>依赖门面：ISIPServiceDirector（取设备监控实例、读写设备异步上报缓存），最终经 SIPMonitorCore 以 SIP 下发/读取。</para>
+    /// </summary>
     public class DeviceFeatureImpl : DeviceFeature.DeviceFeatureBase
     {
         private static ILog logger = LogManager.GetLogger("RpcServer");
@@ -21,6 +26,12 @@ namespace GB28181.Service.Protos.DeviceFeature
             _sipServiceDirector = sipServiceDirector;
         }
 
+        /// <summary>
+        /// <para>接口：<c>DeviceFeature/DeviceStateQuery</c> —— 设备状态查询（REST: POST /v1/DeviceFeature/DeviceStateQuery）</para>
+        /// <para>作用：下发设备状态查询，设备异步应答后从 DeviceStatuses 缓存读取。</para>
+        /// <para>入参：deviceid 设备/通道编码。</para>
+        /// <para>返回：DeviceStateQueryReply；最多等待 10 秒，超时返回空结果（DeviceStatus=null）。</para>
+        /// </summary>
         public override Task<DeviceStateQueryReply> DeviceStateQuery(DeviceStateQueryRequest request, ServerCallContext context)
         {
             DeviceStatus _DeviceStatus = null;
@@ -63,8 +74,10 @@ namespace GB28181.Service.Protos.DeviceFeature
         }
 
         /// <summary>
-        /// 设备信息查询。设备是异步上报结果的（OnDeviceInfoReceived），
-        /// 这里下发查询后在超时内等待本次结果。
+        /// <para>接口：<c>DeviceFeature/DeviceInfoQuery</c> —— 设备信息查询（REST: POST /v1/DeviceFeature/DeviceInfoQuery）</para>
+        /// <para>作用：下发设备信息查询，设备异步上报结果（OnDeviceInfoReceived），这里下发查询后在超时内等待本次结果。</para>
+        /// <para>入参：deviceid 设备/通道编码。</para>
+        /// <para>返回：DeviceInfoQueryReply；设备未注册或不可寻址、或等待 10 秒超时未返回时 success=false 且 message 给出原因。</para>
         /// </summary>
         public override Task<DeviceInfoQueryReply> DeviceInfoQuery(DeviceInfoQueryRequest request, ServerCallContext context)
         {
@@ -128,14 +141,22 @@ namespace GB28181.Service.Protos.DeviceFeature
             }
         }
 
-        /// <summary>设备重启</summary>
+        /// <summary>
+        /// <para>接口：<c>DeviceFeature/DeviceReboot</c> —— 设备重启（REST: POST /v1/DeviceFeature/DeviceReboot）</para>
+        /// <para>作用：向设备下发重启指令（Control/TeleBoot=Boot），仅下发不等待结果（立即返回）。</para>
+        /// <para>入参：deviceid 设备/通道编码。</para>
+        /// <para>返回：DeviceOpReply；success 表示指令是否已下发，设备未注册时 success=false 且 message 给出编码。</para>
+        /// </summary>
         public override Task<DeviceOpReply> DeviceReboot(DeviceOpRequest request, ServerCallContext context)
         {
             return RunOnMonitor(request.Deviceid, "DeviceReboot", monitor => monitor.DeviceReboot());
         }
 
         /// <summary>
-        /// 设备配置查询。设备异步回传 ConfigDownload，这里等待并把配置内容以 JSON 文本返回。
+        /// <para>接口：<c>DeviceFeature/DeviceConfigQuery</c> —— 设备配置查询（REST: POST /v1/DeviceFeature/DeviceConfigQuery）</para>
+        /// <para>作用：下发配置查询（CmdType=ConfigDownload，config_type 留空默认 BasicParam）；设备异步回传 ConfigDownload，这里等待并把配置内容以 JSON 文本返回。</para>
+        /// <para>入参：deviceid 设备/通道编码；config_type 配置类型，留空默认 BasicParam。</para>
+        /// <para>返回：DeviceConfigQueryReply；设备未注册或等待 10 秒超时未返回时 success=false，成功时 config_json 为配置 JSON 文本。</para>
         /// </summary>
         public override Task<DeviceConfigQueryReply> DeviceConfigQuery(DeviceConfigQueryRequest request, ServerCallContext context)
         {
@@ -191,26 +212,46 @@ namespace GB28181.Service.Protos.DeviceFeature
             }
         }
 
-        /// <summary>设备配置下发（基本参数：名称/注册有效期/心跳周期/心跳次数）</summary>
+        /// <summary>
+        /// <para>接口：<c>DeviceFeature/DeviceConfigSet</c> —— 设备配置下发（REST: POST /v1/DeviceFeature/DeviceConfigSet）</para>
+        /// <para>作用：向设备下发基本参数配置（名称/注册有效期/心跳周期/心跳次数），仅下发不等待结果。</para>
+        /// <para>入参：deviceid 设备/通道编码；dev_name 名称、expiration 注册有效期、heart_beat_interval 心跳周期、heart_beat_count 心跳次数。</para>
+        /// <para>返回：DeviceOpReply；success 表示指令是否已下发，设备未注册时 success=false 且 message 给出编码。</para>
+        /// </summary>
         public override Task<DeviceOpReply> DeviceConfigSet(DeviceConfigSetRequest request, ServerCallContext context)
         {
             return RunOnMonitor(request.Deviceid, "DeviceConfigSet",
                 monitor => monitor.DeviceConfig(request.DevName, request.Expiration, request.HeartBeatInterval, request.HeartBeatCount));
         }
 
-        /// <summary>布防</summary>
+        /// <summary>
+        /// <para>接口：<c>DeviceFeature/GuardSet</c> —— 布防（REST: POST /v1/DeviceFeature/GuardSet）</para>
+        /// <para>作用：向设备下发布防指令（Control/GuardCmd=SetGuard），让设备进入布防状态（报警上报生效）。</para>
+        /// <para>入参：deviceid 设备/通道编码。</para>
+        /// <para>返回：DeviceOpReply；success 表示指令是否已下发，设备未注册时 success=false 且 message 给出编码。</para>
+        /// </summary>
         public override Task<DeviceOpReply> GuardSet(DeviceOpRequest request, ServerCallContext context)
         {
             return RunOnMonitor(request.Deviceid, "GuardSet", monitor => monitor.DeviceControlSetGuard());
         }
 
-        /// <summary>撤防</summary>
+        /// <summary>
+        /// <para>接口：<c>DeviceFeature/GuardReset</c> —— 撤防（REST: POST /v1/DeviceFeature/GuardReset）</para>
+        /// <para>作用：向设备下发撤防指令（Control/GuardCmd=ResetGuard），解除布防状态（停止报警上报）。</para>
+        /// <para>入参：deviceid 设备/通道编码。</para>
+        /// <para>返回：DeviceOpReply；success 表示指令是否已下发，设备未注册时 success=false 且 message 给出编码。</para>
+        /// </summary>
         public override Task<DeviceOpReply> GuardReset(DeviceOpRequest request, ServerCallContext context)
         {
             return RunOnMonitor(request.Deviceid, "GuardReset", monitor => monitor.DeviceControlResetGuard());
         }
 
-        /// <summary>报警复位</summary>
+        /// <summary>
+        /// <para>接口：<c>DeviceFeature/AlarmReset</c> —— 报警复位（REST: POST /v1/DeviceFeature/AlarmReset）</para>
+        /// <para>作用：向设备下发报警复位指令（Control/AlarmCmd=ResetAlarm），清除设备当前报警状态。</para>
+        /// <para>入参：deviceid 设备/通道编码。</para>
+        /// <para>返回：DeviceOpReply；success 表示指令是否已下发，设备未注册时 success=false 且 message 给出编码。</para>
+        /// </summary>
         public override Task<DeviceOpReply> AlarmReset(DeviceOpRequest request, ServerCallContext context)
         {
             return RunOnMonitor(request.Deviceid, "AlarmReset", monitor => monitor.DeviceControlResetAlarm());

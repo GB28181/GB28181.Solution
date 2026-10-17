@@ -9,9 +9,14 @@ package GrpcMediaServer;
 // 流媒体服务器配置：平台只做 SIP 信令，真正的收流/转协议由流媒体服务器完成。
 // 这里把「接入哪几台流媒体服务器」做成可配置清单（支持多台、多种类型），
 // 并提供在线状态/版本/流数等运行信息，供控制台展示与切换。
+// 调用方：控制台/前端经 gRPC-Gateway 以 REST 访问 /v1/MediaServer/*。
 service MediaServer {
 
   // 服务器清单（含当前使用的一台）——不探测，只返回已保存配置
+  // 接口：MediaServer/ListMediaServers —— 列出全部流媒体服务器
+  // 作用：读取 Config/mediaServers.json 中已保存的配置并转为列表返回，不发起网络探测。
+  // 入参：无（MediaServerEmpty）。
+  // 返回：MediaServerListReply —— servers 全部服务器，active 当前使用的一台（无则空）。
   rpc ListMediaServers (MediaServerEmpty) returns (MediaServerListReply) {
     option (google.api.http) = {
       post: "/v1/MediaServer/ListMediaServers"
@@ -20,6 +25,10 @@ service MediaServer {
   }
 
   // 当前使用（active）的流媒体服务器
+  // 接口：MediaServer/GetActiveMediaServer —— 获取当前使用的流媒体服务器
+  // 作用：读取配置返回 ActiveId 对应服务器；无匹配时退化为清单第一台，清单为空返回空项。
+  // 入参：无（MediaServerEmpty）。
+  // 返回：MediaServerItem —— 配置项（未探测）。
   rpc GetActiveMediaServer (MediaServerEmpty) returns (MediaServerItem) {
     option (google.api.http) = {
       post: "/v1/MediaServer/GetActiveMediaServer"
@@ -28,6 +37,10 @@ service MediaServer {
   }
 
   // 探测单台服务器的运行状态（在线/版本/流数/客户端数/耗时）
+  // 接口：MediaServer/ProbeMediaServer —— 探测单台流媒体服务器状态
+  // 作用：按 id 取配置后按类型探测（ZLMediaKit: /index/api/getMediaList；SRS: /api/v1/versions + summaries；其余类型走通用连通性探测）。
+  // 入参：id 服务器标识（清单里的 id）。
+  // 返回：MediaServerItem —— online/version/streams/clients/latency_ms/message；服务器不存在时 online=false。
   rpc ProbeMediaServer (MediaServerIdRequest) returns (MediaServerItem) {
     option (google.api.http) = {
       post: "/v1/MediaServer/ProbeMediaServer"
@@ -36,6 +49,10 @@ service MediaServer {
   }
 
   // 探测全部服务器
+  // 接口：MediaServer/ProbeAllMediaServers —— 探测全部流媒体服务器
+  // 作用：读取清单后在锁外并发探测所有服务器，整体最多等待 12 秒，未完成的标记为“探测超时”。
+  // 入参：无（MediaServerEmpty）。
+  // 返回：MediaServerListReply —— servers 为各服务器探测结果，active 为当前使用项。
   rpc ProbeAllMediaServers (MediaServerEmpty) returns (MediaServerListReply) {
     option (google.api.http) = {
       post: "/v1/MediaServer/ProbeAllMediaServers"
@@ -44,6 +61,10 @@ service MediaServer {
   }
 
   // 新增 / 修改一台服务器（id 为空表示新增）
+  // 接口：MediaServer/SaveMediaServer —— 新增/修改一台流媒体服务器
+  // 作用：校验 name/api_base 非空后新增或按 id 更新（新增生成 "ms-"+8 位 GUID，type 默认 custom），并写回 Config/mediaServers.json。
+  // 入参：MediaServerItem（id 为空表示新增）。
+  // 返回：MediaServerOpReply —— success/message（新增“已新增”，更新“已保存”）。
   rpc SaveMediaServer (MediaServerItem) returns (MediaServerOpReply) {
     option (google.api.http) = {
       post: "/v1/MediaServer/SaveMediaServer"
@@ -52,6 +73,10 @@ service MediaServer {
   }
 
   // 删除一台服务器
+  // 接口：MediaServer/DeleteMediaServer —— 删除一台流媒体服务器
+  // 作用：按 id 从清单移除；若删除的是当前使用，ActiveId 回退到剩余第一台（无则为空），并写回 Config/mediaServers.json。
+  // 入参：id 服务器标识。
+  // 返回：MediaServerOpReply —— success/message；服务器不存在返回 success=false。
   rpc DeleteMediaServer (MediaServerIdRequest) returns (MediaServerOpReply) {
     option (google.api.http) = {
       post: "/v1/MediaServer/DeleteMediaServer"
@@ -60,6 +85,10 @@ service MediaServer {
   }
 
   // 设为当前使用的流媒体服务器
+  // 接口：MediaServer/SetActiveMediaServer —— 设为当前使用的流媒体服务器
+  // 作用：校验 id 在清单中存在后把 ActiveId 指向它，同步各台的 active 标志并写回 Config/mediaServers.json。
+  // 入参：id 服务器标识。
+  // 返回：MediaServerOpReply —— success/message；服务器不存在返回 success=false。
   rpc SetActiveMediaServer (MediaServerIdRequest) returns (MediaServerOpReply) {
     option (google.api.http) = {
       post: "/v1/MediaServer/SetActiveMediaServer"
