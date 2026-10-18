@@ -340,13 +340,17 @@ namespace GB28181.Servers
             {
                 return;
             }
-            new Action(() =>
+            // 注意：不能用 Delegate.BeginInvoke —— .NET Core/.NET 5+ 会抛
+            // PlatformNotSupportedException，异常被吞掉后通知永远进不了队列
+            // （表现就是「订阅成功但拉不到目录变更通知」）。
+            System.Threading.Tasks.Task.Run(() =>
             {
+                if (obj.DeviceList == null || obj.DeviceList.Items == null) { return; }
                 foreach (var item in obj.DeviceList.Items)
                 {
                     NotifyCatalogItem.Enqueue(item);
                 }
-            }).BeginInvoke(null, null);
+            });
         }
         #endregion
 

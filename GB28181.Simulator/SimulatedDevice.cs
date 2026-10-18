@@ -273,6 +273,10 @@ namespace GB28181.Simulator
         {
             var cmd = message.CmdType(_encoding);
             var sn = message.Sn(_encoding);
+            // 真实设备会原样回显请求里的 DeviceID（可能是通道编码），平台也按这个编码匹配结果；
+            // 这里跟随请求，避免“查通道、回设备编码”导致平台等不到结果。
+            var reqDeviceId = message.DeviceId(_encoding);
+            if (string.IsNullOrEmpty(reqDeviceId)) { reqDeviceId = _device.DeviceId; }
             Log.Info(_tag, "MESSAGE CmdType=" + (string.IsNullOrEmpty(cmd) ? "(空)" : cmd) + " SN=" + sn);
 
             switch (cmd)
@@ -282,24 +286,24 @@ namespace GB28181.Simulator
                     break;
 
                 case "DeviceStatus":
-                    SendRequest("MESSAGE", GbXml.DeviceStatus(_device.DeviceId, sn, _options.Encoding));
+                    SendRequest("MESSAGE", GbXml.DeviceStatus(reqDeviceId, sn, _options.Encoding));
                     break;
 
                 case "DeviceInfo":
-                    SendRequest("MESSAGE", GbXml.DeviceInfo(_device, sn, _options.Encoding));
+                    SendRequest("MESSAGE", GbXml.DeviceInfo(_device, sn, _options.Encoding, reqDeviceId));
                     break;
 
                 case "RecordInfo":
-                    SendRequest("MESSAGE", GbXml.RecordInfo(_device, sn, _options.Encoding));
+                    SendRequest("MESSAGE", GbXml.RecordInfo(_device, sn, _options.Encoding, reqDeviceId));
                     break;
 
                 case "ConfigDownload":
                     SendRequest("MESSAGE", GbXml.ConfigDownload(_device, sn, _options.Encoding,
-                        _options.ExpiresSeconds, _options.KeepaliveIntervalSeconds));
+                        _options.ExpiresSeconds, _options.KeepaliveIntervalSeconds, reqDeviceId));
                     break;
 
                 case "PresetQuery":
-                    SendRequest("MESSAGE", GbXml.PresetQuery(_device, sn, _options.Encoding));
+                    SendRequest("MESSAGE", GbXml.PresetQuery(_device, sn, _options.Encoding, reqDeviceId));
                     break;
 
                 case "MobilePosition":

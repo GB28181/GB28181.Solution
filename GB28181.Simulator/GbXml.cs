@@ -68,13 +68,14 @@ namespace GB28181.Simulator
         }
 
         /// <summary>设备信息响应（DeviceInfo）</summary>
-        public static string DeviceInfo(DeviceOptions device, string sn, string encodingName)
+        public static string DeviceInfo(DeviceOptions device, string sn, string encodingName, string responseDeviceId = null)
         {
+            var id = string.IsNullOrEmpty(responseDeviceId) ? device.DeviceId : responseDeviceId;
             return Head(encodingName) +
                    "<Response>\n" +
                    "  <CmdType>DeviceInfo</CmdType>\n" +
                    "  <SN>" + sn + "</SN>\n" +
-                   "  <DeviceID>" + Esc(device.DeviceId) + "</DeviceID>\n" +
+                   "  <DeviceID>" + Esc(id) + "</DeviceID>\n" +
                    "  <Result>OK</Result>\n" +
                    "  <DeviceName>" + Esc(device.Name) + "</DeviceName>\n" +
                    "  <Manufacturer>" + Esc(device.Manufacturer) + "</Manufacturer>\n" +
@@ -85,13 +86,14 @@ namespace GB28181.Simulator
         }
 
         /// <summary>配置下载响应（ConfigDownload / BasicParam）</summary>
-        public static string ConfigDownload(DeviceOptions device, string sn, string encodingName, int expiresSeconds, int keepaliveSeconds)
+        public static string ConfigDownload(DeviceOptions device, string sn, string encodingName, int expiresSeconds, int keepaliveSeconds, string responseDeviceId = null)
         {
+            var id = string.IsNullOrEmpty(responseDeviceId) ? device.DeviceId : responseDeviceId;
             return Head(encodingName) +
                    "<Response>\n" +
                    "  <CmdType>ConfigDownload</CmdType>\n" +
                    "  <SN>" + sn + "</SN>\n" +
-                   "  <DeviceID>" + Esc(device.DeviceId) + "</DeviceID>\n" +
+                   "  <DeviceID>" + Esc(id) + "</DeviceID>\n" +
                    "  <Result>OK</Result>\n" +
                    "  <BasicParam>\n" +
                    "    <Name>" + Esc(device.Name) + "</Name>\n" +
@@ -103,8 +105,9 @@ namespace GB28181.Simulator
         }
 
         /// <summary>预置位查询响应（PresetQuery）：固定返回 3 个模拟预置位</summary>
-        public static string PresetQuery(DeviceOptions device, string sn, string encodingName)
+        public static string PresetQuery(DeviceOptions device, string sn, string encodingName, string responseDeviceId = null)
         {
+            var id = string.IsNullOrEmpty(responseDeviceId) ? device.DeviceId : responseDeviceId;
             var items = new StringBuilder();
             for (int i = 1; i <= 3; i++)
             {
@@ -119,7 +122,7 @@ namespace GB28181.Simulator
                    "<Response>\n" +
                    "  <CmdType>PresetQuery</CmdType>\n" +
                    "  <SN>" + sn + "</SN>\n" +
-                   "  <DeviceID>" + Esc(device.DeviceId) + "</DeviceID>\n" +
+                   "  <DeviceID>" + Esc(id) + "</DeviceID>\n" +
                    "  <SumNum>3</SumNum>\n" +
                    "  <PresetList Num=\"3\">\n" +
                    items +
@@ -128,8 +131,9 @@ namespace GB28181.Simulator
         }
 
         /// <summary>录像文件检索响应（RecordInfo）：固定返回两条近一小时的模拟录像</summary>
-        public static string RecordInfo(DeviceOptions device, string sn, string encodingName)
+        public static string RecordInfo(DeviceOptions device, string sn, string encodingName, string responseDeviceId = null)
         {
+            var id = string.IsNullOrEmpty(responseDeviceId) ? device.DeviceId : responseDeviceId;
             var now = DateTime.Now;
             var items = new StringBuilder();
             for (int i = 0; i < 2; i++)
@@ -138,9 +142,9 @@ namespace GB28181.Simulator
                 var end = begin.AddMinutes(30);
                 items.Append(
                     "  <Item>\n" +
-                    "    <DeviceID>" + Esc(device.DeviceId) + "</DeviceID>\n" +
+                    "    <DeviceID>" + Esc(id) + "</DeviceID>\n" +
                     "    <Name>模拟录像" + (i + 1) + "</Name>\n" +
-                    "    <FilePath>sim://" + Esc(device.DeviceId) + "/" + (i + 1) + "</FilePath>\n" +
+                    "    <FilePath>sim://" + Esc(id) + "/" + (i + 1) + "</FilePath>\n" +
                     "    <Address>" + Esc(device.Address) + "</Address>\n" +
                     "    <StartTime>" + begin.ToString("yyyy-MM-ddTHH:mm:ss") + "</StartTime>\n" +
                     "    <EndTime>" + end.ToString("yyyy-MM-ddTHH:mm:ss") + "</EndTime>\n" +

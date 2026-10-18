@@ -129,6 +129,12 @@ namespace GB28181.Simulator
             return string.IsNullOrEmpty(value) ? "1" : value;
         }
 
+        /// <summary>取报文中的 DeviceID（可能是设备编码，也可能是通道编码）</summary>
+        public string DeviceId(Encoding encoding)
+        {
+            return Element(BodyText(encoding), "DeviceID");
+        }
+
         public int IntElement(Encoding encoding, string name, int fallback)
         {
             var value = Element(BodyText(encoding), name);

@@ -733,16 +733,35 @@ namespace GB28181.Servers.SIPMessages
         /// <param name="localEP">本地终结点</param>
         /// <param name="remoteEP">远程终结点</param>
         /// <param name="request">sip请求</param>
+        /// <summary>
+        /// 维护「远端地址 → 设备编码」映射。
+        ///
+        /// 原实现只在键不存在时 Add，导致同一 IP:端口 上的设备被换掉后（测试切模拟器、
+        /// 现场换机、设备换端口）映射一直是旧的：目录查询/订阅按设备编码匹配不到，
+        /// 表现为“状态/信息能查、目录和订阅没反应”。
+        /// 这里改为覆盖写，并清掉该设备在旧地址上的残留。
+        /// </summary>
+        private void UpdateRemoteTransEP(string remoteHost, string deviceId)
+        {
+            if (string.IsNullOrEmpty(remoteHost) || string.IsNullOrEmpty(deviceId)) { return; }
+            lock (_remoteTransEPs)
+            {
+                _remoteTransEPs[remoteHost] = deviceId;
+                var stale = _remoteTransEPs
+                    .Where(kv => kv.Value == deviceId && kv.Key != remoteHost)
+                    .Select(kv => kv.Key)
+                    .ToList();
+                foreach (var key in stale)
+                {
+                    _remoteTransEPs.Remove(key);
+                }
+            }
+        }
+
         private void RegisterHandle(SIPEndPoint localEP, SIPEndPoint remoteEP, SIPRequest request)
         {
             OnSIPServiceChange(remoteEP.ToHost(), ServiceStatus.Complete);
-            lock (_remoteTransEPs)
-            {
-                if (!_remoteTransEPs.ContainsKey(remoteEP.ToHost()))
-                {
-                    _remoteTransEPs.Add(remoteEP.ToHost(), request.Header.From.FromURI.User);
-                }
-            }
+            UpdateRemoteTransEP(remoteEP.ToHost(), request.Header.From.FromURI.User);
             // 服务重启后 REGISTER 先到：立刻让设备可控，不必等目录
             EnsureNodeMonitor(request.Header.From.FromURI.User, remoteEP);
             _registrarCore.AddRegisterRequest(localEP, remoteEP, request);
@@ -801,13 +820,8 @@ namespace GB28181.Servers.SIPMessages
         {
             //SendResponse(localEP, remoteEP, request);
             OnSIPServiceChange(remoteEP.ToHost(), ServiceStatus.Complete);
-            lock (_remoteTransEPs)
-            {
-                if (!_remoteTransEPs.ContainsKey(remoteEP.ToHost()))
-                {
-                    _remoteTransEPs.Add(remoteEP.ToHost(), request.Header.From.FromURI.User);
-                }
-            }
+            // 心跳也覆盖更新映射：设备换端口 / 端口被别的设备复用时能自愈
+            UpdateRemoteTransEP(remoteEP.ToHost(), keepAlive.DeviceID);
             // 心跳兜底：服务重启后设备可能几十分钟才重新 REGISTER，这里保证状态/控制接口可用
             EnsureNodeMonitor(keepAlive.DeviceID, remoteEP);
             //if (!_subscribe)
