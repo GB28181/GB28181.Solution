@@ -31,6 +31,9 @@ namespace GB28181.Servers.SIPMessages
 
         int GetReceivePort(string content, SDPMediaTypesEnum sDPMediaTypes);
 
+        /// <summary>从 SDP 的 y= 行取 SSRC（没有则返回 0）</summary>
+        uint GetSSRC(string content);
+
         void AddMessageRequest(SIPEndPoint localEP, SIPEndPoint remoteEP, SIPRequest request);
 
         void AddMessageResponse(SIPEndPoint localEP, SIPEndPoint remoteEP, SIPResponse response);

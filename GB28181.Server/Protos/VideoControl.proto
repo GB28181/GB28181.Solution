@@ -116,6 +116,9 @@ message StartLiveReply {
 	Status status = 2;
 	string ipaddr = 3;
 	int32 port = 4;
+	// 设备在 200 OK 的 SDP 里回的 SSRC（y=）。ZLM 用它的十六进制做流名，
+	// 页面据此直接拼播放地址，不用再猜是媒体服务器上的哪一路流。
+	uint32 ssrc = 5;
 }
 
 message StartPlaybackRequest {

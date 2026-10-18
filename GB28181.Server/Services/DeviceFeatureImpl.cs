@@ -59,7 +59,18 @@ namespace GB28181.Service.Protos.DeviceFeature
                 if (_DeviceStatus == null)
                 {
                     logger.Warn("DeviceStateQuery 超时，未获取到设备状态: " + request.Deviceid);
-                    return Task.FromResult(new DeviceStateQueryReply());
+                    // 不能返回空对象：调用方（控制台 / 集成方）只会看到 {}，无法区分「设备离线」
+                    // 与「接口没工作」。这里按「未获取到状态」显式回一个 ERROR 状态的 Instance。
+                    return Task.FromResult(new DeviceStateQueryReply
+                    {
+                        DeviceStatus = new Instance
+                        {
+                            DeviceID = request.Deviceid,
+                            Result = "ERROR",
+                            Online = "OFFLINE",
+                            Reason = "未获取到设备状态：设备未注册 / 不可寻址，或 10 秒内未应答（可先调用 DeviceCatalogQuery 建立通道后重试）"
+                        }
+                    });
                 }
                 string json = JsonConvert.SerializeObject(_DeviceStatus)
                     .Replace("\"SN\":null", "\"SN\":0")
@@ -278,6 +289,70 @@ namespace GB28181.Service.Protos.DeviceFeature
                 logger.Error("Exception GRPC " + operation + ": " + ex.Message);
                 return Task.FromResult(new DeviceOpReply { Success = false, Message = ex.Message });
             }
+        }
+
+        /// <summary>
+        /// <para>接口：<c>DeviceFeature/GetRegisteredDevices</c> —— 已注册设备列表（REST: POST /v1/DeviceFeature/GetRegisteredDevices）</para>
+        /// <para>作用：把 SIP 层记录到的设备（REGISTER/心跳）返回给控制台，用来渲染「设备管理」列表。</para>
+        /// <para>入参：无。</para>
+        /// <para>返回：RegisteredDevicesReply；数据为内存态，服务重启后清空。</para>
+        /// </summary>
+        public override Task<RegisteredDevicesReply> GetRegisteredDevices(RegisteredDevicesRequest request, ServerCallContext context)
+        {
+            var reply = new RegisteredDevicesReply();
+            try
+            {
+                foreach (var d in DeviceCommRegistry.Snapshot())
+                {
+                    reply.Devices.Add(new RegisteredDeviceItem
+                    {
+                        DeviceId = d.DeviceId,
+                        RemoteEp = d.RemoteEP,
+                        Online = d.Online,
+                        LastRegister = d.LastRegister,
+                        LastKeepalive = d.LastKeepalive,
+                        LastMessage = d.LastMessage,
+                        LogCount = d.LogCount
+                    });
+                }
+                reply.Total = reply.Devices.Count;
+            }
+            catch (Exception ex)
+            {
+                logger.Error("Exception GRPC GetRegisteredDevices: " + ex.Message);
+            }
+            return Task.FromResult(reply);
+        }
+
+        /// <summary>
+        /// <para>接口：<c>DeviceFeature/DeviceCommLog</c> —— 设备通讯日志（REST: POST /v1/DeviceFeature/DeviceCommLog）</para>
+        /// <para>作用：返回平台与该设备之间最近的 SIP 收发记录（注册/心跳/目录/点播指令等），新的在前。</para>
+        /// <para>入参：deviceid 设备编码；limit 最多返回条数（默认 100，上限 300）。</para>
+        /// <para>返回：DeviceCommLogReply。</para>
+        /// </summary>
+        public override Task<DeviceCommLogReply> DeviceCommLog(DeviceCommLogRequest request, ServerCallContext context)
+        {
+            var reply = new DeviceCommLogReply();
+            try
+            {
+                foreach (var e in GB28181.Servers.DeviceCommRegistry.Query(request.Deviceid, request.Limit))
+                {
+                    reply.Items.Add(new DeviceCommLogItem
+                    {
+                        Time = e.Time,
+                        Direction = e.Direction,
+                        Method = e.Method,
+                        CmdType = e.CmdType,
+                        Summary = e.Summary
+                    });
+                }
+                reply.Total = GB28181.Servers.DeviceCommRegistry.CountOf(request.Deviceid);
+            }
+            catch (Exception ex)
+            {
+                logger.Error("Exception GRPC DeviceCommLog: " + ex.Message);
+            }
+            return Task.FromResult(reply);
         }
     }
 }

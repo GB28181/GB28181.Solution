@@ -629,8 +629,9 @@ namespace GB28181
             SIPViaHeader topViaHeader = sipResponse.Header.Vias.TopViaHeader;
             if (topViaHeader == null)
             {
-                logger.Warn("There was no top Via header on a SIP response from " + sipResponse.RemoteSIPEndPoint + " when attempting to send it, response dropped.");
-                //logger.Warn(sipResponse.ToString());
+                logger.Warn("There was no top Via header on a SIP response from " + sipResponse.RemoteSIPEndPoint +
+                            " when attempting to send it, response dropped. status=" + (int)sipResponse.StatusCode +
+                            " cseq=" + sipResponse.Header?.CSeq + " cseqMethod=" + sipResponse.Header?.CSeqMethod);
             }
             else
             {
@@ -638,9 +639,61 @@ namespace GB28181
 
                 if (sipChannel != null)
                 {
-                    var callURI = SIPURI.ParseSIPURI(sipResponse.Header.Vias.TopViaHeader.ReceivedFromAddress);
-                    SIPEndPoint lookupResult = ResolveSIPUriAsync(callURI).GetAwaiter().GetResult();
-                    SendResponse(sipChannel, lookupResult, sipResponse);
+                    SIPEndPoint lookupResult = null;
+                    string receivedFrom = topViaHeader.ReceivedFromAddress;
+                    try
+                    {
+                        if (!string.IsNullOrEmpty(receivedFrom))
+                        {
+                            // Via 的 received 参数经常是裸 IP（如 192.168.197.31）或 IP:port，
+                            // 没有 sip: 前缀。直接调用 SIPURI.ParseSIPURI 会把 IP 当成 scheme，
+                            // 抛 “SIP scheme 192.168.197.31 was not understood”，
+                            // 导致平台给设备回的所有响应（注册 200 OK、心跳 200 OK 等）都发不出去。
+                            if (receivedFrom.IndexOf("sip", StringComparison.OrdinalIgnoreCase) >= 0)
+                            {
+                                var callURI = SIPURI.ParseSIPURI(receivedFrom);
+                                lookupResult = ResolveSIPUriAsync(callURI).GetAwaiter().GetResult();
+                            }
+                            else
+                            {
+                                string host = receivedFrom;
+                                int port = 5060;
+                                int colon = host.LastIndexOf(':');
+                                if (colon > 0)
+                                {
+                                    int parsedPort;
+                                    if (int.TryParse(host.Substring(colon + 1), out parsedPort))
+                                    {
+                                        port = parsedPort;
+                                        host = host.Substring(0, colon);
+                                    }
+                                }
+                                System.Net.IPAddress ip;
+                                if (System.Net.IPAddress.TryParse(host, out ip))
+                                {
+                                    lookupResult = new SIPEndPoint(new System.Net.IPEndPoint(ip, port));
+                                }
+                            }
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        logger.Warn("SendResponse 解析目的地址失败，改用响应自带的远端地址：" + ex.Message);
+                    }
+
+                    if (lookupResult == null)
+                    {
+                        lookupResult = sipResponse.RemoteSIPEndPoint;
+                    }
+
+                    if (lookupResult != null)
+                    {
+                        SendResponse(sipChannel, lookupResult, sipResponse);
+                    }
+                    else
+                    {
+                        logger.Warn("SendResponse 无法确定目的地址，响应丢弃：" + receivedFrom);
+                    }
                 }
                 else
                 {

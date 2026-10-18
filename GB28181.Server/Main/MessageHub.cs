@@ -52,30 +52,41 @@ namespace GB28181.Server.Main
             if (GBSIPTransactions.ContainsKey(obj.DeviceID))
             {
                 SIPTransaction _SIPTransaction = GBSIPTransactions[obj.DeviceID];
-                obj.DeviceList.Items.FindAll(item => item != null).ForEach(catalogItem =>
+                try
                 {
-                    var devCata = DevType.GetCataType(catalogItem.DeviceID);
-                    if (devCata == DevCataType.Device)
+                    obj.DeviceList.Items.FindAll(item => item != null).ForEach(catalogItem =>
                     {
-                        _SIPTransaction.TransactionRequestFrom.URI.User = catalogItem.DeviceID;
-                        string gbname = "GB_" + catalogItem.Name;
-                        //string gbname = "gb" + _SIPTransaction.TransactionRequest.RemoteSIPEndPoint.Address.ToString();
-                        if (!string.IsNullOrEmpty(catalogItem.ParentID) && !obj.DeviceID.Equals(catalogItem.DeviceID))
+                        var devCata = DevType.GetCataType(catalogItem.DeviceID);
+                        if (devCata == DevCataType.Device)
                         {
-                            gbname = "GB_" + catalogItem.Name;
+                            _SIPTransaction.TransactionRequestFrom.URI.User = catalogItem.DeviceID;
+                            string gbname = "GB_" + catalogItem.Name;
+                            //string gbname = "gb" + _SIPTransaction.TransactionRequest.RemoteSIPEndPoint.Address.ToString();
+                            if (!string.IsNullOrEmpty(catalogItem.ParentID) && !obj.DeviceID.Equals(catalogItem.DeviceID))
+                            {
+                                gbname = "GB_" + catalogItem.Name;
+                            }
+                            logger.Debug("OnCatalogReceived.DeviceDmsRegister: catalogItem=" + JsonConvert.SerializeObject(catalogItem));
+
+                            //query device info from db
+                            string edit = IsDeviceExisted(catalogItem.DeviceID) ? "updated" : "added";
+
+                            //Device Dms Register
+                            DeviceDmsRegister(_SIPTransaction, gbname);
+
+                            //Device Edit Event
+                            DeviceEditEvent(catalogItem.DeviceID, edit);
                         }
-                        logger.Debug("OnCatalogReceived.DeviceDmsRegister: catalogItem=" + JsonConvert.SerializeObject(catalogItem));
-
-                        //query device info from db
-                        string edit = IsDeviceExisted(catalogItem.DeviceID) ? "updated" : "added";
-
-                        //Device Dms Register
-                        DeviceDmsRegister(_SIPTransaction, gbname);
-
-                        //Device Edit Event
-                        DeviceEditEvent(catalogItem.DeviceID, edit);
-                    }
-                });
+                    });
+                }
+                catch (Exception ex)
+                {
+                    // DMS(devicemanagementservice) 是预留的外部服务，本部署没有。
+                    // 这里不能让它抛出去：目录事件是组播的，一旦抛出，后面
+                    // SIPServiceDirector 的处理器就不会执行，Catalogs 缓存永远为空，
+                    // DeviceCatalogQuery 必然 10 秒超时（只会应答查询、不主动上报的设备必现）。
+                    logger.Warn("OnCatalogReceived: DMS 同步失败（不影响目录缓存）: " + ex.Message);
+                }
             }
         }
 

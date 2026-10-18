@@ -1,0 +1,368 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.RegularExpressions;
+
+namespace GB28181.Servers
+{
+    /// <summary>
+    /// 一条设备通讯日志。
+    /// </summary>
+    public sealed class DeviceCommEntry
+    {
+        public string Time { get; set; }
+        /// <summary>IN = 设备→平台，OUT = 平台→设备</summary>
+        public string Direction { get; set; }
+        public string Method { get; set; }
+        public string CmdType { get; set; }
+        public string Summary { get; set; }
+    }
+
+    /// <summary>
+    /// 已注册设备的运行信息（供控制台「设备管理」列表使用）。
+    /// </summary>
+    public sealed class DeviceRuntimeInfo
+    {
+        public string DeviceId { get; set; }
+        public string RemoteEP { get; set; }
+        public bool Online { get; set; }
+        public string LastRegister { get; set; }
+        public string LastKeepalive { get; set; }
+        public string LastMessage { get; set; }
+        public int LogCount { get; set; }
+    }
+
+    /// <summary>
+    /// 设备注册表 + 设备通讯日志（进程内内存，重启即清空）。
+    ///
+    /// 为什么放在 SIP 层：注册/心跳/MESSAGE/INVITE 的收发都经过 SIPMessageCore，
+    /// 在这里集中记录，接口层只读，避免各业务实现各自打点。
+    ///
+    /// 约束：
+    ///  - 每台设备最多保留 <see cref="MaxEntriesPerDevice"/> 条，超出丢最旧；
+    ///  - 心跳默认 5~60 秒一次，日志里最多每 60 秒记一条，避免刷屏；
+    ///  - 出站请求按「远端地址」反查设备编码（INVITE 的目标是通道编码，不能直接当设备编码）。
+    /// </summary>
+    public static class DeviceCommRegistry
+    {
+        private const int MaxEntriesPerDevice = 300;
+        private const int KeepaliveLogIntervalSeconds = 60;
+        /// <summary>超过这个时间没有任何消息，判定为离线（心跳周期通常 5~60 秒）</summary>
+        private const int OnlineWindowSeconds = 180;
+
+        private static readonly object _sync = new object();
+        private static readonly Dictionary<string, DeviceRuntime> _devices =
+            new Dictionary<string, DeviceRuntime>(StringComparer.OrdinalIgnoreCase);
+        /// <summary>远端地址(ip:port) → 设备编码，用于给平台主动下发的请求归户</summary>
+        private static readonly Dictionary<string, string> _byEndpoint =
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        private static readonly Regex _cmdTypeRegex =
+            new Regex(@"<CmdType>\s*([A-Za-z]+)\s*</CmdType>", RegexOptions.Compiled);
+        private static readonly Regex _deviceIdRegex =
+            new Regex(@"<DeviceID>\s*([^<\s]+)\s*</DeviceID>", RegexOptions.Compiled);
+        private static readonly Regex _sumNumRegex =
+            new Regex(@"<SumNum>\s*(\d+)\s*</SumNum>", RegexOptions.Compiled);
+
+        private sealed class DeviceRuntime
+        {
+            public readonly object Lock = new object();
+            public readonly List<DeviceCommEntry> Entries = new List<DeviceCommEntry>();
+            public string RemoteEP = "";
+            public DateTime LastRegister = DateTime.MinValue;
+            public DateTime LastKeepalive = DateTime.MinValue;
+            public DateTime LastMessage = DateTime.MinValue;
+            public DateTime LastKeepaliveLog = DateTime.MinValue;
+        }
+
+        // ------------------------------------------------------------ 写入
+
+        /// <summary>
+        /// 记录一条「设备→平台」的消息（REGISTER / MESSAGE / INVITE / BYE 等）。
+        /// </summary>
+        /// <param name="remoteEP">设备远端地址 ip:port</param>
+        /// <param name="method">SIP 方法</param>
+        /// <param name="body">报文体（REGISTER 为空，MESSAGE 为 XML，INVITE 为 SDP）</param>
+        /// <param name="fallbackDeviceId">报文里没有 DeviceID 时使用（REGISTER 用 From 头的用户部分）</param>
+        public static void RecordInbound(string remoteEP, string method, string body, string fallbackDeviceId)
+        {
+            string cmdType = Match(_cmdTypeRegex, body);
+            string xmlDeviceId = Match(_deviceIdRegex, body);
+            bool isRegister = string.Equals(method, "REGISTER", StringComparison.OrdinalIgnoreCase);
+            bool isKeepalive = string.Equals(cmdType, "Keepalive", StringComparison.OrdinalIgnoreCase);
+
+            // 只有 REGISTER / Keepalive 才创建“设备”条目。
+            // 其它 MESSAGE（目录应答、状态应答…）先按远端地址归到已注册设备，
+            // 否则通道编码（131 开头）会被当成一台新设备出现在列表里。
+            string deviceId;
+            if (isRegister || isKeepalive)
+            {
+                deviceId = string.IsNullOrEmpty(xmlDeviceId) ? (fallbackDeviceId ?? "") : xmlDeviceId;
+            }
+            else
+            {
+                deviceId = ResolveByEndpoint(remoteEP);
+                if (string.IsNullOrEmpty(deviceId) && !string.IsNullOrEmpty(xmlDeviceId) && Find(xmlDeviceId) != null)
+                {
+                    deviceId = xmlDeviceId;
+                }
+            }
+
+            if (string.IsNullOrEmpty(deviceId))
+            {
+                return;
+            }
+
+            DateTime now = DateTime.Now;
+            DeviceRuntime rt = GetOrCreate(deviceId);
+
+            lock (rt.Lock)
+            {
+                rt.RemoteEP = remoteEP ?? "";
+                // 服务重启后第一次看到该设备（心跳/注册），把时间补到「最后注册」，
+                // 否则页面上这列会一直是空的，看起来像没注册过。
+                if (rt.LastRegister == DateTime.MinValue)
+                {
+                    rt.LastRegister = now;
+                }
+                if (string.Equals(method, "REGISTER", StringComparison.OrdinalIgnoreCase))
+                {
+                    rt.LastRegister = now;
+                }
+                if (isKeepalive)
+                {
+                    rt.LastKeepalive = now;
+                }
+                else
+                {
+                    rt.LastMessage = now;
+                }
+
+                // 心跳刷屏：最多 60 秒记一条
+                if (isKeepalive && (now - rt.LastKeepaliveLog).TotalSeconds < KeepaliveLogIntervalSeconds)
+                {
+                    return;
+                }
+                if (isKeepalive)
+                {
+                    rt.LastKeepaliveLog = now;
+                }
+
+                Add(rt, new DeviceCommEntry
+                {
+                    Time = now.ToString("yyyy-MM-dd HH:mm:ss"),
+                    Direction = "IN",
+                    Method = method ?? "",
+                    CmdType = cmdType,
+                    Summary = BuildSummary(method, cmdType, body)
+                });
+            }
+
+            if (!string.IsNullOrEmpty(rt.RemoteEP))
+            {
+                lock (_sync)
+                {
+                    _byEndpoint[rt.RemoteEP] = deviceId;
+                }
+            }
+        }
+
+        /// <summary>记录一条「平台→设备」的消息；按远端地址反查设备编码</summary>
+        public static void RecordOutbound(string remoteEP, string method, string body)
+        {
+            string deviceId = ResolveByEndpoint(remoteEP);
+            if (string.IsNullOrEmpty(deviceId))
+            {
+                return;
+            }
+            string cmdType = Match(_cmdTypeRegex, body);
+            DeviceRuntime rt = GetOrCreate(deviceId);
+            DateTime now = DateTime.Now;
+            lock (rt.Lock)
+            {
+                Add(rt, new DeviceCommEntry
+                {
+                    Time = now.ToString("yyyy-MM-dd HH:mm:ss"),
+                    Direction = "OUT",
+                    Method = method ?? "",
+                    CmdType = cmdType,
+                    Summary = string.IsNullOrEmpty(cmdType) ? (method ?? "") : ("下发 " + cmdType)
+                });
+            }
+        }
+
+        /// <summary>设备注册成功后显式登记（REGISTER 报文里没有 DeviceID 元素时兜底）</summary>
+        public static void TouchDevice(string deviceId, string remoteEP)
+        {
+            if (string.IsNullOrEmpty(deviceId))
+            {
+                return;
+            }
+            DeviceRuntime rt = GetOrCreate(deviceId);
+            lock (rt.Lock)
+            {
+                rt.LastRegister = DateTime.Now;
+                rt.RemoteEP = remoteEP ?? rt.RemoteEP;
+            }
+            if (!string.IsNullOrEmpty(remoteEP))
+            {
+                lock (_sync)
+                {
+                    _byEndpoint[remoteEP] = deviceId;
+                }
+            }
+        }
+
+        // ------------------------------------------------------------ 读取
+
+        /// <summary>已注册设备列表（按设备编码排序）</summary>
+        public static List<DeviceRuntimeInfo> Snapshot()
+        {
+            List<KeyValuePair<string, DeviceRuntime>> all;
+            lock (_sync)
+            {
+                all = _devices.ToList();
+            }
+
+            DateTime now = DateTime.Now;
+            var list = new List<DeviceRuntimeInfo>(all.Count);
+            foreach (var kv in all)
+            {
+                var rt = kv.Value;
+                lock (rt.Lock)
+                {
+                    DateTime lastSeen = rt.LastMessage;
+                    if (rt.LastKeepalive > lastSeen) { lastSeen = rt.LastKeepalive; }
+                    if (rt.LastRegister > lastSeen) { lastSeen = rt.LastRegister; }
+
+                    list.Add(new DeviceRuntimeInfo
+                    {
+                        DeviceId = kv.Key,
+                        RemoteEP = rt.RemoteEP ?? "",
+                        Online = (now - lastSeen).TotalSeconds <= OnlineWindowSeconds,
+                        LastRegister = Fmt(rt.LastRegister),
+                        LastKeepalive = Fmt(rt.LastKeepalive),
+                        LastMessage = Fmt(rt.LastMessage),
+                        LogCount = rt.Entries.Count
+                    });
+                }
+            }
+            list.Sort((a, b) => string.CompareOrdinal(a.DeviceId, b.DeviceId));
+            return list;
+        }
+
+        /// <summary>某台设备最近的通讯日志（新的在前）</summary>
+        public static List<DeviceCommEntry> Query(string deviceId, int limit)
+        {
+            if (limit <= 0 || limit > MaxEntriesPerDevice) { limit = 100; }
+            var rt = Find(deviceId);
+            if (rt == null)
+            {
+                return new List<DeviceCommEntry>();
+            }
+            lock (rt.Lock)
+            {
+                int skip = Math.Max(0, rt.Entries.Count - limit);
+                var list = rt.Entries.Skip(skip).ToList();
+                list.Reverse();
+                return list;
+            }
+        }
+
+        public static int CountOf(string deviceId)
+        {
+            var rt = Find(deviceId);
+            if (rt == null) { return 0; }
+            lock (rt.Lock) { return rt.Entries.Count; }
+        }
+
+        /// <summary>按远端地址反查设备编码（平台主动下发时用）</summary>
+        public static string ResolveByEndpoint(string remoteEP)
+        {
+            if (string.IsNullOrEmpty(remoteEP))
+            {
+                return "";
+            }
+            lock (_sync)
+            {
+                string id;
+                return _byEndpoint.TryGetValue(remoteEP, out id) ? id : "";
+            }
+        }
+
+        // ------------------------------------------------------------ 内部
+
+        private static DeviceRuntime GetOrCreate(string deviceId)
+        {
+            lock (_sync)
+            {
+                DeviceRuntime rt;
+                if (!_devices.TryGetValue(deviceId, out rt))
+                {
+                    rt = new DeviceRuntime();
+                    _devices[deviceId] = rt;
+                }
+                return rt;
+            }
+        }
+
+        private static DeviceRuntime Find(string deviceId)
+        {
+            if (string.IsNullOrEmpty(deviceId)) { return null; }
+            lock (_sync)
+            {
+                DeviceRuntime rt;
+                return _devices.TryGetValue(deviceId, out rt) ? rt : null;
+            }
+        }
+
+        /// <summary>调用方需持有 rt.Lock</summary>
+        private static void Add(DeviceRuntime rt, DeviceCommEntry entry)
+        {
+            rt.Entries.Add(entry);
+            if (rt.Entries.Count > MaxEntriesPerDevice)
+            {
+                rt.Entries.RemoveRange(0, rt.Entries.Count - MaxEntriesPerDevice);
+            }
+        }
+
+        private static string Fmt(DateTime t)
+        {
+            return t == DateTime.MinValue ? "" : t.ToString("yyyy-MM-dd HH:mm:ss");
+        }
+
+        private static string Match(Regex re, string text)
+        {
+            if (string.IsNullOrEmpty(text)) { return ""; }
+            var m = re.Match(text);
+            return m.Success ? m.Groups[1].Value : "";
+        }
+
+        private static string BuildSummary(string method, string cmdType, string body)
+        {
+            if (string.Equals(method, "REGISTER", StringComparison.OrdinalIgnoreCase))
+            {
+                return "注册 / 刷新";
+            }
+            if (string.Equals(cmdType, "Keepalive", StringComparison.OrdinalIgnoreCase))
+            {
+                return "心跳";
+            }
+            if (string.Equals(cmdType, "Catalog", StringComparison.OrdinalIgnoreCase))
+            {
+                string sum = Match(_sumNumRegex, body);
+                return string.IsNullOrEmpty(sum) ? "目录应答" : ("目录应答，通道数 " + sum);
+            }
+            if (string.Equals(cmdType, "DeviceStatus", StringComparison.OrdinalIgnoreCase))
+            {
+                return "设备状态应答";
+            }
+            if (!string.IsNullOrEmpty(cmdType))
+            {
+                return "上报 " + cmdType;
+            }
+            return method ?? "";
+        }
+    }
+}

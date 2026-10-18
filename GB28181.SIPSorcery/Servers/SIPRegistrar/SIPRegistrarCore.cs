@@ -311,9 +311,11 @@ namespace GB28181.Servers
                     SIPUsername = toUser,
                     SIPDomain = canonicalDomain
                 };
-                //SIPAccount sipAccount = GetSIPAccount_External(s => s.SIPUsername == toUser);
-                SIPRequestAuthenticationResult authenticationResult = _sipRequestAuthenticator_External?.Invoke(registerTransaction.LocalSIPEndPoint, registerTransaction.RemoteEndPoint, sipRequest, sipAccount, FireProxyLogEvent);
 
+                // 不需要鉴权时必须在调用鉴权器之前直接回 200：
+                // 鉴权器会用平台的 SIP 账号去构造/校验 URI，遇到设备的 REGISTER 请求会抛
+                // “SIP scheme xxx was not understood”，导致 200 OK 永远发不出去。
+                // 标准设备端（如 EasyGBD）收不到 200 会一直重试注册，永远进不了在线状态。
                 if (!_needAuthentication)
                 {
                     SIPResponse okRes = GetOkResponse(sipRequest);
@@ -326,6 +328,9 @@ namespace GB28181.Servers
 
                     return RegisterResultEnum.AuthenticationRequired;
                 }
+
+                //SIPAccount sipAccount = GetSIPAccount_External(s => s.SIPUsername == toUser);
+                SIPRequestAuthenticationResult authenticationResult = _sipRequestAuthenticator_External?.Invoke(registerTransaction.LocalSIPEndPoint, registerTransaction.RemoteEndPoint, sipRequest, sipAccount, FireProxyLogEvent);
 
                 if (!authenticationResult.Authenticated)
                 {
@@ -546,6 +551,20 @@ namespace GB28181.Servers
 
                 okResponse.Header.CSeqMethod = requestHeader.CSeqMethod;
                 okResponse.Header.Vias = requestHeader.Vias;
+
+                // GB28181 设备端靠 200 OK 里的 Expires（或 Contact 的 expires 参数）判断注册有效期。
+                // 两者都缺时，部分标准设备（如 EasyGBD）会认为注册未生效，立刻重注册，
+                // 表现为“注册成功 → 鉴权失败 → 注册超时”循环，点播流也会被反复中断。
+                long regExpires = GetRequestedExpiry(sipRequest);
+                if (regExpires <= 0)
+                {
+                    regExpires = 3600;
+                }
+                okResponse.Header.Expires = regExpires;
+                if (okResponse.Header.Contact != null && okResponse.Header.Contact.Count > 0)
+                {
+                    okResponse.Header.Contact[0].Expires = regExpires;
+                }
                 //okResponse.Header.Server = m_serverAgent;
                 okResponse.Header.UserAgent = m_serverAgent;
                 okResponse.Header.MaxForwards = Int32.MinValue;

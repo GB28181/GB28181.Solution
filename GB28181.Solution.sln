@@ -1,4 +1,4 @@
-
+﻿
 Microsoft Visual Studio Solution File, Format Version 12.00
 # Visual Studio Version 17
 VisualStudioVersion = 17.2.32630.192
@@ -40,6 +40,8 @@ EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Microsoft.AspNetCore.Grpc.Swagger", "GrpcHttpApi\Microsoft.AspNetCore.Grpc.Swagger\Microsoft.AspNetCore.Grpc.Swagger.csproj", "{0CB3EEDE-B2A1-47B8-8FAC-31A246F9FCF5}"
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "SIPSorcery", "sipsorcery\src\SIPSorcery.csproj", "{E3628C0F-2111-410F-B337-D0900AFCA0A3}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "GB28181.Simulator", "GB28181.Simulator\GB28181.Simulator.csproj", "{7F5E02E3-5F6D-4B6D-A4F3-EE66E839C085}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
@@ -229,6 +231,22 @@ Global
 		{E3628C0F-2111-410F-B337-D0900AFCA0A3}.Release|x64.Build.0 = Release|Any CPU
 		{E3628C0F-2111-410F-B337-D0900AFCA0A3}.Release|x86.ActiveCfg = Release|Any CPU
 		{E3628C0F-2111-410F-B337-D0900AFCA0A3}.Release|x86.Build.0 = Release|Any CPU
+		{7F5E02E3-5F6D-4B6D-A4F3-EE66E839C085}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{7F5E02E3-5F6D-4B6D-A4F3-EE66E839C085}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{7F5E02E3-5F6D-4B6D-A4F3-EE66E839C085}.Debug|Mixed Platforms.ActiveCfg = Debug|Any CPU
+		{7F5E02E3-5F6D-4B6D-A4F3-EE66E839C085}.Debug|Mixed Platforms.Build.0 = Debug|Any CPU
+		{7F5E02E3-5F6D-4B6D-A4F3-EE66E839C085}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{7F5E02E3-5F6D-4B6D-A4F3-EE66E839C085}.Debug|x64.Build.0 = Debug|Any CPU
+		{7F5E02E3-5F6D-4B6D-A4F3-EE66E839C085}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{7F5E02E3-5F6D-4B6D-A4F3-EE66E839C085}.Debug|x86.Build.0 = Debug|Any CPU
+		{7F5E02E3-5F6D-4B6D-A4F3-EE66E839C085}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{7F5E02E3-5F6D-4B6D-A4F3-EE66E839C085}.Release|Any CPU.Build.0 = Release|Any CPU
+		{7F5E02E3-5F6D-4B6D-A4F3-EE66E839C085}.Release|Mixed Platforms.ActiveCfg = Release|Any CPU
+		{7F5E02E3-5F6D-4B6D-A4F3-EE66E839C085}.Release|Mixed Platforms.Build.0 = Release|Any CPU
+		{7F5E02E3-5F6D-4B6D-A4F3-EE66E839C085}.Release|x64.ActiveCfg = Release|Any CPU
+		{7F5E02E3-5F6D-4B6D-A4F3-EE66E839C085}.Release|x64.Build.0 = Release|Any CPU
+		{7F5E02E3-5F6D-4B6D-A4F3-EE66E839C085}.Release|x86.ActiveCfg = Release|Any CPU
+		{7F5E02E3-5F6D-4B6D-A4F3-EE66E839C085}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

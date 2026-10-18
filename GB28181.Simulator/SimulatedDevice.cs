@@ -1,0 +1,787 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using System.Threading;
+
+namespace GB28181.Simulator
+{
+    /// <summary>
+    /// 一台被模拟的国标设备（摄像机 / NVR）。每台设备独占一个 UDP 端口与一套 SIP 会话状态。
+    ///
+    /// 支持的信令：
+    ///   REGISTER（注册 + 周期刷新）、MESSAGE（Keepalive / Catalog / DeviceStatus / DeviceInfo /
+    ///   RecordInfo / DeviceControl / ConfigDownload / PresetQuery / MobilePosition 订阅）、
+    ///   INVITE（100 Trying + 200 OK + SDP，并按需发 PS/RTP）、ACK、BYE/CANCEL、
+    ///   SUBSCRIBE（目录订阅后主动 NOTIFY 一次）、OPTIONS。
+    /// </summary>
+    internal sealed class SimulatedDevice
+    {
+        private const string Crlf = "\r\n";
+
+        private readonly SimulatorOptions _options;
+        private readonly DeviceOptions _device;
+        private readonly Encoding _encoding;
+        private readonly string _tag;
+        private readonly Socket _socket;
+        private readonly uint _ssrc;
+        private readonly string _callId;
+        private readonly string _fromTag;
+
+        private readonly Dictionary<string, string> _toTags = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        private readonly object _dialogGate = new object();
+        private readonly HashSet<string> _warnedSources = new HashSet<string>(StringComparer.Ordinal);
+
+        private IPEndPoint _platform;
+        private volatile bool _running;
+        private Thread _receiveThread;
+        private Thread _registerThread;
+        private Thread _keepaliveThread;
+        private Thread _positionThread;
+        private Thread _alarmThread;
+        private RtpPsStreamer _streamer;
+        private bool _positionRunning;
+        private int _positionInterval = 10;
+
+        private int _cseq;
+        private int _snSeed = 100;
+        private long _registerCount;
+        private long _keepaliveCount;
+        private long _requestCount;
+        private long _inviteCount;
+
+        public SimulatedDevice(SimulatorOptions options, DeviceOptions device, Encoding encoding)
+        {
+            _options = options;
+            _device = device;
+            _encoding = encoding;
+            _tag = device.DeviceId;
+
+            if (!uint.TryParse(device.Ssrc, out _ssrc))
+            {
+                _ssrc = 0x01000001u;
+            }
+
+            _callId = Guid.NewGuid().ToString("N") + "@" + options.LocalIp;
+            _fromTag = Random.Shared.Next(0x10000000, 0x7FFFFFFF).ToString("x8");
+            _platform = new IPEndPoint(IPAddress.Parse(options.Platform.Host), options.Platform.Port);
+
+            _socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+            _socket.Bind(new IPEndPoint(IPAddress.Parse(options.LocalIp), device.LocalPort));
+            _socket.ReceiveTimeout = 1000;
+        }
+
+        public string DeviceId => _device.DeviceId;
+
+        public void Start()
+        {
+            _running = true;
+
+            Log.Info(_tag, "设备启动：" + _device.Name + "，本机 " + _options.LocalIp + ":" + _device.LocalPort
+                           + "，通道 " + _device.Channels.Count + " 个，SSRC=" + _ssrc);
+
+            _receiveThread = new Thread(ReceiveLoop) { IsBackground = true, Name = "recv-" + _tag };
+            _receiveThread.Start();
+
+            _registerThread = new Thread(RegisterLoop) { IsBackground = true, Name = "reg-" + _tag };
+            _registerThread.Start();
+
+            _keepaliveThread = new Thread(KeepaliveLoop) { IsBackground = true, Name = "ka-" + _tag };
+            _keepaliveThread.Start();
+
+            if (_options.Alarm.AutoIntervalSeconds > 0)
+            {
+                _alarmThread = new Thread(AlarmLoop) { IsBackground = true, Name = "alarm-" + _tag };
+                _alarmThread.Start();
+            }
+        }
+
+        public void Stop()
+        {
+            _running = false;
+            StopStream("退出");
+            StopPositionReport("退出");
+
+            try
+            {
+                _socket.Close();
+            }
+            catch
+            {
+                // 忽略
+            }
+        }
+
+        public void TriggerAlarm()
+        {
+            SendAlarm("模拟报警（手动触发）");
+        }
+
+        /// <summary>切换移动位置上报，返回切换后的状态</summary>
+        public bool TogglePosition()
+        {
+            if (_positionRunning)
+            {
+                StopPositionReport("手动停止");
+                return false;
+            }
+            SetPositionReport(10);
+            return true;
+        }
+
+        public string StatusLine()
+        {
+            var stream = _streamer == null
+                ? "关"
+                : ("开 " + _streamer.SentPackets + "包/" + (_streamer.SentBytes / 1024) + "KB");
+            return _device.DeviceId + " 注册=" + Interlocked.Read(ref _registerCount)
+                   + " 心跳=" + Interlocked.Read(ref _keepaliveCount)
+                   + " 请求=" + Interlocked.Read(ref _requestCount)
+                   + " 点播=" + Interlocked.Read(ref _inviteCount)
+                   + " 发流=" + stream
+                   + " 位置=" + (_positionRunning ? _positionInterval + "s" : "关");
+        }
+
+        // ============================================================ 接收与分发
+
+        private void ReceiveLoop()
+        {
+            var buffer = new byte[65535];
+            while (_running)
+            {
+                try
+                {
+                    EndPoint remote = new IPEndPoint(IPAddress.Any, 0);
+                    int length = _socket.ReceiveFrom(buffer, ref remote);
+                    if (length <= 0)
+                    {
+                        continue;
+                    }
+
+                    var data = new byte[length];
+                    Array.Copy(buffer, data, length);
+                    Handle(data, (IPEndPoint)remote);
+                }
+                catch (SocketException ex)
+                {
+                    if (ex.SocketErrorCode == SocketError.TimedOut)
+                    {
+                        continue;
+                    }
+                    if (!_running)
+                    {
+                        return;
+                    }
+                    Log.Warn(_tag, "接收异常：" + ex.SocketErrorCode);
+                }
+                catch (ObjectDisposedException)
+                {
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    Log.Error(_tag, "处理消息异常：" + ex.Message);
+                }
+            }
+        }
+
+        private void Handle(byte[] data, IPEndPoint remote)
+        {
+            var message = SipMessage.Parse(data);
+
+            if (message.IsResponse)
+            {
+                Log.Info(_tag, "<<< 响应 " + message.StartLine);
+                if (message.StatusCode == 401 || message.StatusCode == 407)
+                {
+                    Log.Warn(_tag, "平台要求鉴权（401/407）：本模拟器不实现摘要认证，请把平台 Authentication 设为 false");
+                }
+                return;
+            }
+
+            // 默认只信任配置的平台端点：现场常有多个模拟器/设备互发报文，
+            // 若「收到谁的就认为平台是谁」，注册会被带到错误的对端（表现为注册无响应、目录查不到）。
+            // 特殊情况（平台经 NAT/代理换端口回包）可开 allowSourceChange，此时只要同一主机就跟随。
+            if (!remote.Equals(_platform))
+            {
+                if (_options.AllowSourceChange &&
+                    string.Equals(remote.Address.ToString(), _platform.Address.ToString(), StringComparison.Ordinal))
+                {
+                    Log.Warn(_tag, "平台端点变化：" + _platform + " -> " + remote + "（allowSourceChange=true，后续以实际来源为准）");
+                    _platform = remote;
+                }
+                else
+                {
+                    lock (_warnedSources)
+                    {
+                        var key = remote.ToString();
+                        if (_warnedSources.Add(key))
+                        {
+                            Log.Warn(_tag, "忽略非平台来源的报文：" + key + "（配置的平台是 " + _platform + "）");
+                        }
+                    }
+                    return;
+                }
+            }
+
+            Interlocked.Increment(ref _requestCount);
+            Log.Recv(_tag, message.Method + " from " + remote);
+
+            switch (message.Method)
+            {
+                case "REGISTER":
+                    SendResponse(message, 200, "OK", "", null, true);
+                    break;
+
+                case "MESSAGE":
+                    SendResponse(message, 200, "OK");
+                    HandleMessage(message);
+                    break;
+
+                case "INVITE":
+                    HandleInvite(message);
+                    break;
+
+                case "ACK":
+                    Log.Info(_tag, "收到 ACK，点播链路建立完成");
+                    break;
+
+                case "BYE":
+                case "CANCEL":
+                    SendResponse(message, 200, "OK");
+                    StopStream("收到 " + message.Method);
+                    break;
+
+                case "SUBSCRIBE":
+                    SendResponse(message, 200, "OK", "", null, true);
+                    HandleSubscribe(message);
+                    break;
+
+                case "OPTIONS":
+                    SendResponse(message, 200, "OK", "", null, true);
+                    break;
+
+                default:
+                    SendResponse(message, 200, "OK");
+                    break;
+            }
+        }
+
+        private void HandleMessage(SipMessage message)
+        {
+            var cmd = message.CmdType(_encoding);
+            var sn = message.Sn(_encoding);
+            Log.Info(_tag, "MESSAGE CmdType=" + (string.IsNullOrEmpty(cmd) ? "(空)" : cmd) + " SN=" + sn);
+
+            switch (cmd)
+            {
+                case "Catalog":
+                    SendRequest("MESSAGE", GbXml.Catalog(_device, sn, _options.Encoding));
+                    break;
+
+                case "DeviceStatus":
+                    SendRequest("MESSAGE", GbXml.DeviceStatus(_device.DeviceId, sn, _options.Encoding));
+                    break;
+
+                case "DeviceInfo":
+                    SendRequest("MESSAGE", GbXml.DeviceInfo(_device, sn, _options.Encoding));
+                    break;
+
+                case "RecordInfo":
+                    SendRequest("MESSAGE", GbXml.RecordInfo(_device, sn, _options.Encoding));
+                    break;
+
+                case "ConfigDownload":
+                    SendRequest("MESSAGE", GbXml.ConfigDownload(_device, sn, _options.Encoding,
+                        _options.ExpiresSeconds, _options.KeepaliveIntervalSeconds));
+                    break;
+
+                case "PresetQuery":
+                    SendRequest("MESSAGE", GbXml.PresetQuery(_device, sn, _options.Encoding));
+                    break;
+
+                case "MobilePosition":
+                    // Interval>0 开始按周期上报；0 或缺失表示停止
+                    SetPositionReport(message.IntElement(_encoding, "Interval", 0));
+                    break;
+
+                case "DeviceControl":
+                    Log.Info(_tag, "收到设备控制指令（云台 / 布防撤防 / 重启等），已回 200 OK");
+                    break;
+
+                default:
+                    Log.Info(_tag, "未识别的 CmdType，仅回 200 OK");
+                    break;
+            }
+        }
+
+        private void HandleInvite(SipMessage message)
+        {
+            Interlocked.Increment(ref _inviteCount);
+
+            SendResponse(message, 100, "Trying");
+
+            var body = message.BodyText(_encoding);
+            var session = SessionName(body);
+            var sdp = BuildSdp(session);
+
+            Log.Info(_tag, "INVITE s=" + session + "，应答媒体 " + _options.Media.Ip + ":" + _options.Media.Port);
+            SendResponse(message, 200, "OK", sdp, "application/sdp", true);
+
+            StartStream(body);
+        }
+
+        private void HandleSubscribe(SipMessage message)
+        {
+            var eventName = message["Event"];
+            Log.Info(_tag, "订阅 Event=" + eventName);
+
+            if (eventName.IndexOf("Catalog", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                // 订阅成功后主动推一次目录变更通知，便于平台侧验证订阅链路
+                var sn = NextSn();
+                ThreadPool.QueueUserWorkItem(_ =>
+                {
+                    try
+                    {
+                        Thread.Sleep(200);
+                        SendRequest("NOTIFY", GbXml.CatalogNotify(_device, sn, _options.Encoding));
+                    }
+                    catch (Exception ex)
+                    {
+                        Log.Warn(_tag, "发送目录通知失败：" + ex.Message);
+                    }
+                });
+            }
+        }
+
+        // ============================================================ 发送
+
+        private void SendResponse(SipMessage request, int code, string reason, string body = "",
+            string contentType = null, bool addContact = false)
+        {
+            var bodyBytes = EncodeBody(body);
+            var lines = new List<string> { "SIP/2.0 " + code + " " + reason };
+
+            foreach (var header in request.HeaderList)
+            {
+                if (string.Equals(header.Key, "Via", StringComparison.OrdinalIgnoreCase))
+                {
+                    lines.Add("Via: " + header.Value);
+                }
+            }
+            if (lines.Count == 1 && !string.IsNullOrEmpty(request["Via"]))
+            {
+                lines.Add("Via: " + request["Via"]);
+            }
+
+            lines.Add("From: " + request["From"]);
+
+            var to = request["To"];
+            if (to.IndexOf("tag=", StringComparison.OrdinalIgnoreCase) < 0)
+            {
+                to = to + ";tag=" + ToTag(request["Call-ID"]);
+            }
+            lines.Add("To: " + to);
+
+            lines.Add("Call-ID: " + request["Call-ID"]);
+            lines.Add("CSeq: " + request["CSeq"]);
+            if (addContact)
+            {
+                lines.Add("Contact: <" + ContactUri() + ">");
+            }
+            lines.Add("User-Agent: " + Banner());
+
+            if (!string.IsNullOrEmpty(contentType))
+            {
+                lines.Add("Content-Type: " + contentType);
+            }
+            else if (bodyBytes.Length > 0)
+            {
+                lines.Add("Content-Type: Application/MANSCDP+xml");
+            }
+
+            lines.Add("Content-Length: " + bodyBytes.Length);
+            lines.Add("");
+            lines.Add("");
+
+            var head = Encoding.Latin1.GetBytes(string.Join(Crlf, lines));
+            var packet = new byte[head.Length + bodyBytes.Length];
+            Array.Copy(head, packet, head.Length);
+            Array.Copy(bodyBytes, 0, packet, head.Length, bodyBytes.Length);
+            Send(packet);
+
+            Log.Send(_tag, "<<< 响应 " + code + " " + reason + "（" + bodyBytes.Length + " 字节）");
+        }
+
+        private void SendRequest(string method, string body, string contentType = null, bool contact = false,
+            int? expires = null, string eventName = null)
+        {
+            var bodyBytes = EncodeBody(body);
+            var lines = new List<string>
+            {
+                method + " sip:" + _options.Platform.Id + "@" + _options.Platform.Host + ":" + _options.Platform.Port + " SIP/2.0",
+                "Via: SIP/2.0/UDP " + _options.LocalIp + ":" + _device.LocalPort + ";rport;branch=z9hG4bK" + Guid.NewGuid().ToString("N"),
+                "From: <sip:" + _device.DeviceId + "@" + _options.Platform.Id + ">;tag=" + _fromTag,
+                "To: <sip:" + _device.DeviceId + "@" + _options.Platform.Id + ">",
+                "Call-ID: " + _callId,
+                "CSeq: " + Interlocked.Increment(ref _cseq) + " " + method
+            };
+
+            if (contact)
+            {
+                lines.Add("Contact: <" + ContactUri() + ">");
+            }
+            if (expires.HasValue)
+            {
+                lines.Add("Expires: " + expires.Value);
+            }
+            if (!string.IsNullOrEmpty(eventName))
+            {
+                lines.Add("Event: " + eventName);
+            }
+
+            lines.Add("Max-Forwards: 70");
+            lines.Add("User-Agent: " + Banner());
+
+            if (!string.IsNullOrEmpty(contentType))
+            {
+                lines.Add("Content-Type: " + contentType);
+            }
+            else if (bodyBytes.Length > 0)
+            {
+                lines.Add("Content-Type: Application/MANSCDP+xml");
+            }
+
+            lines.Add("Content-Length: " + bodyBytes.Length);
+            lines.Add("");
+            lines.Add("");
+
+            var head = Encoding.Latin1.GetBytes(string.Join(Crlf, lines));
+            var packet = new byte[head.Length + bodyBytes.Length];
+            Array.Copy(head, packet, head.Length);
+            Array.Copy(bodyBytes, 0, packet, head.Length, bodyBytes.Length);
+            Send(packet);
+
+            Log.Send(_tag, ">>> 请求 " + method + "（" + bodyBytes.Length + " 字节）");
+        }
+
+        private void Send(byte[] packet)
+        {
+            try
+            {
+                _socket.SendTo(packet, _platform);
+            }
+            catch (Exception ex)
+            {
+                Log.Warn(_tag, "发送失败：" + ex.Message);
+            }
+        }
+
+        private string ContactUri()
+        {
+            return "sip:" + _device.DeviceId + "@" + _options.LocalIp + ":" + _device.LocalPort;
+        }
+
+        private string ToTag(string callId)
+        {
+            lock (_dialogGate)
+            {
+                if (!_toTags.TryGetValue(callId ?? "", out var tag))
+                {
+                    tag = Random.Shared.Next(0x10000000, 0x7FFFFFFF).ToString("x8");
+                    _toTags[callId ?? ""] = tag;
+                }
+                return tag;
+            }
+        }
+
+        private byte[] EncodeBody(string body)
+        {
+            if (string.IsNullOrEmpty(body))
+            {
+                return Array.Empty<byte>();
+            }
+            try
+            {
+                return _encoding.GetBytes(body);
+            }
+            catch
+            {
+                return Encoding.UTF8.GetBytes(body);
+            }
+        }
+
+        private int NextSn()
+        {
+            return Interlocked.Increment(ref _snSeed);
+        }
+
+        private static string Banner()
+        {
+            return "SwallowSim/2.0 (GB28181)";
+        }
+
+        // ============================================================ SDP 与媒体
+
+        private string BuildSdp(string sessionName)
+        {
+            return "v=0" + Crlf +
+                   "o=" + _device.DeviceId + " 0 0 IN IP4 " + _options.Media.Ip + Crlf +
+                   "s=" + (string.IsNullOrEmpty(sessionName) ? "Play" : sessionName) + Crlf +
+                   "c=IN IP4 " + _options.Media.Ip + Crlf +
+                   "t=0 0" + Crlf +
+                   "m=video " + _options.Media.Port + " RTP/AVP " + _options.Media.RtpPayloadType + Crlf +
+                   "a=recvonly" + Crlf +
+                   "a=rtpmap:" + _options.Media.RtpPayloadType + " PS/90000" + Crlf +
+                   "y=" + _ssrc;
+        }
+
+        private static string SessionName(string sdp)
+        {
+            if (string.IsNullOrEmpty(sdp))
+            {
+                return "Play";
+            }
+            foreach (var raw in sdp.Replace("\r", "").Split('\n'))
+            {
+                var line = raw.Trim();
+                if (line.StartsWith("s=", StringComparison.Ordinal) && line.Length > 2)
+                {
+                    return line.Substring(2).Trim();
+                }
+            }
+            return "Play";
+        }
+
+        private void StartStream(string inviteSdp)
+        {
+            if (!_options.Stream.Enabled)
+            {
+                Log.Info(_tag, "发流已关闭（stream.enabled=false / --no-stream），跳过");
+                return;
+            }
+
+            var psFile = _options.Stream.PsFile;
+            if (string.IsNullOrWhiteSpace(psFile))
+            {
+                Log.Warn(_tag, "未配置 PS 码流文件（stream.psFile / --stream-file），本次只跑信令，不出画面");
+                return;
+            }
+
+            var path = Path.IsPathRooted(psFile) ? psFile : Path.Combine(AppContext.BaseDirectory, psFile);
+            if (!File.Exists(path))
+            {
+                Log.Warn(_tag, "PS 码流文件不存在：" + path + "，本次只跑信令");
+                return;
+            }
+
+            var (ip, port) = ParseRemoteSdp(inviteSdp);
+            if (string.IsNullOrEmpty(ip) || port <= 0)
+            {
+                Log.Warn(_tag, "INVITE 的 SDP 中没有可用的收流地址，跳过发流");
+                return;
+            }
+
+            StopStream("新的点播请求");
+
+            try
+            {
+                var streamer = new RtpPsStreamer(path, new IPEndPoint(IPAddress.Parse(ip), port),
+                    _ssrc, (byte)_options.Media.RtpPayloadType, _options.Stream.DurationSeconds);
+                streamer.Start();
+                _streamer = streamer;
+                Log.Info(_tag, ">>> 开始发流：目标 " + ip + ":" + port + "，PS " + streamer.FileBytes
+                               + " 字节，SSRC=" + _ssrc + "，载荷=" + _options.Media.RtpPayloadType);
+            }
+            catch (Exception ex)
+            {
+                Log.Error(_tag, "发起流失败：" + ex.Message);
+            }
+        }
+
+        private void StopStream(string reason)
+        {
+            var streamer = _streamer;
+            if (streamer == null)
+            {
+                return;
+            }
+
+            _streamer = null;
+            streamer.Stop();
+            Log.Info(_tag, "<<< 停止发流（" + reason + "），已发 " + streamer.SentPackets + " 包 / " + streamer.SentBytes + " 字节");
+        }
+
+        /// <summary>从平台 INVITE 的 SDP 中取收流地址（c=）与端口（m=video）</summary>
+        private static (string Ip, int Port) ParseRemoteSdp(string sdp)
+        {
+            string ip = null;
+            int port = 0;
+
+            if (string.IsNullOrEmpty(sdp))
+            {
+                return (ip, port);
+            }
+
+            foreach (var raw in sdp.Replace("\r", "").Split('\n'))
+            {
+                var line = raw.Trim();
+                if (line.StartsWith("c=", StringComparison.Ordinal))
+                {
+                    var parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                    if (parts.Length >= 3)
+                    {
+                        ip = parts[2];
+                    }
+                }
+                else if (line.StartsWith("m=video", StringComparison.Ordinal))
+                {
+                    var parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                    if (parts.Length >= 2 && int.TryParse(parts[1], out var value))
+                    {
+                        port = value;
+                    }
+                }
+            }
+
+            return (ip, port);
+        }
+
+        // ============================================================ 周期任务
+
+        private void RegisterLoop()
+        {
+            while (_running)
+            {
+                try
+                {
+                    SendRequest("REGISTER", "", null, true, _options.ExpiresSeconds);
+                    Interlocked.Increment(ref _registerCount);
+                }
+                catch (Exception ex)
+                {
+                    Log.Warn(_tag, "注册发送失败：" + ex.Message);
+                }
+
+                SleepInterruptible(_options.RegisterIntervalSeconds);
+            }
+        }
+
+        private void KeepaliveLoop()
+        {
+            while (_running)
+            {
+                SleepInterruptible(_options.KeepaliveIntervalSeconds);
+                if (!_running)
+                {
+                    return;
+                }
+
+                try
+                {
+                    SendRequest("MESSAGE", GbXml.Keepalive(_device.DeviceId, NextSn(), _options.Encoding));
+                    Interlocked.Increment(ref _keepaliveCount);
+                }
+                catch (Exception ex)
+                {
+                    Log.Warn(_tag, "心跳发送失败：" + ex.Message);
+                }
+            }
+        }
+
+        private void AlarmLoop()
+        {
+            while (_running)
+            {
+                SleepInterruptible(_options.Alarm.AutoIntervalSeconds);
+                if (!_running)
+                {
+                    return;
+                }
+                SendAlarm("模拟报警（周期自动上报）");
+            }
+        }
+
+        private void SendAlarm(string description)
+        {
+            try
+            {
+                var priority = Random.Shared.Next(1, 5);
+                SendRequest("MESSAGE", GbXml.Alarm(_device, NextSn(), _options.Encoding, priority, description));
+                Log.Info(_tag, ">>> 上报报警：优先级=" + priority + "，" + description);
+            }
+            catch (Exception ex)
+            {
+                Log.Warn(_tag, "报警上报失败：" + ex.Message);
+            }
+        }
+
+        private void SetPositionReport(int intervalSeconds)
+        {
+            StopPositionReport("重新订阅");
+
+            if (intervalSeconds <= 0)
+            {
+                Log.Info(_tag, "移动位置订阅：停止上报（Interval=0）");
+                return;
+            }
+
+            _positionInterval = Math.Max(1, Math.Min(intervalSeconds, 3600));
+            _positionRunning = true;
+            _positionThread = new Thread(PositionLoop) { IsBackground = true, Name = "pos-" + _tag };
+            _positionThread.Start();
+            Log.Info(_tag, "移动位置订阅：每 " + _positionInterval + " 秒上报一次");
+        }
+
+        private void StopPositionReport(string reason)
+        {
+            if (!_positionRunning)
+            {
+                return;
+            }
+            _positionRunning = false;
+            Log.Info(_tag, "移动位置上报已停止（" + reason + "）");
+        }
+
+        private void PositionLoop()
+        {
+            // 以天安门为基准点缓慢移动，便于在界面上看出坐标在变
+            double baseLongitude = 116.397128;
+            double baseLatitude = 39.916527;
+            int step = 0;
+
+            while (_positionRunning && _running)
+            {
+                step++;
+                double longitude = baseLongitude + step * 0.0001;
+                double latitude = baseLatitude + step * 0.00005;
+                try
+                {
+                    SendRequest("MESSAGE", GbXml.MobilePosition(_device, NextSn(), _options.Encoding,
+                        longitude, latitude, 12.5, 90, 45));
+                }
+                catch (Exception ex)
+                {
+                    Log.Warn(_tag, "位置上报告失败：" + ex.Message);
+                }
+
+                SleepInterruptible(_positionInterval);
+            }
+        }
+
+        private void SleepInterruptible(int seconds)
+        {
+            for (int i = 0; i < Math.Max(1, seconds); i++)
+            {
+                if (!_running)
+                {
+                    return;
+                }
+                Thread.Sleep(1000);
+            }
+        }
+    }
+}

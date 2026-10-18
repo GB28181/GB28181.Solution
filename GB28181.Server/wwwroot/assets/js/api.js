@@ -280,6 +280,19 @@
          * DeviceFeature 扩展 —— 设备信息 / 重启 / 配置 / 布防撤防 / 报警复位
          * -------------------------------------------------------------- */
 
+        /** 已注册设备列表（SIP 层内存注册表；服务重启后清空） */
+        registeredDevices: function () {
+            return post('/DeviceFeature/GetRegisteredDevices', {});
+        },
+
+        /** 某台设备的通讯日志（新的在前） */
+        deviceCommLog: function (deviceid, limit) {
+            return post('/DeviceFeature/DeviceCommLog', {
+                deviceid: deviceid,
+                limit: limit || 100
+            });
+        },
+
         /** 设备信息查询（设备异步上报，服务端最多等 10 秒） */
         deviceInfo: function (deviceid) {
             return post('/DeviceFeature/DeviceInfoQuery', { deviceid: deviceid });
@@ -436,6 +449,14 @@
         /** 设为当前使用的流媒体服务器 */
         setActiveMediaServer: function (id) {
             return post('/MediaServer/SetActiveMediaServer', { id: id });
+        },
+
+        /**
+         * 当前流媒体服务器上的媒体流（仅 ZLMediaKit 支持）
+         * 设备推流后流名由设备自己决定（SSRC 十六进制），页面用它反查真实流名
+         */
+        listStreams: function () {
+            return post('/MediaServer/ListStreams', {});
         },
 
         /* --------------------------------------------------------------

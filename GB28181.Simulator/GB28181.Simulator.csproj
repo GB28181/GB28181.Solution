@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>GB28181.Simulator</AssemblyName>
+    <RootNamespace>GB28181.Simulator</RootNamespace>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <Product>燕子摄像头/NVR 模拟器</Product>
+    <Description>GB28181 设备模拟器：模拟摄像头 / NVR 注册到平台，响应目录、状态、点播等信令，并可按需推送 PS/RTP 媒体流</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Update="simulator.json">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+  </ItemGroup>
+
+</Project>

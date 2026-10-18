@@ -95,6 +95,19 @@ service MediaServer {
       body: "*"
     };
   }
+
+  // 列出当前使用服务器上的媒体流
+  // 接口：MediaServer/ListStreams —— 列出当前流媒体服务器上的流
+  // 作用：设备推流后，ZLM 的流名由设备自行决定（SSRC 十六进制），控制台无法预知；
+  //       这里直接向当前服务器查一次，页面据此生成可播放地址。目前仅 ZLMediaKit 支持。
+  // 入参：无（MediaServerEmpty）。
+  // 返回：MediaStreamListReply —— type/success/message + streams（按创建时间倒序）。
+  rpc ListStreams (MediaServerEmpty) returns (MediaStreamListReply) {
+    option (google.api.http) = {
+      post: "/v1/MediaServer/ListStreams"
+      body: "*"
+    };
+  }
 }
 
 message MediaServerEmpty {
@@ -141,4 +154,22 @@ message MediaServerItem {
 message MediaServerListReply {
   MediaServerItem active = 1;            // 当前使用的服务器（无则空）
   repeated MediaServerItem servers = 2;  // 全部服务器
+}
+
+// 一条媒体流（目前仅 ZLMediaKit 填充）
+message MediaStreamItem {
+  string app = 1;          // 应用名，如 rtp
+  string stream = 2;       // 流名（ZLM 为 SSRC 的十六进制大写）
+  string codec = 3;        // 视频编码，如 H264
+  int32 width = 4;
+  int32 height = 5;
+  int32 alive_seconds = 6; // 已存活秒数
+  int64 create_stamp = 7;  // 创建时间（Unix 秒）
+}
+
+message MediaStreamListReply {
+  bool success = 1;
+  string message = 2;
+  string type = 3;                    // 当前服务器类型：zlm / srs / m7s / custom
+  repeated MediaStreamItem streams = 4;
 }

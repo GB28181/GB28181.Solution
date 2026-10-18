@@ -358,6 +358,20 @@ namespace GB28181.Servers.SIPMessages
         /// <param name="request">sip请求</param>
         public void AddMessageRequest(SIPEndPoint localEP, SIPEndPoint remoteEP, SIPRequest request)
         {
+            // 设备通讯日志：所有「设备→平台」的请求都在这里归户（REGISTER/MESSAGE/INVITE/BYE…）
+            // 放在 switch 之前，任何分支提前 return 也不影响记录。
+            try
+            {
+                string fromUser = request.Header != null && request.Header.From != null
+                    && request.Header.From.FromURI != null
+                    ? request.Header.From.FromURI.User : "";
+                DeviceCommRegistry.RecordInbound(remoteEP.ToHost(), request.Method.ToString(), request.Body, fromUser);
+            }
+            catch (Exception ex)
+            {
+                logger.Warn("DeviceCommRegistry.RecordInbound: " + ex.Message);
+            }
+
             switch (request.Method)
             {
                 case SIPMethodsEnum.REGISTER:
@@ -679,6 +693,41 @@ namespace GB28181.Servers.SIPMessages
         }
 
         /// <summary>
+        /// 确保设备在 NodeMonitorService 中可寻址。
+        ///
+        /// 背景：这个字典原来只在 REGISTER 经设备缓存事件时补条目，服务重启后：
+        ///   - 设备心跳（5~60 秒一次）先到，但没人建条目；
+        ///   - 目录查询仍能通（走 _remoteTransEPs），所以页面看起来“在线”；
+        ///   - 而状态/信息/配置/布防/订阅这些走 GetTargetMonitorService 的接口全报“设备未注册”。
+        /// 这里在收到 REGISTER / 心跳时兜底补一条，重启后最迟一个心跳周期即可恢复全部能力。
+        /// </summary>
+        private void EnsureNodeMonitor(string deviceId, SIPEndPoint remoteEP)
+        {
+            if (string.IsNullOrEmpty(deviceId) || remoteEP == null) { return; }
+            try
+            {
+                ISIPMonitorCore existing;
+                if (_nodeMonitorService.TryGetValue(deviceId, out existing))
+                {
+                    if (existing != null) { existing.RemoteEndPoint = remoteEP; }
+                    return;
+                }
+                if (_nodeMonitorService.TryAdd(deviceId, new SIPMonitorCore(this, _transport, _sipAccountStorage)
+                {
+                    RemoteEndPoint = remoteEP,
+                    DeviceId = deviceId
+                }))
+                {
+                    logger.Debug("EnsureNodeMonitor: add " + deviceId + " @" + remoteEP.ToHost());
+                }
+            }
+            catch (Exception ex)
+            {
+                logger.Warn("EnsureNodeMonitor " + deviceId + ": " + ex.Message);
+            }
+        }
+
+        /// <summary>
         /// 注册消息处理
         /// </summary>
         /// <param name="localEP">本地终结点</param>
@@ -694,6 +743,8 @@ namespace GB28181.Servers.SIPMessages
                     _remoteTransEPs.Add(remoteEP.ToHost(), request.Header.From.FromURI.User);
                 }
             }
+            // 服务重启后 REGISTER 先到：立刻让设备可控，不必等目录
+            EnsureNodeMonitor(request.Header.From.FromURI.User, remoteEP);
             _registrarCore.AddRegisterRequest(localEP, remoteEP, request);
         }
 
@@ -757,6 +808,8 @@ namespace GB28181.Servers.SIPMessages
                     _remoteTransEPs.Add(remoteEP.ToHost(), request.Header.From.FromURI.User);
                 }
             }
+            // 心跳兜底：服务重启后设备可能几十分钟才重新 REGISTER，这里保证状态/控制接口可用
+            EnsureNodeMonitor(keepAlive.DeviceID, remoteEP);
             //if (!_subscribe)
             //{
             //    DeviceCatalogSubscribe(remoteEP, request.Header.From.FromURI.User);
@@ -939,6 +992,14 @@ namespace GB28181.Servers.SIPMessages
                 OnSIPServiceChange(remoteEP.ToHost(), ServiceStatus.Wait);
                 return;
             }
+            try
+            {
+                DeviceCommRegistry.RecordOutbound(remoteEP.ToHost(), request.Method.ToString(), request.Body);
+            }
+            catch (Exception ex)
+            {
+                logger.Warn("DeviceCommRegistry.RecordOutbound: " + ex.Message);
+            }
             _transport.SendRequest(remoteEP, request);
         }
 
@@ -953,6 +1014,14 @@ namespace GB28181.Servers.SIPMessages
             {
                 OnSIPServiceChange(remoteEP.ToHost(), ServiceStatus.Wait);
                 return;
+            }
+            try
+            {
+                DeviceCommRegistry.RecordOutbound(remoteEP.ToHost(), request.Method.ToString(), request.Body);
+            }
+            catch (Exception ex)
+            {
+                logger.Warn("DeviceCommRegistry.RecordOutbound: " + ex.Message);
             }
             var transaction = _transport.CreateUASTransaction(request, remoteEP, LocalEP, null);
             transaction.TransactionStateChanged += Trans_TransactionStateChanged;
@@ -979,6 +1048,26 @@ namespace GB28181.Servers.SIPMessages
                 return conn.ConnectionAddress;
             }
             return null;
+        }
+
+        /// <summary>
+        /// 从 SDP 里取 SSRC：GB28181 用 y= 行（10 位十进制）。
+        /// 设备的 200 OK 里通常带这个值，流媒体服务器（ZLM）用它做流名。
+        /// </summary>
+        public uint GetSSRC(string sdpStr)
+        {
+            if (string.IsNullOrEmpty(sdpStr)) { return 0; }
+            foreach (var raw in sdpStr.Replace("\r", "").Split('\n'))
+            {
+                var line = raw.Trim();
+                if (!line.StartsWith("y=")) { continue; }
+                uint ssrc;
+                if (uint.TryParse(line.Substring(2).Trim(), out ssrc))
+                {
+                    return ssrc;
+                }
+            }
+            return 0;
         }
 
         /// <summary>
@@ -1142,6 +1231,16 @@ namespace GB28181.Servers.SIPMessages
                 if (response.Header.To.ToTag == null || response.Header.To.ToTag.Trim().Length == 0)
                 {
                     response.Header.To.ToTag = CallProperties.CreateNewTag();
+                }
+
+                // 本文件命名空间在 GB28181 下，`new SIPHeader(...)` 实际构造的是派生类 GB28181.SIPHeader，
+                // 它的 Vias/From/To 是独立字段；而 SIPResponse.Header 的静态类型是基类
+                // SIPSorcery.SIP.SIPHeader，发送时读基类成员 → 为空 → 响应被丢弃
+                // （设备收不到心跳 200 OK，EasyGBD 每 20 秒判注册失败并重注册）。
+                // 这里把派生字段同步到基类成员。
+                if (response.Header is GB28181.SIPHeader gbHeader)
+                {
+                    gbHeader.SyncToBaseHeader();
                 }
 
                 return response;

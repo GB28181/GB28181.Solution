@@ -49,6 +49,12 @@ namespace GB28181.Servers
         Task<Tuple<string, int, GB28181.SIPHeader, ProtocolType>> RealVideoReq(string gbid, int[] mediaPort, string receiveIP);
         Task<Tuple<string, int, GB28181.SIPHeader, ProtocolType>> BackVideoReq(string gbid, int[] mediaPort, string receiveIP, ulong beginTime, ulong endTime);
 
+        /// <summary>
+        /// 取最近一次点播时设备在 200 OK SDP 里回的 SSRC（y=）；没有则 0。
+        /// ZLM 用它的十六进制作为流名，控制台据此拼播放地址。
+        /// </summary>
+        uint GetSessionSsrc(string gbid);
+
         //Stop 
         bool Stop(string gbid, string sessionid);
 

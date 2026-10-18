@@ -17,6 +17,9 @@ namespace GB28181.Servers
         private static ILog logger = AppState.logger;
         private ISipMessageCore _sipCoreMessageService;
         private Dictionary<string, Catalog> _Catalogs = new Dictionary<string, Catalog>();
+        /// <summary>通道编码 → 最近一次点播设备回应的 SSRC（y=）</summary>
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<string, uint> _sessionSsrc =
+            new System.Collections.Concurrent.ConcurrentDictionary<string, uint>(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, Catalog> Catalogs => _Catalogs;
         private Queue<NotifyCatalog.Item> _NotifyCatalogItem = new Queue<NotifyCatalog.Item>();
         public Queue<NotifyCatalog.Item> NotifyCatalogItem => _NotifyCatalogItem;
@@ -214,7 +217,28 @@ namespace GB28181.Servers
             var ipaddress = _sipCoreMessageService.GetReceiveIP(taskResult.Item2.Body);
             var port = _sipCoreMessageService.GetReceivePort(taskResult.Item2.Body, SDPMediaTypesEnum.video);
             var header = taskResult.Item1.Header;
+            // 记住设备应答里的 SSRC（y=），供 StartLive 返回给控制台拼播放地址
+            try
+            {
+                uint ssrc = _sipCoreMessageService.GetSSRC(taskResult.Item2.Body);
+                if (ssrc > 0)
+                {
+                    _sessionSsrc[gbid] = ssrc;
+                }
+            }
+            catch (Exception ex)
+            {
+                logger.Warn("RealVideoReq 解析 SSRC 失败: " + ex.Message);
+            }
             return Tuple.Create(ipaddress, port, header, ProtocolType.Udp);
+        }
+
+        /// <summary>最近一次点播时设备回应的 SSRC（0 表示设备没在 SDP 里给 y=）</summary>
+        public uint GetSessionSsrc(string gbid)
+        {
+            if (string.IsNullOrEmpty(gbid)) { return 0; }
+            uint ssrc;
+            return _sessionSsrc.TryGetValue(gbid, out ssrc) ? ssrc : 0;
         }
         /// <summary>
         /// StartPlayback

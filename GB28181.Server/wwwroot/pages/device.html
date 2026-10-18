@@ -9,45 +9,48 @@
 
 <div class="toolbar">
     <div class="form-item">
-        <label>设备 / 平台编码</label>
-        <input type="text" id="deviceId" class="w-220" placeholder="如 42010000001180000184" />
+        <label>快速进入</label>
+        <input type="text" id="jumpId" class="w-220" placeholder="输入设备编码后回车" />
     </div>
-    <button class="btn btn-primary" id="btnQuery">查询目录</button>
-    <button class="btn btn-plain" id="btnSubscribe">订阅目录</button>
-    <button class="btn btn-plain" id="btnNotify">拉取目录通知</button>
-    <button class="btn btn-plain" id="btnState">查询状态</button>
+    <button class="btn btn-plain" id="btnJump">打开设备</button>
     <div class="grow"></div>
     <label class="text-secondary" style="font-size:13px;">
-        <input type="checkbox" id="autoPoll" /> 自动刷新状态
+        <input type="checkbox" id="autoRefresh" checked /> 自动刷新（3 秒）
     </label>
+    <button class="btn btn-primary" id="btnRefresh">刷新</button>
 </div>
 
-<div class="alert info" id="hintBox">
+<div class="alert info">
     <div>
-        GB28181 平台侧接口是<strong>按设备编码查询</strong>的：先填入设备（或下级平台）编码，再拉取它下面的通道目录。
-        目录返回后，可对任意通道直接发起<strong>实时预览</strong>或<strong>录像回放</strong>。
+        设备注册后会<strong>自动出现在下面的列表</strong>：以 REGISTER 与心跳为依据，最近 180 秒内有通讯即为在线。
+        点「进入」打开设备详情页（通道目录 / 实时预览 / 设备控制 / 与该设备的通讯日志）。<br />
+        列表数据保存在服务进程内存里，服务重启后需等设备下一次注册或心跳才会重新出现。
     </div>
 </div>
 
 <div class="stat-row">
     <div class="stat">
-        <div class="label">通道数量</div>
-        <div class="value" id="statCount">0</div>
+        <div class="label">设备总数</div>
+        <div class="value" id="statTotal">0</div>
     </div>
     <div class="stat">
-        <div class="label">在线通道</div>
+        <div class="label">在线</div>
         <div class="value ok" id="statOnline">0</div>
     </div>
     <div class="stat">
-        <div class="label">最近查询</div>
+        <div class="label">离线</div>
+        <div class="value" id="statOffline">0</div>
+    </div>
+    <div class="stat">
+        <div class="label">最近刷新</div>
         <div class="value" id="statTime" style="font-size:14px;">—</div>
     </div>
 </div>
 
 <div class="card">
     <div class="card-head">
-        <div class="card-title">通道目录</div>
-        <span class="pill brand" id="catalogDevice">未查询</span>
+        <div class="card-title">已注册设备</div>
+        <span class="pill brand" id="listHint">加载中…</span>
     </div>
     <div class="table-wrap">
         <table class="data">
@@ -55,74 +58,18 @@
             <tr>
                 <th class="nowrap">序号</th>
                 <th class="nowrap">设备编码</th>
-                <th>名称</th>
-                <th class="nowrap">厂商</th>
-                <th class="nowrap">型号</th>
                 <th class="nowrap">状态</th>
+                <th class="nowrap">最后心跳</th>
+                <th class="nowrap">最后注册</th>
+                <th class="nowrap">远端地址</th>
+                <th class="nowrap">通讯日志</th>
                 <th class="nowrap">操作</th>
             </tr>
             </thead>
             <tbody id="tbody">
-            <tr><td colspan="7" class="empty">尚未查询，请点击「查询目录」</td></tr>
+            <tr><td colspan="8" class="empty">加载中…</td></tr>
             </tbody>
         </table>
-    </div>
-</div>
-
-<div class="card">
-    <div class="card-head">
-        <div class="card-title">设备控制</div>
-        <span class="pill" id="ctlDevice">未选择设备</span>
-    </div>
-    <div class="card-body">
-        <div class="toolbar" style="margin-bottom:0;">
-            <div class="form-item">
-                <label>目标设备编码</label>
-                <input type="text" id="ctlDeviceId" class="w-220" placeholder="留空则用上方设备编码" />
-            </div>
-            <button class="btn btn-plain" id="btnInfo">设备信息</button>
-            <button class="btn btn-plain" id="btnGuardSet">布防</button>
-            <button class="btn btn-plain" id="btnGuardReset">撤防</button>
-            <button class="btn btn-plain" id="btnAlarmReset">报警复位</button>
-            <button class="btn btn-danger" id="btnReboot">重启设备</button>
-        </div>
-
-        <div class="toolbar" style="margin-bottom:0;">
-            <div class="form-item">
-                <label>配置类型</label>
-                <select id="cfgType" class="w-160">
-                    <option value="BasicParam">基本参数</option>
-                    <option value="VideoParamOpt">视频参数范围</option>
-                    <option value="SVACEncodeConfig">SVAC编码配置</option>
-                    <option value="SVACDecodeConfig">SVAC解码配置</option>
-                </select>
-            </div>
-            <button class="btn btn-plain" id="btnCfgQuery">配置查询</button>
-        </div>
-
-        <div class="toolbar" style="margin-bottom:0;">
-            <div class="form-item">
-                <label>设备名称</label>
-                <input type="text" id="cfgName" class="w-160" placeholder="可选" />
-            </div>
-            <div class="form-item">
-                <label>注册有效期(s)</label>
-                <input type="number" id="cfgExp" class="w-120" placeholder="3600" />
-            </div>
-            <div class="form-item">
-                <label>心跳周期(s)</label>
-                <input type="number" id="cfgHb" class="w-120" placeholder="60" />
-            </div>
-            <div class="form-item">
-                <label>心跳次数</label>
-                <input type="number" id="cfgHbCount" class="w-120" placeholder="3" />
-            </div>
-            <button class="btn btn-plain" id="btnCfgSet">配置下发</button>
-        </div>
-
-        <p class="text-secondary mt-12" style="font-size:12px;">
-            这些操作都要求设备处于<strong>已注册</strong>状态；「设备信息」「配置查询」的结果由设备异步上报，服务端最多等待 10 秒。
-        </p>
     </div>
 </div>
 
@@ -138,262 +85,101 @@
 <script>
     $(function () {
         var rows = [];
-        var pollTimer = null;
-        var cfg = window.APP_CONFIG || {};
-        var STATUS_TEXT = { 0: '在线', 1: '离线' };
+        var timer = null;
+        var loading = false;
 
-        /* 默认设备编码：优先地址栏参数，其次配置 */
-        $('#deviceId').val(GB.qs('deviceid') || cfg.defaultDeviceId || '');
-
-        function deviceId() { return $.trim($('#deviceId').val()); }
-
-        function requireDevice() {
-            var id = deviceId();
-            if (!id) { GB.toast('请先填写设备 / 平台编码'); $('#deviceId').focus(); return null; }
-            return id;
+        function openDevice(id) {
+            if (!id) { return; }
+            GB.nav('/pages/device-detail.html?deviceid=' + encodeURIComponent(id));
         }
 
-        /* ---------------- 目录渲染 ---------------- */
         function render() {
             var $tb = $('#tbody');
             if (!rows.length) {
-                $tb.html('<tr><td colspan="7" class="empty">该设备未返回任何通道</td></tr>');
+                $tb.html('<tr><td colspan="8" class="empty">暂无已注册设备（设备注册成功后会自动出现）</td></tr>');
             } else {
                 var html = '';
                 rows.forEach(function (it, i) {
-                    var id = GB.Api.field(it, ['deviceID', 'DeviceID'], '');
-                    var name = GB.Api.field(it, ['name', 'Name'], '');
-                    var maker = GB.Api.field(it, ['manufacturer', 'Manufacturer'], '');
-                    var model = GB.Api.field(it, ['model', 'Model'], '');
-                    var status = GB.Api.field(it, ['status', 'Status'], null);
-                    var stText = (status === null || status === undefined)
-                        ? '<span class="pill">未知</span>'
-                        : '<span class="pill ' + (Number(status) === 0 ? 'on' : 'off') + '">' +
-                        (STATUS_TEXT[Number(status)] || status) + '</span>';
-                    html += '<tr>' +
+                    var id = GB.Api.field(it, ['deviceId', 'device_id'], '');
+                    var online = GB.Api.field(it, ['online'], false) === true;
+                    var hb = GB.Api.field(it, ['lastKeepalive'], '');
+                    var reg = GB.Api.field(it, ['lastRegister'], '');
+                    var ep = GB.Api.field(it, ['remoteEp'], '');
+                    var logs = GB.Api.field(it, ['logCount'], 0);
+
+                    html += '<tr data-id="' + GB.esc(id) + '">' +
                         '<td class="nowrap">' + (i + 1) + '</td>' +
                         '<td class="mono nowrap">' + GB.esc(id) + '</td>' +
-                        '<td>' + GB.esc(name) + '</td>' +
-                        '<td class="nowrap">' + GB.esc(maker) + '</td>' +
-                        '<td class="nowrap">' + GB.esc(model) + '</td>' +
-                        '<td class="nowrap">' + stText + '</td>' +
+                        '<td class="nowrap"><span class="pill ' + (online ? 'on' : 'off') + '">' +
+                            (online ? '在线' : '离线') + '</span></td>' +
+                        '<td class="nowrap">' + GB.esc(hb || '—') + '</td>' +
+                        '<td class="nowrap">' + GB.esc(reg || '—') + '</td>' +
+                        '<td class="mono nowrap">' + GB.esc(ep || '—') + '</td>' +
+                        '<td class="nowrap">' + logs + '</td>' +
                         '<td class="actions">' +
-                        '<button class="btn btn-plain" data-act="live" data-id="' + GB.esc(id) + '">预览</button>' +
-                        '<button class="btn btn-plain" data-act="playback" data-id="' + GB.esc(id) + '">回放</button>' +
-                        '<button class="btn btn-plain" data-act="state" data-id="' + GB.esc(id) + '">状态</button>' +
-                        '<button class="btn btn-plain" data-act="info" data-id="' + GB.esc(id) + '">信息</button>' +
+                            '<button class="btn btn-primary" data-act="enter" data-id="' + GB.esc(id) + '">进入</button>' +
                         '</td></tr>';
                 });
                 $tb.html(html);
             }
-            $('#statCount').text(rows.length);
-            $('#statOnline').text(rows.filter(function (x) {
-                return Number(GB.Api.field(x, ['status', 'Status'], -1)) === 0;
-            }).length);
+
+            var online = rows.filter(function (x) {
+                return GB.Api.field(x, ['online'], false) === true;
+            }).length;
+            $('#statTotal').text(rows.length);
+            $('#statOnline').text(online);
+            $('#statOffline').text(rows.length - online);
             $('#statTime').text(new Date().toLocaleTimeString());
-            $('#catalogDevice').text(deviceId() || '未查询');
+            $('#listHint').text(rows.length ? ('共 ' + rows.length + ' 台') : '暂无设备');
         }
 
-        /* ---------------- 查询目录 ---------------- */
-        function query() {
-            var id = requireDevice();
-            if (!id) { return; }
-            var $btn = $('#btnQuery').prop('disabled', true).text('查询中…');
-            GB.log('#logBox', '调用 DeviceCatalogQuery，deviceid=' + id);
-
-            GB.Api.catalogQuery(id).done(function (reply) {
-                rows = GB.Api.catalogItems(reply);
-                GB.log('#logBox', '目录返回 ' + rows.length + ' 个通道', 'ok');
+        function load(silent) {
+            if (loading) { return; }
+            loading = true;
+            GB.Api.registeredDevices().done(function (reply) {
+                rows = GB.Api.field(reply, ['devices'], []) || [];
                 render();
-                if (!rows.length) { GB.toast('目录为空：设备可能未上报，或目录查询超时'); }
-            }).fail(function (xhr) {
-                rows = [];
-                render();
-                GB.log('#logBox', GB.fail(xhr, '目录查询失败'), 'err');
-            }).always(function () {
-                $btn.prop('disabled', false).text('查询目录');
-            });
-        }
-
-        /* ---------------- 订阅 / 通知 / 状态 ---------------- */
-        function subscribe() {
-            var id = requireDevice();
-            if (!id) { return; }
-            GB.log('#logBox', '调用 DeviceCatalogSubscribe，deviceid=' + id);
-            GB.Api.catalogSubscribe(id).done(function (reply) {
-                var msg = GB.Api.field(reply, ['message', 'Message'], 'OK');
-                GB.log('#logBox', '订阅结果：' + msg, 'ok');
-                GB.toast('目录订阅已发起');
-            }).fail(function (xhr) {
-                GB.log('#logBox', GB.fail(xhr, '订阅失败'), 'err');
-            });
-        }
-
-        function notify() {
-            GB.log('#logBox', '调用 DeviceCatalogNotify 拉取变更通知');
-            GB.Api.catalogNotify().done(function (reply) {
-                var item = GB.Api.field(reply, ['item', 'Item'], null);
-                if (!item) {
-                    GB.log('#logBox', '当前没有待处理的目录变更通知');
-                    GB.toast('暂无目录变更通知');
-                    return;
+                if (!silent) {
+                    GB.log('#logBox', '已刷新：' + rows.length + ' 台设备', 'ok');
                 }
-                var id = GB.Api.field(item, ['deviceID', 'DeviceID'], '');
-                var name = GB.Api.field(item, ['name', 'Name'], '');
-                GB.log('#logBox', '收到变更通知：' + name + ' (' + id + ')', 'ok');
-                GB.toast('收到一条目录变更通知');
             }).fail(function (xhr) {
-                GB.log('#logBox', GB.fail(xhr, '拉取通知失败'), 'err');
+                if (!silent) {
+                    GB.log('#logBox', GB.fail(xhr, '读取设备列表失败'), 'err');
+                }
+            }).always(function () {
+                loading = false;
             });
         }
 
-        function queryState(id) {
-            var target = id || requireDevice();
-            if (!target) { return; }
-            GB.log('#logBox', '调用 DeviceStateQuery，deviceid=' + target);
-            GB.Api.deviceState(target).done(function (reply) {
-                var st = GB.Api.field(reply, ['deviceStatus', 'DeviceStatus'], null);
-                var online = GB.Api.field(st, ['online', 'Online'], '');
-                var status = GB.Api.field(st, ['status', 'Status'], '');
-                GB.log('#logBox', '设备状态：Online=' + online + '，Status=' + status, 'ok');
-                GB.toast('状态：' + (status || online || '未知'));
-            }).fail(function (xhr) {
-                GB.log('#logBox', GB.fail(xhr, '状态查询失败'), 'err');
-            });
-        }
-
-        /* 自动刷新：对目录中每个通道查一次状态 */
-        function pollStates() {
-            if (!rows.length) { return; }
-            var ids = rows.map(function (x) { return GB.Api.field(x, ['deviceID', 'DeviceID'], ''); });
-            ids.forEach(function (id) { if (id) { queryState(id); } });
-        }
-
-        /* ---------------- 设备控制（信息 / 重启 / 布防撤防 / 报警复位 / 配置） ---------------- */
-        function targetDevice() {
-            var id = $.trim($('#ctlDeviceId').val()) || deviceId();
-            if (!id) { GB.toast('请填写目标设备编码'); $('#ctlDeviceId').focus(); return ''; }
-            $('#ctlDevice').text(id);
-            return id;
-        }
-
-        /** 统一处理 {success, message} 形式的响应 */
-        function handleOpReply(tag, reply) {
-            var success = GB.Api.field(reply, ['success', 'Success'], null);
-            var msg = GB.Api.field(reply, ['message', 'Message'], 'OK');
-            if (success === false) {
-                GB.log('#logBox', tag + '失败：' + msg, 'err');
-                GB.toast(tag + '失败：' + msg);
-                return false;
+        function setupTimer() {
+            if (timer) { clearInterval(timer); timer = null; }
+            if ($('#autoRefresh').is(':checked')) {
+                timer = setInterval(function () { load(true); }, 3000);
             }
-            GB.log('#logBox', tag + '成功：' + msg, 'ok');
-            GB.toast(tag + '成功');
-            return true;
         }
 
-        function showDeviceInfo(id) {
-            var gbid = id || targetDevice();
-            if (!gbid) { return; }
-            var $btn = $('#btnInfo').prop('disabled', true).text('查询中…');
-            GB.log('#logBox', 'DeviceInfoQuery deviceid=' + gbid + '（最多等待 10 秒）');
-            GB.Api.deviceInfo(gbid).done(function (reply) {
-                if (!handleOpReply('设备信息查询 ', reply)) { return; }
-                var info = GB.Api.field(reply, ['deviceInfo', 'DeviceInfo'], {}) || {};
-                GB.log('#logBox', '名称：' + GB.Api.field(info, ['deviceName', 'DeviceName'], '—') +
-                    '，厂商：' + GB.Api.field(info, ['manufacturer', 'Manufacturer'], '—') +
-                    '，型号：' + GB.Api.field(info, ['model', 'Model'], '—') +
-                    '，固件：' + GB.Api.field(info, ['firmware', 'Firmware'], '—') +
-                    '，通道数：' + GB.Api.field(info, ['channel', 'Channel'], '—'));
-            }).fail(function (xhr) {
-                GB.log('#logBox', GB.fail(xhr, '设备信息查询失败'), 'err');
-            }).always(function () { $btn.prop('disabled', false).text('设备信息'); });
+        $('#tbody').on('click', 'button[data-act="enter"]', function (e) {
+            e.stopPropagation();
+            openDevice($(this).data('id'));
+        });
+        $('#tbody').on('click', 'tr[data-id]', function () {
+            openDevice($(this).data('id'));
+        });
+
+        $('#btnRefresh').on('click', function () { load(false); });
+        $('#autoRefresh').on('change', setupTimer);
+
+        function jump() {
+            var id = $.trim($('#jumpId').val());
+            if (!id) { GB.toast('请输入设备编码'); $('#jumpId').focus(); return; }
+            openDevice(id);
         }
+        $('#btnJump').on('click', jump);
+        $('#jumpId').on('keydown', function (e) { if (e.keyCode === 13) { jump(); } });
 
-        function runOp(tag, call) {
-            var gbid = targetDevice();
-            if (!gbid) { return; }
-            GB.log('#logBox', tag + ' deviceid=' + gbid);
-            call(gbid).done(function (reply) { handleOpReply(tag + ' ', reply); })
-                .fail(function (xhr) { GB.log('#logBox', GB.fail(xhr, tag + '失败'), 'err'); });
-        }
-
-        /** 配置查询结果（JSON 文本）可能较长，日志里截断展示 */
-        function truncate(s, max) {
-            s = String(s || '');
-            return s.length > max ? s.slice(0, max) + '…' : s;
-        }
-
-        /* ---------------- 事件绑定 ---------------- */
-        $('#btnQuery').on('click', query);
-        $('#btnSubscribe').on('click', subscribe);
-        $('#btnNotify').on('click', notify);
-        $('#btnState').on('click', function () { queryState(); });
-
-        /* 设备控制 */
-        $('#btnInfo').on('click', function () { showDeviceInfo(); });
-        $('#btnReboot').on('click', function () { runOp('重启设备', function (id) { return GB.Api.reboot(id); }); });
-        $('#btnGuardSet').on('click', function () { runOp('布防', function (id) { return GB.Api.guardSet(id); }); });
-        $('#btnGuardReset').on('click', function () { runOp('撤防', function (id) { return GB.Api.guardReset(id); }); });
-        $('#btnAlarmReset').on('click', function () { runOp('报警复位', function (id) { return GB.Api.alarmReset(id); }); });
-
-        $('#btnCfgQuery').on('click', function () {
-            var gbid = targetDevice();
-            if (!gbid) { return; }
-            var type = $('#cfgType').val();
-            var $btn = $(this).prop('disabled', true).text('查询中…');
-            GB.log('#logBox', 'DeviceConfigQuery deviceid=' + gbid + '，type=' + type + '（最多等待 10 秒）');
-            GB.Api.configQuery(gbid, type).done(function (reply) {
-                if (!handleOpReply('配置查询 ', reply)) { return; }
-                var json = GB.Api.field(reply, ['configJson', 'ConfigJson'], '');
-                GB.log('#logBox', '配置内容：' + truncate(json, 800));
-            }).fail(function (xhr) {
-                GB.log('#logBox', GB.fail(xhr, '配置查询失败'), 'err');
-            }).always(function () { $btn.prop('disabled', false).text('配置查询'); });
-        });
-
-        $('#btnCfgSet').on('click', function () {
-            var gbid = targetDevice();
-            if (!gbid) { return; }
-            var o = {
-                devName: $.trim($('#cfgName').val()),
-                expiration: parseInt($('#cfgExp').val(), 10) || 0,
-                heartBeatInterval: parseInt($('#cfgHb').val(), 10) || 0,
-                heartBeatCount: parseInt($('#cfgHbCount').val(), 10) || 0
-            };
-            if (!o.devName && !o.expiration && !o.heartBeatInterval && !o.heartBeatCount) {
-                GB.toast('请至少填写一项配置内容');
-                return;
-            }
-            GB.log('#logBox', 'DeviceConfigSet deviceid=' + gbid + '，参数 ' + JSON.stringify(o));
-            GB.Api.configSet(gbid, o)
-                .done(function (reply) { handleOpReply('配置下发 ', reply); })
-                .fail(function (xhr) { GB.log('#logBox', GB.fail(xhr, '配置下发失败'), 'err'); });
-        });
-        $('#deviceId').on('keydown', function (e) { if (e.keyCode === 13) { query(); } });
-
-        $('#tbody').on('click', 'button[data-act]', function () {
-            var act = $(this).data('act');
-            var id = $(this).data('id');
-            if (act === 'live') { GB.nav('/pages/live.html?deviceid=' + encodeURIComponent(id)); }
-            else if (act === 'playback') { GB.nav('/pages/playback.html?deviceid=' + encodeURIComponent(id)); }
-            else if (act === 'state') { queryState(id); }
-            else if (act === 'info') { $('#ctlDeviceId').val(id); showDeviceInfo(id); }
-        });
-
-        $('#autoPoll').on('change', function () {
-            if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
-            if (this.checked) {
-                var sec = Math.max(5, Math.round((cfg.pollIntervalMs || 10000) / 1000));
-                pollTimer = setInterval(pollStates, sec * 1000);
-                GB.log('#logBox', '已开启状态自动刷新，间隔 ' + sec + ' 秒');
-                pollStates();
-            } else {
-                GB.log('#logBox', '已关闭状态自动刷新');
-            }
-        });
-
-        /* 首屏：若配置了默认设备则自动查询一次 */
-        if (deviceId()) { query(); }
+        GB.log('#logBox', '读取已注册设备列表…');
+        load(true);
+        setupTimer();
     });
 </script>
 </body>

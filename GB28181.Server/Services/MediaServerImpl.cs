@@ -145,6 +145,91 @@ namespace GB28181.Service.Protos.MediaServer
         }
 
         /// <summary>
+        /// <para>接口：<c>MediaServer/ListStreams</c> —— 列出当前服务器上的媒体流（REST: POST /v1/MediaServer/ListStreams）</para>
+        /// <para>作用：设备的流名由设备自己决定（ZLM 是 SSRC 十六进制），控制台无法预知；
+        /// 这里向当前 ZLMediaKit 查一次 getMediaList，页面据此生成可播放地址。</para>
+        /// <para>入参：无。</para>
+        /// <para>返回：MediaStreamListReply；非 ZLM 类型时 success=false 并说明原因。</para>
+        /// </summary>
+        public override Task<MediaStreamListReply> ListStreams(MediaServerEmpty request, ServerCallContext context)
+        {
+            var reply = new MediaStreamListReply();
+            ServerConfig cfg;
+            lock (_lock)
+            {
+                var store = LoadStore();
+                cfg = store.Servers.FirstOrDefault(x => x.Id == store.ActiveId)
+                      ?? store.Servers.FirstOrDefault();
+            }
+            if (cfg == null)
+            {
+                reply.Message = "未配置流媒体服务器";
+                return Task.FromResult(reply);
+            }
+
+            reply.Type = (cfg.Type ?? "custom").ToLowerInvariant();
+            if (reply.Type != "zlm")
+            {
+                reply.Message = "当前流媒体服务器类型为 " + reply.Type + "，暂不支持列出媒体流（仅 ZLMediaKit）";
+                return Task.FromResult(reply);
+            }
+
+            try
+            {
+                string url = cfg.ApiBase + "/index/api/getMediaList?secret=" + Uri.EscapeDataString(cfg.Secret ?? "");
+                var jo = JObject.Parse(_http.GetStringAsync(url).GetAwaiter().GetResult());
+                int code = (int?)jo["code"] ?? -1;
+                if (code != 0)
+                {
+                    reply.Message = "ZLMediaKit 返回 code=" + code;
+                    return Task.FromResult(reply);
+                }
+
+                var arr = jo["data"] as JArray ?? new JArray();
+                var dedup = new Dictionary<string, MediaStreamItem>(StringComparer.OrdinalIgnoreCase);
+                foreach (var t in arr)
+                {
+                    // ZLM 的轨道信息在 tracks[] 里：codec_type=0 是视频；同一路流会按 schema 重复多条
+                    var video = (t["tracks"] as JArray ?? new JArray())
+                        .OfType<JObject>()
+                        .FirstOrDefault(x => (int?)x["codec_type"] == 0);
+
+                    var item = new MediaStreamItem
+                    {
+                        App = (string)t["app"] ?? "",
+                        Stream = (string)t["stream"] ?? "",
+                        Codec = video == null ? "" : ((string)video["codec_id_name"] ?? ""),
+                        Width = video == null ? 0 : ((int?)video["width"] ?? 0),
+                        Height = video == null ? 0 : ((int?)video["height"] ?? 0),
+                        AliveSeconds = (int?)t["aliveSecond"] ?? 0,
+                        CreateStamp = (long?)t["createStamp"] ?? 0
+                    };
+                    if (string.IsNullOrEmpty(item.Stream)) { continue; }
+                    string key = item.App + "/" + item.Stream;
+                    // getMediaList 同一路流可能出现多条（不同协议），保留创建时间最新的一条
+                    MediaStreamItem old;
+                    if (!dedup.TryGetValue(key, out old) || old.CreateStamp < item.CreateStamp)
+                    {
+                        dedup[key] = item;
+                    }
+                }
+
+                foreach (var item in dedup.Values.OrderByDescending(x => x.CreateStamp))
+                {
+                    reply.Streams.Add(item);
+                }
+                reply.Success = true;
+                reply.Message = "OK（" + reply.Streams.Count + " 条）";
+            }
+            catch (Exception ex)
+            {
+                logger.Warn("ListStreams: " + ex.Message);
+                reply.Message = "查询失败：" + ex.Message;
+            }
+            return Task.FromResult(reply);
+        }
+
+        /// <summary>
         /// <para>接口：<c>MediaServer/ProbeMediaServer</c> —— 探测单台服务器状态（REST: POST /v1/MediaServer/ProbeMediaServer）</para>
         /// <para>作用：按类型调用该服务器的 HTTP API 取运行信息（zlm: /index/api/getMediaList?secret=…；srs: /api/v1/versions；
         /// 其它类型走通用连通性探测），返回在线状态、版本、流数、客户端数与耗时。</para>

@@ -1,0 +1,78 @@
+{
+  "//": "燕子摄像头/NVR 模拟器 —— 默认配置。可被命令行参数覆盖。",
+
+  "platform": {
+    "host": "127.0.0.1",
+    "port": 5061,
+    "id": "34020000002000000001"
+  },
+
+  "localIp": "127.0.0.1",
+
+  "//encoding": "与平台配置里的 MsgEncode 保持一致；平台默认 GB2312，发 UTF-8 会显示成乱码",
+  "encoding": "gb2312",
+
+  "//allowSourceChange": "默认 false：只认配置的平台地址（避免同机多个模拟器互相带偏）；平台经 NAT/代理换端口时设为 true",
+  "allowSourceChange": false,
+
+  "registerIntervalSeconds": 60,
+  "expiresSeconds": 3600,
+  "keepaliveIntervalSeconds": 5,
+
+  "media": {
+    "ip": "127.0.0.1",
+    "port": 9000,
+    "rtpPayloadType": 96
+  },
+
+  "//stream": "psFile 留空则只跑信令；填入 MPEG-PS 文件后，收到 INVITE 就按码率循环发流",
+  "stream": {
+    "enabled": true,
+    "psFile": "",
+    "durationSeconds": 3
+  },
+
+  "//tsPush": "可选：把 MPEG-TS 裸流以 UDP 推给 SRS 的 stream_caster(mpegts_over_udp) 收流口",
+  "tsPush": {
+    "enabled": false,
+    "host": "",
+    "port": 0,
+    "file": "",
+    "durationSeconds": 3
+  },
+
+  "//alarm": "autoIntervalSeconds > 0 时按该周期自动上报报警；0 表示只在键盘按 a 时上报",
+  "alarm": {
+    "autoIntervalSeconds": 0
+  },
+
+  "devices": [
+    {
+      "deviceId": "34020000001320000001",
+      "name": "燕子模拟摄像机一",
+      "localPort": 5062,
+      "ssrc": "0100000001",
+      "address": "测试安装地址",
+      "manufacturer": "SwallowSim",
+      "model": "SW-SIM-IPC",
+      "firmware": "2.0.0",
+      "channels": [
+        { "id": "34020000001320000001", "name": "通道一" }
+      ]
+    },
+    {
+      "deviceId": "34020000001320000002",
+      "name": "燕子模拟 NVR",
+      "localPort": 5063,
+      "ssrc": "0100000002",
+      "address": "测试安装地址",
+      "manufacturer": "SwallowSim",
+      "model": "SW-SIM-NVR",
+      "firmware": "2.0.0",
+      "channels": [
+        { "id": "34020000001320000011", "name": "NVR 通道一" },
+        { "id": "34020000001320000012", "name": "NVR 通道二" }
+      ]
+    }
+  ]
+}

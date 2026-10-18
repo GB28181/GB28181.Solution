@@ -106,6 +106,28 @@ service DeviceFeature {
       body: "*"
     };
   }
+
+  // 接口：DeviceFeature/GetRegisteredDevices —— 已注册设备列表
+  // 作用：返回当前已在平台注册（REGISTER/心跳可见）的设备，控制台「设备管理」用它做设备列表。
+  // 说明：数据来自 SIP 层内存注册表，服务重启后清空；未再上报设备的会因心跳超时变成离线。
+// 已注册设备列表
+  rpc GetRegisteredDevices (RegisteredDevicesRequest) returns (RegisteredDevicesReply) {
+    option (google.api.http) = {
+      post: "/v1/DeviceFeature/GetRegisteredDevices"
+      body: "*"
+    };
+  }
+
+  // 接口：DeviceFeature/DeviceCommLog —— 某台设备的通讯日志
+  // 作用：返回平台与该设备之间最近的 SIP 通讯记录（注册/心跳/目录/点播指令等），新的在前。
+  // 入参：deviceid 设备编码；limit 最多返回条数（默认 100，上限 300）。
+// 设备通讯日志
+  rpc DeviceCommLog (DeviceCommLogRequest) returns (DeviceCommLogReply) {
+    option (google.api.http) = {
+      post: "/v1/DeviceFeature/DeviceCommLog"
+      body: "*"
+    };
+  }
 }
 
 // The request message.
@@ -206,4 +228,44 @@ message DeviceConfigSetRequest {
   int32 expiration = 3;
   int32 heart_beat_interval = 4;
   int32 heart_beat_count = 5;
+}
+
+// 已注册设备列表请求（空）
+message RegisteredDevicesRequest {
+}
+
+// 已注册设备
+message RegisteredDeviceItem {
+  string device_id = 1;        // 设备编码
+  string remote_ep = 2;        // 远端地址 ip:port（注册/心跳来源）
+  bool online = 3;             // 是否在线（心跳/消息在 180 秒内）
+  string last_register = 4;    // 最后注册时间
+  string last_keepalive = 5;   // 最后心跳时间
+  string last_message = 6;     // 最后一条非心跳消息时间
+  int32 log_count = 7;         // 内存里保留的通讯日志条数
+}
+
+message RegisteredDevicesReply {
+  repeated RegisteredDeviceItem devices = 1;
+  int32 total = 2;
+}
+
+// 设备通讯日志请求
+message DeviceCommLogRequest {
+  string deviceid = 1;
+  int32 limit = 2;             // 最多返回条数，默认 100，上限 300
+}
+
+// 一条通讯日志
+message DeviceCommLogItem {
+  string time = 1;             // yyyy-MM-dd HH:mm:ss
+  string direction = 2;        // IN=设备→平台，OUT=平台→设备
+  string method = 3;           // REGISTER / MESSAGE / INVITE / BYE …
+  string cmd_type = 4;         // Keepalive / Catalog / DeviceStatus …
+  string summary = 5;          // 可读摘要
+}
+
+message DeviceCommLogReply {
+  repeated DeviceCommLogItem items = 1;
+  int32 total = 2;
 }

@@ -100,6 +100,8 @@ namespace GB28181.Service.Protos.Video
                     Ipaddr = reqeustProcessResult.Result.Item1,
                     Port = reqeustProcessResult.Result.Item2,
                     Hdr = GetHeaderBySipHeader(reqeustProcessResult.Result.Item3),
+                    // 设备 200 OK 里如果回了 y=SSRC，控制台可直接用它拼 ZLM 播放地址
+                    Ssrc = _sipServiceDirector.GetSessionSsrc(request.Gbid),
                     Status = new Status()
                     {
                         Code = 200,
