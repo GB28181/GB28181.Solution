@@ -190,7 +190,10 @@
         $('#deviceId').val(GB.qs('deviceid') || cfg.defaultDeviceId || '');
         if (cfg.media) {
             $('#mediaIp').val(cfg.media.ipaddr || '');
-            $('#mediaPort').val(cfg.media.port || '');
+            var follow = cfg.media.followConsoleHost !== false;
+            $('#mediaPort').val(follow
+                ? (GB.mapPort(cfg.media.port, (cfg.wanPorts || {}).media) || '')
+                : (cfg.media.port || ''));
         }
 
         function setState(text, cls) {
@@ -528,6 +531,9 @@
          * 若当前使用 ZLMediaKit，则用它的收流地址/端口与 API 地址覆盖本地配置，
          * 点播时就会把流导向该服务器，并用它做 WebRTC 播放。
          * 其它类型（如 SRS）不接收本平台的 UDP PS/RTP 流，这里只提示，不覆盖收流地址。
+         *
+         * 播放地址与收流地址（媒体地址）都按当前访问地址生成：
+         * 用 IP / 域名 / 反向代理打开控制台时，不会再用配置里旧的 192.168.x.x。
          */
         function applyActiveMediaServer(ms) {
             if (!ms) { return false; }
@@ -540,11 +546,19 @@
             var rtpPort = GB.Api.field(ms, ['rtpPort'], 0);
 
             if (type === 'zlm') {
-                if (mediaIp) { $('#mediaIp').val(mediaIp); }
-                if (rtpPort) { $('#mediaPort').val(rtpPort); }
-                if (apiBase) { GB_ZLM.base = apiBase; }
+                /* 同机部署：收流/播放地址跟随当前访问地址并做内外网端口映射；
+                 * 流媒体单独部署在其它主机：使用清单里配置的地址与端口 */
+                var follow = !(cfg.media && cfg.media.followConsoleHost === false);
+                $('#mediaIp').val(follow ? GB.host() : (mediaIp || GB.host()));
+                if (rtpPort) { $('#mediaPort').val(follow ? GB.mapPort(rtpPort, (cfg.wanPorts || {}).media) : rtpPort); }
+                if (apiBase) {
+                    GB_ZLM.base = (cfg.zlm && cfg.zlm.followConsoleHost === false)
+                        ? apiBase.replace(/\/+$/, '')
+                        : GB.followHostPort(apiBase, (cfg.wanPorts || {}).zlm).replace(/\/+$/, '');
+                }
                 if (app) { GB_ZLM.app = app; }
-                GB.log('#logBox', '当前流媒体服务器：' + name + '（' + apiBase + '），已同步收流地址与播放地址', 'ok');
+                GB.log('#logBox', '当前流媒体服务器：' + name + '（' + GB_ZLM.base + '），收流地址 '
+                    + $('#mediaIp').val() + ':' + ($('#mediaPort').val() || rtpPort), 'ok');
                 return true;
             }
             GB.log('#logBox', '当前流媒体服务器：' + name + '（' + type
@@ -582,8 +596,14 @@
             var ms = ACTIVE_MS || {};
             var type = String(GB.Api.field(ms, ['type'], 'zlm')).toLowerCase();
             var app = GB.Api.field(ms, ['app'], '') || (type === 'zlm' ? 'rtp' : 'live');
-            var apiBase = String(GB.Api.field(ms, ['apiBase'], GB_ZLM.base || '')).replace(/\/+$/, '');
-            var playBase = String(GB.Api.field(ms, ['playBase'], '') || apiBase).replace(/\/+$/, '');
+            /* 播放基址与 API 基址是给浏览器用的：主机名跟随当前访问地址，
+             * 外网访问时端口换成穿透映射端口，避免仍指向内网 9000/8037 */
+            var wan = cfg.wanPorts || {};
+            var follow = !(cfg.zlm && cfg.zlm.followConsoleHost === false);
+            var rawApi = String(GB.Api.field(ms, ['apiBase'], GB_ZLM.base || '')).replace(/\/+$/, '');
+            var rawPlay = String(GB.Api.field(ms, ['playBase'], '') || rawApi).replace(/\/+$/, '');
+            var apiBase = follow ? GB.followHostPort(rawApi, wan.zlm) : rawApi;
+            var playBase = follow ? GB.followHostPort(rawPlay, wan.zlm) : rawPlay;
             var name = derivedStreamName();
             var urls = [];
             if (type === 'zlm') {

@@ -258,8 +258,10 @@
             var id = gbid();
             if (!id) { GB.toast('请填写设备编码'); return; }
 
+            var follow = !(cfg.media && cfg.media.followConsoleHost === false);
             var ip = (cfg.media && cfg.media.ipaddr) || '';
-            var port = (cfg.media && cfg.media.port) || 0;
+            var port = follow ? GB.mapPort((cfg.media && cfg.media.port) || 0, (cfg.wanPorts || {}).media)
+                              : ((cfg.media && cfg.media.port) || 0);
             if (!ip || !port) { GB.toast('请先在 config/appsettings.js 配置 media.ipaddr / port'); return; }
 
             GB.log('#logBox', '调用 StartPlayback：' + id + '，' + begin + ' ~ ' + end);
@@ -349,8 +351,10 @@
             var id = gbid();
             if (!id) { GB.toast('请填写设备编码'); return; }
 
+            var follow = !(cfg.media && cfg.media.followConsoleHost === false);
             var ip = (cfg.media && cfg.media.ipaddr) || '';
-            var port = (cfg.media && cfg.media.port) || 0;
+            var port = follow ? GB.mapPort((cfg.media && cfg.media.port) || 0, (cfg.wanPorts || {}).media)
+                              : ((cfg.media && cfg.media.port) || 0);
             if (!ip || !port) { GB.toast('请先在 config/appsettings.js 配置 media.ipaddr / port'); return; }
 
             GB.log('#logBox', '调用 StartDownload：' + id + '，' + begin + ' ~ ' + end);

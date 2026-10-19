@@ -179,10 +179,19 @@ dotnet run --project GB28181.Solution/GB28181.Server/GB28181.Server.csproj</code
         </div>
 
         <div class="block" id="deploy-test">
-          <h3 class="block-title">2.2 部署到测试环境（Docker）</h3>
-          <pre><code># 仓库根目录执行；默认部署到 root@192.168.197.31
+          <h3 class="block-title">2.2 部署到测试环境（Docker，平台与模拟器分开部署）</h3>
+          <pre><code># 1) 平台（仅 GB28181.Server）
 powershell -NoProfile -ExecutionPolicy Bypass -File GB28181.WebAdmin\deploy\deploy.ps1
-# 可选参数：-Target root@192.168.197.31 -RemoteDir /opt/gb28181-test -HttpPort 60500</code></pre>
+
+# 2) 模拟设备（测试用，可单独一台主机）
+powershell -NoProfile -ExecutionPolicy Bypass -File GB28181.WebAdmin\deploy\deploy-simulator.ps1 `
+  -PlatformHost 192.168.197.31 -MediaIp 192.168.197.31 -LocalIp 192.168.197.31</code></pre>
+
+          <p>
+            平台与模拟器是两个独立的 compose 工程，互不依赖：
+            <code>gb28181test</code>（<code>/opt/gb28181-test</code>）与
+            <code>gb28181sim</code>（<code>/opt/gb28181-simulator</code>）。
+          </p>
 
           <div class="table-wrap">
             <table class="data">
@@ -191,18 +200,19 @@ powershell -NoProfile -ExecutionPolicy Bypass -File GB28181.WebAdmin\deploy\depl
               </thead>
               <tbody>
                 <tr><th>控制台 / 接口</th><td><code>http://192.168.197.31:60500/</code>（<strong>同源</strong>，没有 nginx 与 <code>/api/gb</code> 代理）</td></tr>
-                <tr><th>远端目录</th><td><code>/opt/gb28181-test</code>（只在该目录内操作，compose 项目名 <code>gb28181test</code>）</td></tr>
-                <tr><th>附带</th><td>GB28181 设备模拟器（用于开箱验证目录 / 预览链路）</td></tr>
+                <tr><th>平台容器</th><td><code>gb28181-test-server</code>（工程 <code>gb28181test</code>）</td></tr>
+                <tr><th>模拟器容器</th><td><code>gb28181-sim-simulator</code>（工程 <code>gb28181sim</code>，仅测试用）</td></tr>
               </tbody>
             </table>
           </div>
         </div>
 
         <div class="block" id="deploy-media">
-          <h3 class="block-title">2.3 流媒体服务器（能不能看到画面的前提）</h3>
+          <h3 class="block-title">2.3 流媒体服务器（第三方组件，平台只维护配置）</h3>
           <p>
             设备把 PS/RTP 流发到「媒体 IP:端口」，由流媒体服务器收流并转出 WebRTC / FLV / HLS 给浏览器。
-            平台默认按 <strong>ZLMediaKit</strong> 配置。
+            流媒体服务器由现场自行选择与部署（如 ZLMediaKit、SRS），<strong>不在平台部署包内</strong>，
+            平台只保存其接入配置并按配置下发/生成播放地址。
           </p>
           <ul>
             <li>服务端配置文件：<code>GB28181.Server/Config/mediaServers.json</code>（首次运行自动生成 <code>zlm-local</code> 与 <code>srs-local</code> 两条默认配置）；</li>
