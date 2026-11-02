@@ -11,7 +11,7 @@ using GB28181.Logger4Net;
 
 namespace GB28181.BuiltInMedia
 {
-    /// <summary>一路内置媒体流：负责 PS 解复用、帧组装、缓存关键帧并分发给 WebRTC 会话。</summary>
+    /// <summary>一路内置媒体流：负责 PS 解复用、帧组装、缓存关键帧并分发给 WebRTC/FLV/HLS 会话，同时落盘录像。</summary>
     internal sealed class BuiltInStream
     {
         private readonly object _sync = new object();
@@ -20,24 +20,36 @@ namespace GB28181.BuiltInMedia
         private readonly Dictionary<Guid, WebRtcPlaySession> _sessions = new Dictionary<Guid, WebRtcPlaySession>();
         private readonly Dictionary<Guid, HttpFlvSession> _flvSessions = new Dictionary<Guid, HttpFlvSession>();
         private readonly Dictionary<Guid, WebSocketFlvSession> _wsFlvSessions = new Dictionary<Guid, WebSocketFlvSession>();
+        private readonly ILog _log;
+        private readonly Func<string> _recordDirResolver;
         private HlsSession _hls;
+        private RecordSession _record;
 
         private readonly long _createTicks = Environment.TickCount64;
         private byte[] _lastKeyFrame;
+        private AudioChunk _lastAudio;
+        private volatile byte _audioFormat;
+        private bool _recordStarted;
+        private bool _recordClosed;
 
         public uint Ssrc { get; }
         public string Name { get; }
         public long CreateStamp { get; }
         public long LastRtpTicks;
 
-        public BuiltInStream(uint ssrc)
+        public BuiltInStream(uint ssrc, ILog log, Func<string> recordDirResolver)
         {
             Ssrc = ssrc;
+            _log = log;
+            _recordDirResolver = recordDirResolver;
             // ZLM 的流名就是 SSRC 的 8 位大写十六进制
             Name = ssrc.ToString("X8");
             CreateStamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             LastRtpTicks = _createTicks;
         }
+
+        /// <summary>是否检测到音频轨（FLV SoundFormat：7=G711A，8=G711U），0 表示无。</summary>
+        public byte AudioFormat => _audioFormat;
 
         public int AliveSeconds => (int)((Environment.TickCount64 - _createTicks) / 1000);
 
@@ -56,7 +68,22 @@ namespace GB28181.BuiltInMedia
         public void Feed(byte[] psPayload)
         {
             LastRtpTicks = Environment.TickCount64;
-            _demuxer.Feed(psPayload, es => _assembler.Feed(es, OnFrame));
+            // 收到 RTP 即开始录像（首关键帧到达后才会真正建文件）
+            if (!_recordStarted && !_recordClosed)
+            {
+                lock (_sync)
+                {
+                    if (!_recordStarted && !_recordClosed)
+                    {
+                        _recordStarted = true;
+                        _record = new RecordSession(this, _log, _recordDirResolver);
+                        _record.Start();
+                    }
+                }
+            }
+            _demuxer.Feed(psPayload,
+                es => _assembler.Feed(es, OnFrame),
+                OnAudioFrame);
         }
 
         /// <summary>最近解析到的 SPS/PPS（Annex-B，带起始码），FLV 解码配置需要。</summary>
@@ -72,6 +99,7 @@ namespace GB28181.BuiltInMedia
             HttpFlvSession[] flvSessions;
             WebSocketFlvSession[] wsFlvSessions;
             HlsSession hls;
+            RecordSession record;
             lock (_sync)
             {
                 if (isKeyFrame)
@@ -82,6 +110,7 @@ namespace GB28181.BuiltInMedia
                 flvSessions = _flvSessions.Values.ToArray();
                 wsFlvSessions = _wsFlvSessions.Values.ToArray();
                 hls = _hls;
+                record = _record;
             }
 
             foreach (var s in sessions)
@@ -90,15 +119,54 @@ namespace GB28181.BuiltInMedia
             }
             foreach (var s in flvSessions)
             {
-                s.Enqueue(frame);
+                s.EnqueueVideo(frame);
             }
             foreach (var s in wsFlvSessions)
             {
-                s.Enqueue(frame);
+                s.EnqueueVideo(frame);
             }
             if (hls != null)
             {
                 hls.Enqueue(frame);
+            }
+            if (record != null)
+            {
+                record.EnqueueVideo(frame);
+            }
+        }
+
+        /// <summary>PS 里解析出的一整段音频（G.711 PCM 原始）：缓存最近一块并分发给 FLV 会话。</summary>
+        private void OnAudioFrame(byte[] pcm, long pts, byte codec)
+        {
+            if (pcm == null || pcm.Length == 0)
+            {
+                return;
+            }
+
+            _audioFormat = codec;
+            var chunk = new AudioChunk(pcm, codec);
+            HttpFlvSession[] flvSessions;
+            WebSocketFlvSession[] wsFlvSessions;
+            RecordSession record;
+            lock (_sync)
+            {
+                _lastAudio = chunk;
+                flvSessions = _flvSessions.Values.ToArray();
+                wsFlvSessions = _wsFlvSessions.Values.ToArray();
+                record = _record;
+            }
+
+            foreach (var s in flvSessions)
+            {
+                s.EnqueueAudio(pcm, codec);
+            }
+            foreach (var s in wsFlvSessions)
+            {
+                s.EnqueueAudio(pcm, codec);
+            }
+            if (record != null)
+            {
+                record.EnqueueAudio(pcm, codec);
             }
         }
 
@@ -107,6 +175,15 @@ namespace GB28181.BuiltInMedia
             lock (_sync)
             {
                 return _lastKeyFrame;
+            }
+        }
+
+        /// <summary>最近一帧音频（供新观看者开播即有声），无音频时返回 null。</summary>
+        public AudioChunk GetLastAudioChunk()
+        {
+            lock (_sync)
+            {
+                return _lastAudio;
             }
         }
 
@@ -201,16 +278,21 @@ namespace GB28181.BuiltInMedia
             HttpFlvSession[] flvSessions;
             WebSocketFlvSession[] wsFlvSessions;
             HlsSession hls;
+            RecordSession record;
             lock (_sync)
             {
                 sessions = _sessions.Values.ToArray();
                 flvSessions = _flvSessions.Values.ToArray();
                 wsFlvSessions = _wsFlvSessions.Values.ToArray();
                 hls = _hls;
+                record = _record;
                 _sessions.Clear();
                 _flvSessions.Clear();
                 _wsFlvSessions.Clear();
                 _hls = null;
+                _record = null;
+                _recordStarted = false;
+                _recordClosed = true;
             }
             foreach (var s in sessions)
             {
@@ -225,6 +307,7 @@ namespace GB28181.BuiltInMedia
                 s.Dispose();
             }
             hls?.Dispose();
+            record?.Dispose();
         }
     }
 
@@ -234,9 +317,26 @@ namespace GB28181.BuiltInMedia
         private readonly ConcurrentDictionary<string, BuiltInStream> _streams =
             new ConcurrentDictionary<string, BuiltInStream>(StringComparer.OrdinalIgnoreCase);
 
+        private ILog _log;
+        private Func<string> _recordDirResolver;
+
+        /// <summary>配置录像目录（由服务启动时注入；目录缺省时取 AppContext.BaseDirectory/recordings）。</summary>
+        public void Configure(ILog log, Func<string> recordDirResolver)
+        {
+            _log = log;
+            _recordDirResolver = recordDirResolver;
+        }
+
         public BuiltInStream GetOrCreate(uint ssrc)
         {
-            return _streams.GetOrAdd(ssrc.ToString("X8"), _ => new BuiltInStream(ssrc));
+            var log = _log;
+            var resolver = _recordDirResolver;
+            if (log == null)
+            {
+                log = Logger4Net.LogManager.GetLogger("RpcServer");
+            }
+            return _streams.GetOrAdd(ssrc.ToString("X8"),
+                _ => new BuiltInStream(ssrc, log, resolver));
         }
 
         public BuiltInStream Find(string streamName)

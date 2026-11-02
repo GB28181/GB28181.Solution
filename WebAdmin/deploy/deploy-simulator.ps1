@@ -97,9 +97,8 @@ $out
 
 Step "5/6" "generate PS/TS samples + remove legacy simulator"
 $psCmd = "cd $RemoteDir; mkdir -p media; " +
-         "if [ ! -s media/sample.ps ]; then " +
-         "ffmpeg -y -f lavfi -i testsrc=size=640x480:rate=25 -t 3 -c:v libx264 -preset veryfast -pix_fmt yuv420p -b:v 512k -f mpeg media/sample.ps >/tmp/ff.log 2>&1 && echo PS_GENERATED || (echo PS_FAILED; tail -5 /tmp/ff.log); " +
-         "else echo PS_EXISTS; fi; " +
+         "ffmpeg -y -f lavfi -i testsrc=size=640x480:rate=25 -f lavfi -i sine=frequency=1000:sample_rate=44100 -t 3 " +
+         "-c:v libx264 -preset veryfast -pix_fmt yuv420p -b:v 512k -c:a mp2 -b:a 128k -f mpeg media/sample.ps >/tmp/ff.log 2>&1 && echo PS_GENERATED || (echo PS_FAILED; tail -5 /tmp/ff.log); " +
          "if [ ! -s media/sample.ts ]; then " +
          "ffmpeg -y -f lavfi -i testsrc=size=640x480:rate=25 -t 3 -c:v libx264 -preset veryfast -pix_fmt yuv420p -b:v 512k -f mpegts media/sample.ts >/tmp/ffts.log 2>&1 && echo TS_GENERATED || (echo TS_FAILED; tail -5 /tmp/ffts.log); " +
          "else echo TS_EXISTS; fi; " +

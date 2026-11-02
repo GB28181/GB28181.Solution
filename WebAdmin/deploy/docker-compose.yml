@@ -43,6 +43,8 @@ services:
       - ./logs/server:/app/Logs
       # 运行期状态：点播会话对话信息（重启后据此向设备补发 BYE，释放设备侧占用的并发路数）
       - ./state:/app/state
+      # 录像落盘（内置流媒体 RecordDir=recordings 时写到该卷，容器重建不丢录像）
+      - ./recordings:/app/recordings
 
   gb28181-web:
     container_name: gb28181-test-web

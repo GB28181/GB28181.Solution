@@ -334,41 +334,66 @@ namespace GB28181.BuiltInMedia
     }
 
     /// <summary>
-    /// 最小 MPEG-TS 封装：PAT + PMT(stream_type=0x1B H.264) + 视频 PES。
+    /// 最小 MPEG-TS 封装：PAT + PMT（H.264 + 可选 G.711 音频）+ 视频/音频 PES。
     /// 每个切片开头写一次 PAT/PMT，播放器按切片独立加载即可解出 H.264。
+    /// audioFormat 为 FLV SoundFormat 编码（7=G711A，8=G711U），null 表示纯视频流。
     /// </summary>
     internal sealed class MpegTsMuxer
     {
         private const int PidPmt = 0x1000;
         private const int PidVideo = 0x0100;
+        private const int PidAudio = 0x0101;
 
+        private readonly byte _audioFormat;
+        private readonly bool _hasAudio;
+
+        private int _ccPmtPid;
         private int _ccPmt;
         private int _ccVideo;
-        private long _lastPts90;
+        private int _ccAudio;
+        private long _lastVideoPts90;
+        private long _lastAudioPts90;
+
+        public MpegTsMuxer(byte? audioFormat = null)
+        {
+            _audioFormat = audioFormat ?? 0;
+            _hasAudio = _audioFormat == PsVideoDemuxer.CodecG711A
+                        || _audioFormat == PsVideoDemuxer.CodecG711U
+                        || _audioFormat == PsVideoDemuxer.CodecMp2;
+        }
 
         public void WritePatPmt(Stream output)
         {
             var pat = BuildPat();
             var pmt = BuildPmt();
-            WritePacket(output, 0, ref _ccPmtPid, true, pat, 0, pat.Length, null);
-            WritePacket(output, PidPmt, ref _ccPmt, true, pmt, 0, pmt.Length, null);
+            // PUSI=1 的 PSI 包首字节必须是 pointer_field（0 表示 section 紧跟其后）；
+            // 否则 ffprobe 等解析器会把 section 首字节当 pointer_field 读取，
+            // 只有以 0x00 开头的 PAT 碰巧能解析，以 0x02 开头的 PMT 会解析失败。
+            WritePatPmtPacket(output, 0, ref _ccPmtPid, pat);
+            WritePatPmtPacket(output, PidPmt, ref _ccPmt, pmt);
         }
 
-        // PAT 使用独立连续计数器（PID 0）
-        private int _ccPmtPid;
+        private void WritePatPmtPacket(Stream output, int pid, ref int cc, byte[] section)
+        {
+            // pointer_field(1) + section，包内剩余空间用 adaptation field 填充
+            var buf = new byte[1 + section.Length];
+            buf[0] = 0x00;                      // pointer_field = 0
+            Buffer.BlockCopy(section, 0, buf, 1, section.Length);
+            WritePacket(output, pid, ref cc, true, buf, 0, buf.Length, null);
+        }
 
         public void WriteFrame(Stream output, byte[] annexB, long pts90)
         {
-            if (pts90 - _lastPts90 < 1800)
+            if (pts90 - _lastVideoPts90 < 1800)
             {
                 // 相邻帧至少间隔 20ms（1/50 时间基的一帧）：摄像头/模拟器在
                 // RTP 批处理时会把多帧挤到同一毫秒，直接写会导致 MPEG-TS 里
                 // DTS 重复，ffmpeg/播放器报 non monotonically increasing
-                pts90 = _lastPts90 + 1800;
+                pts90 = _lastVideoPts90 + 1800;
             }
-            _lastPts90 = pts90;
+            _lastVideoPts90 = pts90;
 
-            var pes = BuildPes(annexB, pts90);
+            var pes = BuildVideoPes(annexB, pts90);
             int offset = 0;
             bool first = true;
             while (offset < pes.Length)
@@ -376,6 +401,31 @@ namespace GB28181.BuiltInMedia
                 int capacity = first ? 176 : 184;   // 首包带 PCR（adaptation field 7 字节）
                 int count = Math.Min(capacity, pes.Length - offset);
                 WritePacket(output, PidVideo, ref _ccVideo, first, pes, offset, count, first ? pts90 : (long?)null);
+                offset += count;
+                first = false;
+            }
+        }
+
+        public void WriteAudioFrame(Stream output, byte[] pcm, long pts90)
+        {
+            if (!_hasAudio || pcm == null || pcm.Length == 0)
+            {
+                return;
+            }
+            if (pts90 - _lastAudioPts90 < 1800)
+            {
+                pts90 = _lastAudioPts90 + 1800;
+            }
+            _lastAudioPts90 = pts90;
+
+            var pes = BuildAudioPes(pcm, pts90);
+            int offset = 0;
+            bool first = true;
+            while (offset < pes.Length)
+            {
+                int capacity = first ? 184 : 184;
+                int count = Math.Min(capacity, pes.Length - offset);
+                WritePacket(output, PidAudio, ref _ccAudio, first, pes, offset, count, null);
                 offset += count;
                 first = false;
             }
@@ -400,31 +450,46 @@ namespace GB28181.BuiltInMedia
             return section;
         }
 
-        private static byte[] BuildPmt()
+        private byte[] BuildPmt()
         {
-            var section = new byte[21];
-            section[0] = 0x02;              // table_id = PMT
-            section[1] = 0xB0;
-            section[2] = 0x12;              // section_length = 18
-            section[3] = 0x00;              // program_number = 1
-            section[4] = 0x01;
-            section[5] = 0xC1;
-            section[6] = 0x00;
-            section[7] = 0x00;
-            section[8] = 0xE0 | (PidVideo >> 8); // PCR_PID = 视频 PID，reserved 111
-            section[9] = (byte)(PidVideo & 0xFF);
-            section[10] = 0xF0;             // program_info_length = 0，reserved 1111
-            section[11] = 0x00;
-            section[12] = 0x1B;             // stream_type = H.264
-            section[13] = 0xE0 | (PidVideo >> 8);
-            section[14] = (byte)(PidVideo & 0xFF);
-            section[15] = 0xF0;             // ES_info_length = 0
-            section[16] = 0x00;
-            FillCrc32(section, 17);
+            int sectionLength = _hasAudio ? 18 + 5 : 18;
+            var section = new byte[12 + sectionLength];
+            int i = 0;
+            section[i++] = 0x02;              // table_id = PMT
+            section[i++] = 0xB0;
+            section[i++] = (byte)(sectionLength >> 8);
+            section[i++] = (byte)sectionLength;
+            section[i++] = 0x00;              // program_number = 1
+            section[i++] = 0x01;
+            section[i++] = 0xC1;
+            section[i++] = 0x00;
+            section[i++] = 0x00;
+            section[i++] = 0xE0 | (PidVideo >> 8); // PCR_PID = 视频 PID，reserved 111
+            section[i++] = (byte)(PidVideo & 0xFF);
+            section[i++] = 0xF0;             // program_info_length = 0，reserved 1111
+            section[i++] = 0x00;
+            // 视频流
+            section[i++] = 0x1B;             // stream_type = H.264
+            section[i++] = 0xE0 | (PidVideo >> 8);
+            section[i++] = (byte)(PidVideo & 0xFF);
+            section[i++] = 0xF0;             // ES_info_length = 0
+            section[i++] = 0x00;
+            if (_hasAudio)
+            {
+                // 音频流：0x03=MP2/MP3，0x81=G711A，0x83=G711U
+                byte streamType = _audioFormat == PsVideoDemuxer.CodecMp2 ? (byte)0x03
+                    : _audioFormat == PsVideoDemuxer.CodecG711A ? (byte)0x81 : (byte)0x83;
+                section[i++] = streamType;
+                section[i++] = 0xE0 | (PidAudio >> 8);
+                section[i++] = (byte)(PidAudio & 0xFF);
+                section[i++] = 0xF0;         // ES_info_length = 0
+                section[i++] = 0x00;
+            }
+            FillCrc32(section, i);
             return section;
         }
 
-        private static byte[] BuildPes(byte[] annexB, long pts90)
+        private static byte[] BuildVideoPes(byte[] annexB, long pts90)
         {
             var pes = new byte[19 + annexB.Length];
             pes[0] = 0x00;
@@ -439,6 +504,27 @@ namespace GB28181.BuiltInMedia
             WriteTimestamp(pes, 9, 0x03, pts90);   // PTS
             WriteTimestamp(pes, 14, 0x01, pts90);  // DTS（无 B 帧，与 PTS 相同）
             Buffer.BlockCopy(annexB, 0, pes, 19, annexB.Length);
+            return pes;
+        }
+
+        private static byte[] BuildAudioPes(byte[] pcm, long pts90)
+        {
+            // G.711 无 DTS 概念，只带 PTS；PES_packet_length 填真实长度。
+            // 长度语义：PES_packet_length 之后的所有字节数 = flags(1) + flags2(1)
+            // + header_data_length(1) + PTS(5) + ES 载荷。
+            var pes = new byte[14 + pcm.Length];
+            pes[0] = 0x00;
+            pes[1] = 0x00;
+            pes[2] = 0x01;
+            pes[3] = 0xC0;                  // stream_id = 音频
+            int len = 8 + pcm.Length;
+            pes[4] = (byte)(len >> 8);
+            pes[5] = (byte)len;
+            pes[6] = 0x80;                  // '10' + 无 alignment
+            pes[7] = 0x80;                  // PTS only
+            pes[8] = 0x05;                  // PES header 数据长度
+            WriteTimestamp(pes, 9, 0x02, pts90);
+            Buffer.BlockCopy(pcm, 0, pes, 14, pcm.Length);
             return pes;
         }
 

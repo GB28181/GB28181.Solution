@@ -22,7 +22,7 @@ namespace GB28181.BuiltInMedia
             _pps = pps;
         }
 
-        /// <summary>FLV 头：版本 1，仅视频标记 0x01，数据偏移 9，然后 PreviousTagSize0。</summary>
+        /// <summary>FLV 头：版本 1，标记音频+视频 0x05，数据偏移 9，然后 PreviousTagSize0。</summary>
         public static byte[] BuildHeader()
         {
             var header = new byte[13];
@@ -30,7 +30,7 @@ namespace GB28181.BuiltInMedia
             header[1] = (byte)'L';
             header[2] = (byte)'V';
             header[3] = 0x01;
-            header[4] = 0x01;
+            header[4] = 0x05;
             header[5] = 0;
             header[6] = 0;
             header[7] = 0;
@@ -171,6 +171,66 @@ namespace GB28181.BuiltInMedia
             Buffer.BlockCopy(pps, 0, body, pos + 3, pps.Length);
 
             return BuildVideoTag(body);
+        }
+
+        /// <summary>
+        /// 把一段音频打成 FLV audio tag。codec 为 FLV SoundFormat：
+        /// 7=G711A，8=G711U（8kHz mono PCM 原始），2=MP2/MP3（帧数据）。
+        /// </summary>
+        public byte[] BuildAudioTag(byte codec, byte[] pcm)
+        {
+            if (pcm == null || pcm.Length == 0)
+            {
+                return null;
+            }
+
+            uint timestamp = (uint)(Environment.TickCount64 - _startTicks);
+            if (timestamp <= _lastTimestamp)
+            {
+                timestamp = _lastTimestamp + 1;
+            }
+            _lastTimestamp = timestamp;
+
+            var body = new byte[(codec == PsVideoDemuxer.CodecMp2 ? 2 : 1) + pcm.Length];
+            if (codec == PsVideoDemuxer.CodecMp2)
+            {
+                // MP2/MP3：SoundFormat=2(MP3)，SoundRate=3(44kHz)，SoundSize=1(16bit)，SoundType=1(立体声) = 0x2F
+                body[0] = 0x2F;
+                body[1] = 0x00;                  // AAC 才需要扩展标志，MP3 填 0
+            }
+            else
+            {
+                // G.711：FLV 无 8kHz 档位，SoundRate 用 44kHz 是业界惯例；8bit 单声道
+                body[0] = (byte)(((codec & 0x0F) << 4) | 0x30);
+            }
+            Buffer.BlockCopy(pcm, 0, body, body.Length - pcm.Length, pcm.Length);
+            return BuildAudioTagCore(body, timestamp);
+        }
+
+        private byte[] BuildAudioTagCore(byte[] body, uint timestamp)
+        {
+            var tag = new byte[11 + body.Length + 4];
+            tag[0] = 8;                                  // TagType = audio
+            tag[1] = (byte)(body.Length >> 16);
+            tag[2] = (byte)(body.Length >> 8);
+            tag[3] = (byte)body.Length;
+            tag[4] = (byte)(timestamp >> 16);
+            tag[5] = (byte)(timestamp >> 8);
+            tag[6] = (byte)timestamp;
+            tag[7] = (byte)(timestamp >> 24);            // TimestampExtended
+            tag[8] = 0;
+            tag[9] = 0;
+            tag[10] = 0;                                 // StreamID
+            Buffer.BlockCopy(body, 0, tag, 11, body.Length);
+
+            int prevSizePos = 11 + body.Length;
+            int prevSize = 11 + body.Length;
+            tag[prevSizePos] = (byte)(prevSize >> 24);
+            tag[prevSizePos + 1] = (byte)(prevSize >> 16);
+            tag[prevSizePos + 2] = (byte)(prevSize >> 8);
+            tag[prevSizePos + 3] = (byte)prevSize;
+
+            return tag;
         }
 
         private byte[] BuildVideoTag(byte[] body)

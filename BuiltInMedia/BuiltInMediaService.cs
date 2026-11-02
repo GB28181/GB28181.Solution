@@ -63,6 +63,7 @@ namespace GB28181.BuiltInMedia
             public int RtpPort;
             public string MediaIp;
             public string Signature;
+            public string RecordDir;
         }
 
         private static BuiltInConfig ReadActiveBuiltIn()
@@ -109,6 +110,7 @@ namespace GB28181.BuiltInMedia
             }
 
             string mediaIp = ((string)server["MediaIp"] ?? string.Empty).Trim();
+            string recordDir = ((string)server["RecordDir"] ?? string.Empty).Trim();
             string signature = string.Join("|", httpPort, rtpPort, mediaIp, WebRtcMediaPort);
 
             return new BuiltInConfig
@@ -116,6 +118,7 @@ namespace GB28181.BuiltInMedia
                 HttpPort = httpPort,
                 RtpPort = rtpPort,
                 MediaIp = mediaIp,
+                RecordDir = recordDir,
                 Signature = signature
             };
         }
@@ -140,6 +143,8 @@ namespace GB28181.BuiltInMedia
             StopAll();
             try
             {
+                Registry.Configure(logger, () => cfg.RecordDir);
+
                 _rtp = new BuiltInRtpServer(Registry, logger);
                 _rtp.Start(cfg.RtpPort);
 
@@ -150,6 +155,7 @@ namespace GB28181.BuiltInMedia
                 logger.Info("内置流媒体已就绪：HTTP/信令 tcp/" + cfg.HttpPort
                             + "，RTP 收流 udp/" + cfg.RtpPort
                             + "，WebRTC 媒体 udp/" + WebRtcMediaPort
+                            + "，录像目录 " + (string.IsNullOrEmpty(cfg.RecordDir) ? "默认(应用目录/recordings)" : cfg.RecordDir)
                             + "，对外候选 IP " + (string.IsNullOrEmpty(cfg.MediaIp) ? "跟随访问地址" : cfg.MediaIp));
             }
             catch (Exception)

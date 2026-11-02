@@ -14,13 +14,13 @@ namespace GB28181.BuiltInMedia
     internal sealed class WebSocketFlvSession : IDisposable
     {
         private const int IdleTimeoutSeconds = 60;
-        private const int MaxQueuedFrames = 120;
+        private const int MaxQueuedFrames = 240;
 
         private readonly Guid _id = Guid.NewGuid();
         private readonly BuiltInStream _stream;
         private readonly Stream _output;
         private readonly ILog _log;
-        private readonly Channel<byte[]> _frames;
+        private readonly Channel<MediaFrame> _frames;
         private readonly CancellationTokenSource _cts = new CancellationTokenSource();
         private readonly FlvMuxer _muxer;
 
@@ -33,7 +33,7 @@ namespace GB28181.BuiltInMedia
             _stream = stream;
             _output = output;
             _log = log;
-            _frames = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(MaxQueuedFrames)
+            _frames = Channel.CreateBounded<MediaFrame>(new BoundedChannelOptions(MaxQueuedFrames)
             {
                 FullMode = BoundedChannelFullMode.DropOldest,
                 SingleWriter = false,
@@ -45,13 +45,22 @@ namespace GB28181.BuiltInMedia
             _muxer = new FlvMuxer(sps, pps);
         }
 
-        public void Enqueue(byte[] frame)
+        public void EnqueueVideo(byte[] frame)
         {
             if (Volatile.Read(ref _disposed) != 0 || frame == null)
             {
                 return;
             }
-            _frames.Writer.TryWrite(frame);
+            _frames.Writer.TryWrite(MediaFrame.Video(frame));
+        }
+
+        public void EnqueueAudio(byte[] pcm, byte codec)
+        {
+            if (Volatile.Read(ref _disposed) != 0 || pcm == null)
+            {
+                return;
+            }
+            _frames.Writer.TryWrite(MediaFrame.Audio(pcm, codec));
         }
 
         public async Task RunAsync(CancellationToken ct)
@@ -62,16 +71,25 @@ namespace GB28181.BuiltInMedia
                 {
                     await WriteBinaryAsync(FlvMuxer.BuildHeader(), linked.Token).ConfigureAwait(false);
 
-                    // 先补发最近关键帧，播放器无需等待下一个 GOP
+                    // 先补发最近关键帧与最近音频，播放器无需等待下一个 GOP
                     var keyFrame = _stream.GetLastKeyFrame();
                     if (keyFrame != null)
                     {
-                        await WriteFrameAsync(keyFrame, linked.Token).ConfigureAwait(false);
+                        await WriteVideoFrameAsync(keyFrame, linked.Token).ConfigureAwait(false);
+                    }
+                    var lastAudio = _stream.GetLastAudioChunk();
+                    if (lastAudio != null)
+                    {
+                        var tag = _muxer.BuildAudioTag(lastAudio.Codec, lastAudio.Data);
+                        if (tag != null)
+                        {
+                            await WriteBinaryAsync(tag, linked.Token).ConfigureAwait(false);
+                        }
                     }
 
                     while (!linked.IsCancellationRequested)
                     {
-                        byte[] frame;
+                        MediaFrame frame;
                         using (var readCts = CancellationTokenSource.CreateLinkedTokenSource(linked.Token))
                         {
                             readCts.CancelAfter(TimeSpan.FromSeconds(IdleTimeoutSeconds));
@@ -82,11 +100,23 @@ namespace GB28181.BuiltInMedia
                             catch (OperationCanceledException) when (!linked.IsCancellationRequested)
                             {
                                 _log.Info("内置流媒体：WS-FLV 会话 " + _id.ToString("N") + " "
-                                          + IdleTimeoutSeconds + " 秒没有视频帧，关闭");
+                                          + IdleTimeoutSeconds + " 秒没有数据，关闭");
                                 return;
                             }
                         }
-                        await WriteFrameAsync(frame, linked.Token).ConfigureAwait(false);
+
+                        if (frame.IsVideo)
+                        {
+                            await WriteVideoFrameAsync(frame.Data, linked.Token).ConfigureAwait(false);
+                        }
+                        else
+                        {
+                            var tag = _muxer.BuildAudioTag(frame.Codec, frame.Data);
+                            if (tag != null)
+                            {
+                                await WriteBinaryAsync(tag, linked.Token).ConfigureAwait(false);
+                            }
+                        }
                     }
                 }
                 catch (OperationCanceledException)
@@ -112,7 +142,7 @@ namespace GB28181.BuiltInMedia
             }
         }
 
-        private async Task WriteFrameAsync(byte[] annexB, CancellationToken ct)
+        private async Task WriteVideoFrameAsync(byte[] annexB, CancellationToken ct)
         {
             var tags = _muxer.BuildFrame(annexB);
             for (int i = 0; i < tags.Count; i++)

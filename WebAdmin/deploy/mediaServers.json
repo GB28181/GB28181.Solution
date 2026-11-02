@@ -9,10 +9,11 @@
       "Secret": "",
       "MediaIp": "192.168.197.31",
       "RtpPort": 9000,
+      "RecordDir": "recordings",
       "PlayBase": "http://192.168.197.31:8037",
       "App": "rtp",
       "Active": true,
-      "Remark": "平台内置：RTP 9000 收流 + PS→H264 + WebRTC 播放；端口与 ZLM 一致（HTTP 8037 / WebRTC 媒体 22805）"
+      "Remark": "平台内置：RTP 9000 收流 + PS→H264/G711 + WebRTC 播放 + 录像落盘(recordings)；端口与 ZLM 一致（HTTP 8037 / WebRTC 媒体 22805）"
     },
     {
       "Id": "zlm-local",
@@ -22,6 +23,7 @@
       "Secret": "2f8b1c4e9a6d47f0b3e5c8a1d7f24609",
       "MediaIp": "192.168.197.31",
       "RtpPort": 9000,
+      "RecordDir": "recordings",
       "PlayBase": "http://192.168.197.31:8037",
       "App": "rtp",
       "Active": false,

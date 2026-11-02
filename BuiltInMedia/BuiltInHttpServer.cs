@@ -261,6 +261,30 @@ namespace GB28181.BuiltInMedia
             var data = new JArray();
             foreach (var s in _registry.Snapshot())
             {
+                var tracks = new JArray();
+                tracks.Add(new JObject
+                {
+                    ["codec_type"] = 0,
+                    ["codec_id"] = 1,
+                    ["codec_id_name"] = "H264",
+                    ["width"] = 0,
+                    ["height"] = 0,
+                    ["ready"] = true
+                });
+                if (s.AudioFormat != 0)
+                {
+                    byte fmt = s.AudioFormat;
+                    tracks.Add(new JObject
+                    {
+                        ["codec_type"] = 1,
+                        ["codec_id"] = fmt == PsVideoDemuxer.CodecMp2 ? 2 : (fmt == 7 ? 7 : 8),
+                        ["codec_id_name"] = fmt == PsVideoDemuxer.CodecMp2 ? "MP2/MP3"
+                            : fmt == 7 ? "G711A" : "G711U",
+                        ["sample_rate"] = fmt == PsVideoDemuxer.CodecMp2 ? 44100 : 8000,
+                        ["channels"] = fmt == PsVideoDemuxer.CodecMp2 ? 2 : 1,
+                        ["ready"] = true
+                    });
+                }
                 data.Add(new JObject
                 {
                     ["app"] = "rtp",
@@ -270,15 +294,7 @@ namespace GB28181.BuiltInMedia
                     ["createStamp"] = s.CreateStamp,
                     ["totalReaderCount"] = s.ReaderCount,
                     ["readerCount"] = s.ReaderCount,
-                    ["tracks"] = new JArray(new JObject
-                    {
-                        ["codec_type"] = 0,
-                        ["codec_id"] = 1,
-                        ["codec_id_name"] = "H264",
-                        ["width"] = 0,
-                        ["height"] = 0,
-                        ["ready"] = true
-                    })
+                    ["tracks"] = tracks
                 });
             }
             return new JObject { ["code"] = 0, ["data"] = data }.ToString(Formatting.None);
