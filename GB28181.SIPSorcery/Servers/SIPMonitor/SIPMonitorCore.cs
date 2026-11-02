@@ -44,6 +44,8 @@ namespace GB28181.Servers.SIPMonitor
         private int[] _mediaPort;
         //  private SIPContactHeader _contact;
         private string _toTag;
+        /// <summary>按 Call-ID 记录各会话的 To-Tag，避免多路点播共用 _toTag 时发错 BYE</summary>
+        private ConcurrentDictionary<string, string> _toTags = new ConcurrentDictionary<string, string>();
         //  private SIPViaSet _via;
         private int _recordTotal = -1;
 
@@ -163,22 +165,47 @@ namespace GB28181.Servers.SIPMonitor
         //   public void AckRequest(string toTag, string ip, int port)
         public void AckRequest(SIPResponse response)
         {
+            if (response == null || response.Header == null)
+            {
+                logger.Warn("AckRequest: 收到空响应，忽略。DeviceId=" + DeviceId);
+                return;
+            }
+
+            // 同一设备可能同时有多路点播，必须按响应里的 Call-ID 找回对应的 INVITE，
+            // 不能依赖"最后一次请求"字段 _reqSession，否则并发时会给错误的对话发 ACK。
+            SIPRequest session = _reqSession;
+            if (!string.IsNullOrEmpty(response.Header.CallId)
+                && _syncRequestContext.TryGetValue(response.Header.CallId, out SIPRequest matchedSession))
+            {
+                session = matchedSession;
+            }
+            if (session == null)
+            {
+                logger.Warn("AckRequest: 找不到与该响应匹配的请求，忽略。DeviceId=" + DeviceId + ", CallId=" + response.Header.CallId);
+                return;
+            }
+
             SIPURI localUri = new SIPURI(_sipMsgCoreService.LocalSIPId, _sipMsgCoreService.LocalEP.ToHost(), "");
             SIPURI remoteUri = new SIPURI(DeviceId, RemoteEndPoint.ToHost(), "");
             SIPRequest ackReq = _sipTransport.GetRequest(SIPMethodsEnum.ACK, remoteUri);
-            SIPFromHeader from = _reqSession.Header.From;
-            SIPToHeader to = _reqSession.Header.To;
+            SIPFromHeader from = session.Header.From;
+            SIPToHeader to = session.Header.To;
             to.ToTag = response.Header.To.ToTag;
-            var header = new SIPHeader(from, to, _reqSession.Header.CSeq, _reqSession.Header.CallId)
+            var header = new SIPHeader(from, to, session.Header.CSeq, session.Header.CallId)
             {
                 CSeqMethod = SIPMethodsEnum.ACK,
-                Contact = _reqSession.Header.Contact,
-                Vias = _reqSession.Header.Vias,
+                Contact = session.Header.Contact,
+                // 会话表里存的请求可能没有保留 Via，回退到 GetRequest 生成的那条，避免 ACK 缺 Via 被设备丢弃
+                Vias = HasVias(session.Header.Vias) ? session.Header.Vias : ackReq.Header.Vias,
                 UserAgent = GBSIPConstants.SIP_USERAGENT_STRING,
                 Allow = null
             };
             ackReq.Header = header;
             _toTag = response.Header.To.ToTag;
+            if (!string.IsNullOrEmpty(response.Header.CallId))
+            {
+                _toTags[response.Header.CallId] = response.Header.To.ToTag;
+            }
 
             if (_syncRequestContext.ContainsKey(response.Header.CallId))
             {
@@ -229,50 +256,78 @@ namespace GB28181.Servers.SIPMonitor
             SIPURI localUri = new SIPURI(_sipMsgCoreService.LocalSIPId, _sipMsgCoreService.LocalEP.ToHost(), "");
             SIPURI remoteUri = new SIPURI(DeviceId, RemoteEndPoint.ToHost(), "");
             SIPFromHeader from = _reqSession.Header.From;
-            SIPToHeader to = _reqSession.Header.To; to.ToTag = _toTag;
+            SIPToHeader to = _reqSession.Header.To;
+            // 无参 BYE 也用该会话自己的 To-Tag，取不到再退回单字段 _toTag
+            to.ToTag = _toTags.TryGetValue(_reqSession.Header.CallId, out string noArgSessionToTag) ? noArgSessionToTag : _toTag;
             SIPRequest byeReq = _sipTransport.GetRequest(SIPMethodsEnum.BYE, remoteUri);
             SIPHeader header = new SIPHeader(from, to, _reqSession.Header.CSeq + 1, _reqSession.Header.CallId)
             {
                 CSeqMethod = SIPMethodsEnum.BYE,
-                Vias = _reqSession.Header.Vias,
+                // 同上：会话里存的 Via 可能已被清空，缺失时会让事务创建抛异常，BYE 根本发不出去
+                Vias = HasVias(_reqSession.Header.Vias) ? _reqSession.Header.Vias : byeReq.Header.Vias,
                 UserAgent = GBSIPConstants.SIP_USERAGENT_STRING,
                 Contact = _reqSession.Header.Contact
             };
             byeReq.Header = header;
             Stop();
-            _sipMsgCoreService.SendReliableRequest(RemoteEndPoint, byeReq);
+            // 无参 BYE 也要清理会话表，否则 _syncRequestContext / _toTags 只增不减
+            string callId = _reqSession.Header.CallId;
+            if (!string.IsNullOrEmpty(callId))
+            {
+                _syncRequestContext.TryRemove(callId, out _);
+                _toTags.TryRemove(callId, out _);
+            }
+            // BYE 用直发：可靠事务要求请求必须带 Via，会话表里的 Via 一旦缺失事务创建就会失败，
+            // 导致设备侧会话永远挂着、再次点播被拒；BYE 不需要重传，直发即可（与音频 BYE 一致）
+            _sipMsgCoreService.SendRequest(RemoteEndPoint, byeReq);
         }
-        public void ByeVideoReq(string sessionid)
+        public bool ByeVideoReq(string sessionid)
         {
             try
             {
-                if (!_syncRequestContext.Keys.Contains(sessionid)) return;
+                if (!_syncRequestContext.Keys.Contains(sessionid)) return false;
                 SIPRequest reqSession = _syncRequestContext[sessionid];
                 if (reqSession == null)
                 {
-                    return;
+                    return false;
                 }
                 SIPURI localUri = new SIPURI(_sipMsgCoreService.LocalSIPId, _sipMsgCoreService.LocalEP.ToHost(), "");
                 SIPURI remoteUri = new SIPURI(DeviceId, RemoteEndPoint.ToHost(), "");
                 SIPFromHeader from = reqSession.Header.From;
-                SIPToHeader to = reqSession.Header.To; to.ToTag = _toTag;
+                SIPToHeader to = reqSession.Header.To;
+                // 优先用该会话自己的 To-Tag，避免并发点播时串到其他对话
+                to.ToTag = _toTags.TryGetValue(sessionid, out string sessionToTag) ? sessionToTag : _toTag;
                 SIPRequest byeReq = _sipTransport.GetRequest(SIPMethodsEnum.BYE, remoteUri);
                 SIPHeader header = new SIPHeader(from, to, reqSession.Header.CSeq + 1, reqSession.Header.CallId)
                 {
                     CSeqMethod = SIPMethodsEnum.BYE,
-                    Vias = reqSession.Header.Vias,
+                    // 缺失 Via 会导致事务创建失败、BYE 发不出去，设备侧会话一直挂着（表现为再次点播被拒）
+                    Vias = HasVias(reqSession.Header.Vias) ? reqSession.Header.Vias : byeReq.Header.Vias,
                     UserAgent = GBSIPConstants.SIP_USERAGENT_STRING,
                     Contact = reqSession.Header.Contact
                 };
                 byeReq.Header = header;
                 Stop();
-                _sipMsgCoreService.SendReliableRequest(RemoteEndPoint, byeReq);
+                // 同无参 BYE：事务方式会对 Via 做校验，缺失时 BYE 直接发不出去，改为直发
+                _sipMsgCoreService.SendRequest(RemoteEndPoint, byeReq);
                 _syncRequestContext.TryRemove(sessionid, out reqSession);
+                _toTags.TryRemove(sessionid, out string _);
+                return true;
             }
             catch (Exception ex)
             {
                 logger.Error("ByeVideoReq: " + ex.Message);
+                return false;
             }
+        }
+
+        /// <summary>
+        /// 判断 Via 头是否可用。SIPSorcery 创建事务时要求请求带 Via，
+        /// 会话表里存下来的 SIP 请求可能已没有 Via，复制过去会让 BYE/ACK 发不出去。
+        /// </summary>
+        private static bool HasVias(SIPViaSet vias)
+        {
+            return vias != null && vias.Length > 0;
         }
 
         /// <summary>
@@ -812,6 +867,7 @@ namespace GB28181.Servers.SIPMonitor
                 this.Stop();
                 _sipMsgCoreService.SendRequest(RemoteEndPoint, byeReq);
                 _syncRequestContext.TryRemove(sessionid, out reqSession);
+                _toTags.TryRemove(sessionid, out string _);
                 return true;
             }
             catch (Exception ex)

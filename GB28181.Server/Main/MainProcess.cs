@@ -1,4 +1,4 @@
-﻿using System;
+﻿﻿using System;
 using System.Threading;
 using System.Threading.Tasks;
 using GB28181.Config;
@@ -48,6 +48,8 @@ namespace GB28181.Server.Main
         {
             _processingServiceToken.Cancel();
             _registryServiceToken.Cancel();
+            // 原实现漏了这项：设备状态上报线程不会随 Stop 退出
+            _deviceStatusReportToken.Cancel();
         }
 
         public void Run()
@@ -108,7 +110,7 @@ namespace GB28181.Server.Main
                 Task.Factory.StartNew(() => registry.ProcessRegisterRequest(), _registryServiceToken.Token);
 
                 //Device Status Report
-                Task.Factory.StartNew(() => messageCenter.DeviceStatusReport(), _deviceStatusReportToken.Token);
+                Task.Factory.StartNew(() => messageCenter.DeviceStatusReport(_deviceStatusReportToken.Token), _deviceStatusReportToken.Token);
             }
             catch (Exception exMsg)
             {

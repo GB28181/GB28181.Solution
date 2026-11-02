@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Text;
+using System.Threading;
 using GB28181.App;
 using GB28181.Logger4Net;
 using GB28181.Servers;
@@ -92,8 +94,13 @@ namespace GB28181.Server.Main
 
         public void OnDeviceStatusReceived(SIPEndPoint arg1, DeviceStatus arg2)
         {
-            DeviceStatuses.Remove(arg2.DeviceID);
-            DeviceStatuses.Add(arg2.DeviceID, arg2);
+            // 写入来自 SIP 回调线程，读取来自 DeviceStatusReport 的后台线程，
+            // Dictionary 非线程安全：两侧都锁同一个对象。
+            lock (DeviceStatuses)
+            {
+                DeviceStatuses.Remove(arg2.DeviceID);
+                DeviceStatuses.Add(arg2.DeviceID, arg2);
+            }
         }
 
         internal void OnKeepaliveReceived(SIPEndPoint remoteEP, KeepAlive keapalive, string devId)
@@ -296,16 +303,21 @@ namespace GB28181.Server.Main
         }
 
         /// <summary>
-        /// 设备状态上报
+        /// 设备状态上报（NATS 微服务体系用）。
+        /// 说明：控制台的在线判定走 DeviceCommRegistry，这里只服务于历史的外部消息总线；
+        /// 本方法现在可被 CancellationToken 打断，避免 Stop 后线程永久驻留。
         /// </summary>
-        internal void DeviceStatusReport()
+        internal void DeviceStatusReport(CancellationToken token)
         {
             //logger.Debug("DeviceStatusReport started.");
             // var pre = new TimeSpan(DateTime.Now.Ticks);
-            while (true)
+            while (!token.IsCancellationRequested)
             {
-                //report status every 8 seconds 
-                System.Threading.Thread.Sleep(8000);
+                //report status every 8 seconds（可被 Stop 打断）
+                if (token.WaitHandle.WaitOne(8000))
+                {
+                    break;
+                }
                 try
                 {
                     foreach (string deviceid in _sipCoreMessageService.NodeMonitorService.Keys)
@@ -320,24 +332,31 @@ namespace GB28181.Server.Main
                         };
                         #region waiting DeviceStatuses add in for 500 Milliseconds
                         _sipCoreMessageService.DeviceStateQuery(deviceid);
-                        TimeSpan t1 = new TimeSpan(DateTime.Now.Ticks);
+                        // 用 Stopwatch 计总时长：原实现用 TimeSpan.Milliseconds 只取毫秒分量，
+                        // 超过 1 秒后分量会回绕，判断不可靠。
+                        Stopwatch waitStatus = Stopwatch.StartNew();
                         while (true)
                         {
-                            System.Threading.Thread.Sleep(100);
-                            TimeSpan t2 = new TimeSpan(DateTime.Now.Ticks);
-                            if (DeviceStatuses.ContainsKey(deviceid))
+                            lock (DeviceStatuses)
                             {
-                                //on line
-                                stat.Status_ = DeviceStatuses[deviceid].Status.Equals("ON");
-                                //logger.Debug("Device status of [" + deviceid + "]: " + DeviceStatuses[deviceid].Status);
-                                DeviceStatuses.Remove(deviceid);
-                                break;
+                                if (DeviceStatuses.ContainsKey(deviceid))
+                                {
+                                    //on line
+                                    stat.Status_ = DeviceStatuses[deviceid].Status.Equals("ON");
+                                    //logger.Debug("Device status of [" + deviceid + "]: " + DeviceStatuses[deviceid].Status);
+                                    DeviceStatuses.Remove(deviceid);
+                                    break;
+                                }
                             }
-                            else if (t2.Subtract(t1).Duration().Milliseconds > 500)
+                            if (waitStatus.ElapsedMilliseconds > 500)
                             {
                                 //off line
                                 //logger.Debug("Device status of [" + deviceid + "]: OFF");
                                 break;
+                            }
+                            if (token.WaitHandle.WaitOne(100))
+                            {
+                                return;
                             }
                         }
                         #endregion

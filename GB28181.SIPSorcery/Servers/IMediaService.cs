@@ -1,4 +1,4 @@
-﻿using System;
+﻿﻿using System;
 using GB28181.Net;
 using SIPSorcery.SIP;
 
@@ -24,7 +24,8 @@ namespace GB28181.Servers
         /// 取消实时视频请求
         /// </summary>
         void ByeVideoReq();
-        void ByeVideoReq(string sessionid);
+        /// <summary>按 CallId 结束会话；会话不存在返回 false（调用方据此判断停止是否真的发生）</summary>
+        bool ByeVideoReq(string sessionid);
 
         /// <summary>
         /// 确认接收实时视频请求

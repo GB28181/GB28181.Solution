@@ -249,22 +249,24 @@ target.XXX(...);                              // 委托给设备代理
 # 本地运行与访问地址
 
 ```powershell
-# 仓库根目录
+# 仓库根目录：接口服务端（82）
 dotnet run --project GB28181.Solution/GB28181.Server/GB28181.Server.csproj
+
+# 另开终端：Web 控制台（60501，托管 web/ 并反代 /v1、/swagger）
+dotnet run --project GB28181.WebAdmin/GB28181.WebAdmin.csproj
 ```
 
 | 用途 | 本地地址 | 说明 |
 | --- | --- | --- |
-| **Web 控制台（后台首页）** | `http://localhost:82/` | 等价于 `/main.html`；入口 `index.html` 会自动跳转 |
-| 平台 REST 接口 | `http://localhost:82/v1/{Service}/{Method}` | 与控制台**同源**，无需反向代理 |
-| 接口文档（Swagger） | `http://localhost:82/swagger` | 可在线试调全部接口 |
-| 接口接入说明页 | `http://localhost:82/index.grpc-api.html` | 页面内链到 Swagger |
-| 系统说明 / 使用手册 | `http://localhost:82/wiki/index.html`、`http://localhost:82/wiki/manual.html` | 控制台「帮助文档」菜单 |
+| **Web 控制台（后台首页）** | `http://localhost:60501/` | 由 `GB28181.WebAdmin` 托管；入口 `index.html` 会自动跳转 |
+| 平台 REST 接口 | `http://localhost:60501/v1/{Service}/{Method}` | 由控制台同源反代到服务端 |
+| 接口文档（Swagger） | `http://localhost:60501/swagger` | 可在线试调全部接口 |
+| 接口接入说明页 | `http://localhost:60501/index.grpc-api.html` | 页面内链到 Swagger |
+| 系统说明 / 使用手册 | `http://localhost:60501/wiki/index.html`、`http://localhost:60501/wiki/manual.html` | 控制台「帮助文档」菜单 |
 | SIP 信令 | UDP **5061** | 设备注册 / 上报的目标端口，取自 `Config/gb28181.xml` 的 `LocalPort` |
-| HTTPS（备用） | `https://localhost:8080` | — |
+| 服务端直连（内部） | `http://127.0.0.1:82` | 只提供 REST/gRPC/Swagger，不托管页面 |
 
-> 端口取自 `GB28181.Server/appsettings.json` 的 `urls`（`https://localhost:8080;http://*:82`）。
-> 用 `dotnet run` 时若未加 `--no-launch-profile`，会套用 `Properties/launchSettings.json` 的 `GB28181.Server` profile，端口变为 `http://localhost:5000` / `https://localhost:5001`。
+> 控制台端口来自 `GB28181.WebAdmin/appsettings.json` 的 `Urls`；服务端端口来自 `GB28181.Server/appsettings.json` 的 `urls`。
 > 局域网访问把 `localhost` 换成本机 IP；**设备侧填写的 SIP 服务器地址必须是设备可达的 IP，不能填 `localhost`**。
 
 ---
@@ -295,7 +297,7 @@ dotnet run --project GB28181.Solution/GB28181.Server/GB28181.Server.csproj
 REST 调用（gRPC-HTTP 转码，Swagger 位于 `/swagger`）：
 
 ```bash
-curl -X POST http://localhost:82/v1/PtzControl/PtzDirect \
+curl -X POST http://localhost:60501/v1/PtzControl/PtzDirect \
   -H "Content-Type: application/json" \
   -d '{"xyz":{"X":0,"Y":4,"Z":0},"speed":3,"deviceid":"789782010013200025"}'
 ```

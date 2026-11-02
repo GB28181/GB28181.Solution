@@ -65,16 +65,26 @@ namespace GB28181.Service.Protos.MediaServer
                 {
                     SaveStore(new Store
                     {
-                        ActiveId = "zlm-local",
+                        // 默认使用内置流媒体：不依赖第三方也能收流并播放；
+                        // 内置与第三方共用 9000/8037/22805，故同一时间只能激活一台。
+                        ActiveId = "builtin-local",
                         Servers = new List<ServerConfig>
                         {
                             new ServerConfig
                             {
-                                Id = "zlm-local", Name = "ZLMediaKit（本机）", Type = "zlm",
-                                ApiBase = "http://127.0.0.1", Secret = "035c73f7-bb6b-4889-a715-d9eb2d1925cc",
+                                Id = "builtin-local", Name = "内置流媒体（本机）", Type = "builtin",
+                                ApiBase = "http://127.0.0.1:8037", Secret = "",
                                 MediaIp = "127.0.0.1", RtpPort = 9000,
-                                PlayBase = "http://127.0.0.1", App = "rtp", Active = true,
-                                Remark = "GB28181 收流（UDP PS/RTP）+ WebRTC/FLV/HLS 播放"
+                                PlayBase = "http://127.0.0.1:8037", App = "rtp", Active = true,
+                                Remark = "平台内置：RTP 9000 收流 + PS→H264 + WebRTC 播放；端口与 ZLM 一致（HTTP 8037 / WebRTC 媒体 22805）"
+                            },
+                            new ServerConfig
+                            {
+                                Id = "zlm-local", Name = "ZLMediaKit（本机）", Type = "zlm",
+                                ApiBase = "http://127.0.0.1:8037", Secret = "035c73f7-bb6b-4889-a715-d9eb2d1925cc",
+                                MediaIp = "127.0.0.1", RtpPort = 9000,
+                                PlayBase = "http://127.0.0.1:8037", App = "rtp", Active = false,
+                                Remark = "第三方：GB28181 收流（UDP PS/RTP）+ WebRTC/FLV/HLS 播放（与内置流媒体端口互斥）"
                             },
                             new ServerConfig
                             {
@@ -168,9 +178,9 @@ namespace GB28181.Service.Protos.MediaServer
             }
 
             reply.Type = (cfg.Type ?? "custom").ToLowerInvariant();
-            if (reply.Type != "zlm")
+            if (reply.Type != "zlm" && reply.Type != "builtin")
             {
-                reply.Message = "当前流媒体服务器类型为 " + reply.Type + "，暂不支持列出媒体流（仅 ZLMediaKit）";
+                reply.Message = "当前流媒体服务器类型为 " + reply.Type + "，暂不支持列出媒体流（仅 ZLMediaKit / 内置流媒体）";
                 return Task.FromResult(reply);
             }
 
@@ -477,6 +487,14 @@ namespace GB28181.Service.Protos.MediaServer
                 {
                     case "zlm":
                         ProbeZlm(s, item);
+                        break;
+                    case "builtin":
+                        // 内置流媒体与 ZLM 的 getMediaList 返回同形结构
+                        ProbeZlm(s, item);
+                        if (item.Online)
+                        {
+                            item.Message = "在线（内置流媒体）";
+                        }
                         break;
                     case "srs":
                         ProbeSrs(s, item);

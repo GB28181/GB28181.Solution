@@ -1,0 +1,202 @@
+using System;
+using System.IO;
+using Microsoft.Data.Sqlite;
+
+namespace GB28181.Server.Data
+{
+    /// <summary>
+    /// 平台业务库（SQLite：Config/gb28181.db）。
+    ///
+    /// 与流媒体探查计划库（Config/schedule.db）分开存放：那个库由探查任务独占，
+    /// 这个库存设备/通道/注册记录，服务重启后控制台仍能看到历史。
+    /// 迁移用 schema_version 表记录已应用的版本，保证同一份建表 SQL 不会重复执行。
+    /// </summary>
+    internal static class GbDatabase
+    {
+        /// <summary>当前 schema 版本，新增表/字段时 +1 并追加一段迁移 SQL</summary>
+        internal const int SchemaVersion = 3;
+
+        private static readonly object _lock = new object();
+        private static bool _created;
+
+        internal static string DbPath
+        {
+            get { return Path.Combine(AppContext.BaseDirectory, "Config", "gb28181.db"); }
+        }
+
+        internal static string ConnStr
+        {
+            get { return "Data Source=" + DbPath; }
+        }
+
+        /// <summary>建库 + 迁移；进程内只执行一次（多线程调用时串行等待第一次完成）</summary>
+        internal static void Ensure()
+        {
+            if (_created) { return; }
+            lock (_lock)
+            {
+                if (_created) { return; }
+
+                string dir = Path.GetDirectoryName(DbPath);
+                if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
+                {
+                    Directory.CreateDirectory(dir);
+                }
+
+                using (SqliteConnection conn = new SqliteConnection(ConnStr))
+                {
+                    conn.Open();
+                    using (SqliteCommand cmd = conn.CreateCommand())
+                    {
+                        cmd.CommandText = @"
+CREATE TABLE IF NOT EXISTS schema_version (
+  version    INTEGER PRIMARY KEY,
+  applied_at TEXT NOT NULL
+);";
+                        cmd.ExecuteNonQuery();
+                    }
+
+                    int current = CurrentVersion(conn);
+                    if (current < 1)
+                    {
+                        ApplyMigration(conn, 1, V1);
+                    }
+                    if (current < 2)
+                    {
+                        ApplyMigration(conn, 2, V2);
+                    }
+                    if (current < 3)
+                    {
+                        ApplyMigration(conn, 3, V3);
+                    }
+                    // 后续版本在这里继续 if (current < 4) ApplyMigration(conn, 4, V4);
+                }
+
+                _created = true;
+            }
+        }
+
+        /// <summary>打开一个已建库的连接，调用方负责 Dispose</summary>
+        internal static SqliteConnection Open()
+        {
+            Ensure();
+            SqliteConnection conn = new SqliteConnection(ConnStr);
+            conn.Open();
+            return conn;
+        }
+
+        private static int CurrentVersion(SqliteConnection conn)
+        {
+            using (SqliteCommand cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = "SELECT COALESCE(MAX(version), 0) FROM schema_version;";
+                object value = cmd.ExecuteScalar();
+                return value == null || value == DBNull.Value ? 0 : Convert.ToInt32(value);
+            }
+        }
+
+        private static void ApplyMigration(SqliteConnection conn, int version, string sql)
+        {
+            using (SqliteTransaction tx = conn.BeginTransaction())
+            {
+                using (SqliteCommand cmd = conn.CreateCommand())
+                {
+                    cmd.Transaction = tx;
+                    cmd.CommandText = sql;
+                    cmd.ExecuteNonQuery();
+                }
+                using (SqliteCommand cmd = conn.CreateCommand())
+                {
+                    cmd.Transaction = tx;
+                    cmd.CommandText = "INSERT INTO schema_version(version, applied_at) VALUES($v, $t);";
+                    cmd.Parameters.AddWithValue("$v", version);
+                    cmd.Parameters.AddWithValue("$t", DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
+                    cmd.ExecuteNonQuery();
+                }
+                tx.Commit();
+            }
+        }
+
+        /// <summary>v1：设备、通道、注册记录三张表</summary>
+        private const string V1 = @"
+CREATE TABLE IF NOT EXISTS gb_device (
+  device_id      TEXT PRIMARY KEY,
+  remote_ep      TEXT NULL,
+  online         INTEGER NOT NULL DEFAULT 0,
+  first_register TEXT NULL,
+  last_register  TEXT NULL,
+  last_keepalive TEXT NULL,
+  last_message   TEXT NULL,
+  updated_at     TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS gb_channel (
+  channel_id    TEXT PRIMARY KEY,
+  device_id     TEXT NOT NULL,
+  name          TEXT NULL,
+  manufacturer  TEXT NULL,
+  model         TEXT NULL,
+  owner         TEXT NULL,
+  civil_code    TEXT NULL,
+  address       TEXT NULL,
+  parent_id     TEXT NULL,
+  status        TEXT NULL,
+  longitude     REAL NULL,
+  latitude      REAL NULL,
+  updated_at    TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_gb_channel_device ON gb_channel(device_id);
+
+CREATE TABLE IF NOT EXISTS gb_registration (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  device_id   TEXT NOT NULL,
+  remote_ep   TEXT NULL,
+  event       TEXT NOT NULL,
+  occurred_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_gb_registration_device ON gb_registration(device_id, occurred_at);
+";
+
+        /// <summary>v2：SIP 信令追溯（设备通讯日志落库，重启后仍可查）</summary>
+        private const string V2 = @"
+CREATE TABLE IF NOT EXISTS gb_sip_trace (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  device_id   TEXT NOT NULL,
+  remote_ep   TEXT NULL,
+  occurred_at TEXT NOT NULL,
+  direction   TEXT NULL,
+  method      TEXT NULL,
+  cmd_type    TEXT NULL,
+  summary     TEXT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_gb_sip_trace_device ON gb_sip_trace(device_id, occurred_at);
+CREATE INDEX IF NOT EXISTS idx_gb_sip_trace_time ON gb_sip_trace(occurred_at);
+";
+
+        /// <summary>
+        /// v3：点播会话（实时/回放/下载）落库。
+        /// state 只有两个值：PLAYING（媒体仍在推）和 ENDED（已回收，ended_at/end_reason 有值），
+        /// 重启后 PLAYING 行不会有对应的 SIP 会话，启动时会统一收尾。
+        /// </summary>
+        private const string V3 = @"
+CREATE TABLE IF NOT EXISTS gb_play_session (
+  session_id    TEXT PRIMARY KEY,
+  device_id     TEXT NOT NULL,
+  business_type TEXT NOT NULL,
+  media_ip      TEXT NULL,
+  media_port    INTEGER NULL,
+  ssrc          INTEGER NULL,
+  started_at    TEXT NOT NULL,
+  ended_at      TEXT NULL,
+  end_reason    TEXT NULL,
+  state         TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_gb_play_session_device ON gb_play_session(device_id, state);
+CREATE INDEX IF NOT EXISTS idx_gb_play_session_state ON gb_play_session(state, started_at);
+";
+    }
+}

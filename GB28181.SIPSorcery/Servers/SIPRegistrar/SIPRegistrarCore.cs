@@ -143,6 +143,11 @@ namespace GB28181.Servers
             _localSipAccount = sipAccountStorage.GetLocalSipAccout();
             _needAuthentication = _localSipAccount.Authentication;
             _cameraCache = cameraCache;
+
+            if (!_needAuthentication)
+            {
+                logger.Warn("SIP 注册鉴权已关闭（gb28181.xml Authentication=false）：任何设备都能注册成功，仅建议在受控内网使用。");
+            }
         }
 
         public void AddRegisterRequest(SIPEndPoint localSIPEndPoint, SIPEndPoint remoteEndPoint, SIPRequest registerRequest)
@@ -309,7 +314,10 @@ namespace GB28181.Servers
                     Id = Guid.NewGuid(),
                     Owner = "admin",
                     SIPUsername = toUser,
-                    SIPDomain = canonicalDomain
+                    SIPDomain = canonicalDomain,
+                    // 国标设备用设备编码作为用户、平台密码作为口令做 Digest 校验，
+                    // 这里必须带上平台侧配置的密码，否则鉴权永远算不出正确摘要。
+                    SIPPassword = _localSipAccount.SIPPassword
                 };
 
                 // 不需要鉴权时必须在调用鉴权器之前直接回 200：
@@ -322,9 +330,22 @@ namespace GB28181.Servers
 
                     registerTransaction.SendFinalResponse(okRes);
 
-                    //Add Camera Item Into Cache
-                    CacheDeviceItem(sipRequest);
-                    RPCDmsRegisterReceived?.Invoke(registerTransaction, _localSipAccount);
+                    string deviceId = sipRequest.Header.From != null ? sipRequest.Header.From.FromURI.User : toUser;
+                    string remoteEP = registerTransaction.RemoteEndPoint != null ? registerTransaction.RemoteEndPoint.ToString() : null;
+
+                    if (requestedExpiry == 0)
+                    {
+                        // expires=0 表示注销：设备应立刻离线，也不该再触发目录查询。
+                        DeviceCommRegistry.MarkOffline(deviceId);
+                        FireProxyLogEvent(new SIPMonitorConsoleEvent(SIPMonitorServerTypesEnum.Registrar, SIPMonitorEventTypesEnum.RegisterSuccess, "Unregister (expires=0) for " + deviceId + " from " + remoteEP + ".", toUser));
+                    }
+                    else
+                    {
+                        //Add Camera Item Into Cache
+                        CacheDeviceItem(sipRequest);
+                        DeviceCommRegistry.TouchDevice(deviceId, remoteEP);
+                        RPCDmsRegisterReceived?.Invoke(registerTransaction, _localSipAccount);
+                    }
 
                     return RegisterResultEnum.AuthenticationRequired;
                 }
@@ -458,8 +479,24 @@ namespace GB28181.Servers
 
                             registerTransaction.SendFinalResponse(okResponse);
 
-                            //Add Camera Item Into Cache
-                            CacheDeviceItem(sipRequest);
+                            string deviceId = sipRequest.Header.From != null ? sipRequest.Header.From.FromURI.User : toUser;
+                            string remoteEP = uacRemoteEndPoint != null ? uacRemoteEndPoint.ToString() : registerTransaction.RemoteEndPoint.ToString();
+
+                            if (requestedExpiry == 0)
+                            {
+                                // expires=0 表示注销：设备应立刻离线，也不该再触发目录查询。
+                                DeviceCommRegistry.MarkOffline(deviceId);
+                                FireProxyLogEvent(new SIPMonitorConsoleEvent(SIPMonitorServerTypesEnum.Registrar, SIPMonitorEventTypesEnum.RegisterSuccess, "Unregister (expires=0) for " + deviceId + " from " + remoteEP + ".", toUser));
+                            }
+                            else
+                            {
+                                //Add Camera Item Into Cache
+                                CacheDeviceItem(sipRequest);
+                                DeviceCommRegistry.TouchDevice(deviceId, remoteEP);
+                                // 鉴权通过分支原先没有触发 RPCDmsRegisterReceived，
+                                // 打开 Authentication 后设备即使注册成功也不会发起目录查询。
+                                RPCDmsRegisterReceived?.Invoke(registerTransaction, _localSipAccount);
+                            }
                         }
                         else
                         {

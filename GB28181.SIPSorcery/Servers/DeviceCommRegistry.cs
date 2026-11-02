@@ -51,6 +51,19 @@ namespace GB28181.Servers
         /// <summary>超过这个时间没有任何消息，判定为离线（心跳周期通常 5~60 秒）</summary>
         private const int OnlineWindowSeconds = 180;
 
+        /// <summary>
+        /// 注册结果通知（设备编码，远端地址，是否注销）。
+        /// 上层（GB28181.Server 的设备持久化）订阅后写库；回调里只做入队，
+        /// 不要在这里做耗时操作，异常也会被吞掉，不影响注册流程。
+        /// </summary>
+        public static event Action<string, string, bool> RegistrationChanged;
+
+        /// <summary>
+        /// 每条设备通讯日志写入内存后触发（设备编码，远端地址，日志条目），供上层落库做信令追溯。
+        /// 同样只允许做入队之类的轻量操作，异常会被吞掉。
+        /// </summary>
+        public static event Action<string, string, DeviceCommEntry> CommEntryAdded;
+
         private static readonly object _sync = new object();
         private static readonly Dictionary<string, DeviceRuntime> _devices =
             new Dictionary<string, DeviceRuntime>(StringComparer.OrdinalIgnoreCase);
@@ -74,6 +87,8 @@ namespace GB28181.Servers
             public DateTime LastKeepalive = DateTime.MinValue;
             public DateTime LastMessage = DateTime.MinValue;
             public DateTime LastKeepaliveLog = DateTime.MinValue;
+            /// <summary>设备主动注销（REGISTER expires=0）后置位，直到再次注册/心跳才恢复</summary>
+            public bool ForcedOffline;
         }
 
         // ------------------------------------------------------------ 写入
@@ -116,10 +131,13 @@ namespace GB28181.Servers
 
             DateTime now = DateTime.Now;
             DeviceRuntime rt = GetOrCreate(deviceId);
+            DeviceCommEntry entry = null;
 
             lock (rt.Lock)
             {
                 rt.RemoteEP = remoteEP ?? "";
+                // 收到任何上报都说明设备回来了，解除注销标记
+                rt.ForcedOffline = false;
                 // 服务重启后第一次看到该设备（心跳/注册），把时间补到「最后注册」，
                 // 否则页面上这列会一直是空的，看起来像没注册过。
                 if (rt.LastRegister == DateTime.MinValue)
@@ -149,15 +167,19 @@ namespace GB28181.Servers
                     rt.LastKeepaliveLog = now;
                 }
 
-                Add(rt, new DeviceCommEntry
+                entry = new DeviceCommEntry
                 {
                     Time = now.ToString("yyyy-MM-dd HH:mm:ss"),
                     Direction = "IN",
                     Method = method ?? "",
                     CmdType = cmdType,
                     Summary = BuildSummary(method, cmdType, body)
-                });
+                };
+                Add(rt, entry);
             }
+
+            // 交给上层（持久化）落库；只做入队，不在 SIP 线程写磁盘
+            RaiseCommEntryAdded(deviceId, remoteEP, entry);
 
             if (!string.IsNullOrEmpty(rt.RemoteEP))
             {
@@ -179,17 +201,20 @@ namespace GB28181.Servers
             string cmdType = Match(_cmdTypeRegex, body);
             DeviceRuntime rt = GetOrCreate(deviceId);
             DateTime now = DateTime.Now;
+            DeviceCommEntry outEntry;
             lock (rt.Lock)
             {
-                Add(rt, new DeviceCommEntry
+                outEntry = new DeviceCommEntry
                 {
                     Time = now.ToString("yyyy-MM-dd HH:mm:ss"),
                     Direction = "OUT",
                     Method = method ?? "",
                     CmdType = cmdType,
                     Summary = string.IsNullOrEmpty(cmdType) ? (method ?? "") : ("下发 " + cmdType)
-                });
+                };
+                Add(rt, outEntry);
             }
+            RaiseCommEntryAdded(deviceId, remoteEP, outEntry);
         }
 
         /// <summary>设备注册成功后显式登记（REGISTER 报文里没有 DeviceID 元素时兜底）</summary>
@@ -204,6 +229,7 @@ namespace GB28181.Servers
             {
                 rt.LastRegister = DateTime.Now;
                 rt.RemoteEP = remoteEP ?? rt.RemoteEP;
+                rt.ForcedOffline = false;
             }
             if (!string.IsNullOrEmpty(remoteEP))
             {
@@ -212,9 +238,65 @@ namespace GB28181.Servers
                     _byEndpoint[remoteEP] = deviceId;
                 }
             }
+            RaiseRegistrationChanged(deviceId, remoteEP, false);
+        }
+
+        /// <summary>
+        /// 启动时用持久化数据回填内存：只补「还没有值」的字段，
+        /// 若设备在回填前已经发来消息，以实时值为准。在线状态不在这里置位。
+        /// </summary>
+        public static void Restore(string deviceId, string remoteEP, DateTime lastRegister, DateTime lastKeepalive, DateTime lastMessage)
+        {
+            if (string.IsNullOrEmpty(deviceId))
+            {
+                return;
+            }
+            DeviceRuntime rt = GetOrCreate(deviceId);
+            lock (rt.Lock)
+            {
+                if (rt.LastRegister == DateTime.MinValue) { rt.LastRegister = lastRegister; }
+                if (rt.LastKeepalive == DateTime.MinValue) { rt.LastKeepalive = lastKeepalive; }
+                if (rt.LastMessage == DateTime.MinValue) { rt.LastMessage = lastMessage; }
+                if (string.IsNullOrEmpty(rt.RemoteEP)) { rt.RemoteEP = remoteEP ?? ""; }
+            }
+            if (!string.IsNullOrEmpty(remoteEP))
+            {
+                lock (_sync)
+                {
+                    // 已有映射不覆盖：实时注册过的设备优先级更高
+                    if (!_byEndpoint.ContainsKey(remoteEP))
+                    {
+                        _byEndpoint[remoteEP] = deviceId;
+                    }
+                }
+            }
         }
 
         // ------------------------------------------------------------ 读取
+
+        /// <summary>
+        /// 设备主动注销（REGISTER expires=0）时调用：立即置为离线，
+        /// 不必等 180 秒在线窗口自然过期。
+        /// </summary>
+        public static void MarkOffline(string deviceId)
+        {
+            if (string.IsNullOrEmpty(deviceId))
+            {
+                return;
+            }
+            string remoteEP = "";
+            DeviceRuntime rt = Find(deviceId);
+            if (rt != null)
+            {
+                lock (rt.Lock)
+                {
+                    rt.ForcedOffline = true;
+                    remoteEP = rt.RemoteEP ?? "";
+                }
+            }
+            // 即使内存里没有这台设备（例如服务重启后才收到注销），注销记录也要落库
+            RaiseRegistrationChanged(deviceId, remoteEP, true);
+        }
 
         /// <summary>已注册设备列表（按设备编码排序）</summary>
         public static List<DeviceRuntimeInfo> Snapshot()
@@ -240,7 +322,7 @@ namespace GB28181.Servers
                     {
                         DeviceId = kv.Key,
                         RemoteEP = rt.RemoteEP ?? "",
-                        Online = (now - lastSeen).TotalSeconds <= OnlineWindowSeconds,
+                        Online = !rt.ForcedOffline && (now - lastSeen).TotalSeconds <= OnlineWindowSeconds,
                         LastRegister = Fmt(rt.LastRegister),
                         LastKeepalive = Fmt(rt.LastKeepalive),
                         LastMessage = Fmt(rt.LastMessage),
@@ -292,6 +374,42 @@ namespace GB28181.Servers
         }
 
         // ------------------------------------------------------------ 内部
+
+        /// <summary>派发注册结果；上层（持久化）出错不能影响 SIP 注册流程</summary>
+        private static void RaiseRegistrationChanged(string deviceId, string remoteEP, bool unregistered)
+        {
+            Action<string, string, bool> handler = RegistrationChanged;
+            if (handler == null)
+            {
+                return;
+            }
+            try
+            {
+                handler(deviceId, remoteEP, unregistered);
+            }
+            catch
+            {
+                // 忽略：持久化失败时注册/注销仍要正常完成
+            }
+        }
+
+        /// <summary>派发通讯日志；上层（持久化）出错不能影响 SIP 收发</summary>
+        private static void RaiseCommEntryAdded(string deviceId, string remoteEP, DeviceCommEntry entry)
+        {
+            Action<string, string, DeviceCommEntry> handler = CommEntryAdded;
+            if (handler == null || entry == null)
+            {
+                return;
+            }
+            try
+            {
+                handler(deviceId, remoteEP ?? "", entry);
+            }
+            catch
+            {
+                // 忽略：落库失败时 SIP 消息照常处理
+            }
+        }
 
         private static DeviceRuntime GetOrCreate(string deviceId)
         {

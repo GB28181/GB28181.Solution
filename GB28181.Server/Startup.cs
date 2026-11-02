@@ -51,6 +51,11 @@ namespace GB28181.Service
             services.AddHostedService<GBService>();
             // 流媒体服务器状态定时探查：间隔由 Config/schedule.db 的 probe_schedule 表驱动
             services.AddHostedService<GB28181.Server.BackgroundJobs.MediaProbeScheduler>();
+            // 设备/通道/注册记录持久化（SQLite: Config/gb28181.db），重启后控制台仍有历史
+            services.AddHostedService<GB28181.Server.Data.DevicePersistenceService>();
+            // 内置流媒体（RTP 收流 + PS→H264 + WebRTC 应答）：仅当「当前使用」的
+            // 流媒体服务器 type=builtin 时占用 9000/8037/22805，与 ZLM 端口保持一致
+            services.AddHostedService<GB28181.Server.BuiltIn.BuiltInMediaService>();
             services.AddGrpc();
 
             //添加grpchttpapi的引用
@@ -120,9 +125,8 @@ namespace GB28181.Service
             });
             // app.UseHttpsRedirection();
 
-            app.UseDefaultFiles();
-            app.UseStaticFiles();
-
+            // 控制台前端已迁至 GB28181.WebAdmin/web，由 WebAdmin 独立托管；
+            // 服务端只提供 gRPC / REST / Swagger，不再托管静态页面。
             app.UseSwagger();
             app.UseSwaggerUI(options =>
             {

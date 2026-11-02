@@ -43,6 +43,8 @@ Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "SIPSorcery", "sipsorcery\sr
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "GB28181.Simulator", "GB28181.Simulator\GB28181.Simulator.csproj", "{7F5E02E3-5F6D-4B6D-A4F3-EE66E839C085}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "GB28181.WebAdmin", "..\GB28181.WebAdmin\GB28181.WebAdmin.csproj", "{5ECA347B-97E7-40B1-8684-3D3D0594B1AB}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -247,6 +249,22 @@ Global
 		{7F5E02E3-5F6D-4B6D-A4F3-EE66E839C085}.Release|x64.Build.0 = Release|Any CPU
 		{7F5E02E3-5F6D-4B6D-A4F3-EE66E839C085}.Release|x86.ActiveCfg = Release|Any CPU
 		{7F5E02E3-5F6D-4B6D-A4F3-EE66E839C085}.Release|x86.Build.0 = Release|Any CPU
+		{5ECA347B-97E7-40B1-8684-3D3D0594B1AB}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{5ECA347B-97E7-40B1-8684-3D3D0594B1AB}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{5ECA347B-97E7-40B1-8684-3D3D0594B1AB}.Debug|Mixed Platforms.ActiveCfg = Debug|Any CPU
+		{5ECA347B-97E7-40B1-8684-3D3D0594B1AB}.Debug|Mixed Platforms.Build.0 = Debug|Any CPU
+		{5ECA347B-97E7-40B1-8684-3D3D0594B1AB}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{5ECA347B-97E7-40B1-8684-3D3D0594B1AB}.Debug|x64.Build.0 = Debug|Any CPU
+		{5ECA347B-97E7-40B1-8684-3D3D0594B1AB}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{5ECA347B-97E7-40B1-8684-3D3D0594B1AB}.Debug|x86.Build.0 = Debug|Any CPU
+		{5ECA347B-97E7-40B1-8684-3D3D0594B1AB}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{5ECA347B-97E7-40B1-8684-3D3D0594B1AB}.Release|Any CPU.Build.0 = Release|Any CPU
+		{5ECA347B-97E7-40B1-8684-3D3D0594B1AB}.Release|Mixed Platforms.ActiveCfg = Release|Any CPU
+		{5ECA347B-97E7-40B1-8684-3D3D0594B1AB}.Release|Mixed Platforms.Build.0 = Release|Any CPU
+		{5ECA347B-97E7-40B1-8684-3D3D0594B1AB}.Release|x64.ActiveCfg = Release|Any CPU
+		{5ECA347B-97E7-40B1-8684-3D3D0594B1AB}.Release|x64.Build.0 = Release|Any CPU
+		{5ECA347B-97E7-40B1-8684-3D3D0594B1AB}.Release|x86.ActiveCfg = Release|Any CPU
+		{5ECA347B-97E7-40B1-8684-3D3D0594B1AB}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

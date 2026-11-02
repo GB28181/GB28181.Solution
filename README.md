@@ -92,7 +92,7 @@ MIT & BSD v3 and later
 
 > 本节描述本项目「实现了什么、不做什么、如何对外提供服务」。模块级的实现细节见 [SolutionModules.md](./SolutionModules.md)。
 
-**当前版本：v2.0.0** —— 版本号唯一来源是解决方案根目录的 [Directory.Build.props](./Directory.Build.props) 的 `<Version>`，文档、控制台（`wwwroot/config/appsettings.js`）与程序集版本均引用该值。
+**当前版本：v2.0.0** —— 版本号唯一来源是解决方案根目录的 [Directory.Build.props](./Directory.Build.props) 的 `<Version>`，文档、控制台（`GB28181.WebAdmin/web/config/appsettings.js`）与程序集版本均引用该值。
 
 ## 系统定位
 
@@ -107,25 +107,28 @@ MIT & BSD v3 and later
 ## 本地运行与访问地址
 
 ```powershell
-# 仓库根目录
+# 仓库根目录：先启动接口服务端（默认 82，只提供 REST/gRPC）
 dotnet run --project GB28181.Solution/GB28181.Server/GB28181.Server.csproj
+
+# 另开一个终端：启动 Web 控制台（默认 60501，托管页面并把 /v1、/swagger 反代到服务端）
+dotnet run --project GB28181.WebAdmin/GB28181.WebAdmin.csproj
 ```
 
-启动后的本机访问地址（端口取自 `GB28181.Server/appsettings.json` 的 `urls`：`https://localhost:8080;http://*:82`）：
+启动后的本机访问地址（控制台端口取自 `GB28181.WebAdmin/appsettings.json` 的 `Urls`，服务端端口取自 `GB28181.Server/appsettings.json` 的 `urls`）：
 
 | 用途 | 本地地址 |
 | --- | --- |
-| **Web 控制台（后台首页）** | `http://localhost:82/`（等价于 `/main.html`） |
-| 平台 REST 接口 | `http://localhost:82/v1/{Service}/{Method}`（与控制台**同源**） |
-| 接口文档（Swagger） | `http://localhost:82/swagger` |
-| 接口接入说明页 | `http://localhost:82/index.grpc-api.html` |
-| 系统说明 / 使用手册 | `http://localhost:82/wiki/index.html`、`http://localhost:82/wiki/manual.html` |
+| **Web 控制台（后台首页）** | `http://localhost:60501/`（等价于 `/main.html`） |
+| 平台 REST 接口 | `http://localhost:60501/v1/{Service}/{Method}`（由控制台**同源反代**） |
+| 接口文档（Swagger） | `http://localhost:60501/swagger` |
+| 接口接入说明页 | `http://localhost:60501/index.grpc-api.html` |
+| 系统说明 / 使用手册 | `http://localhost:60501/wiki/index.html`、`http://localhost:60501/wiki/manual.html` |
+| 服务端直连（内部） | `http://localhost:82/`（只提供 REST/gRPC/Swagger，不托管页面） |
 | SIP 信令 | UDP **5061**（设备注册 / 上报的目标端口，取自 `Config/gb28181.xml` 的 `LocalPort`） |
-| HTTPS（备用） | `https://localhost:8080` |
 
-> - 局域网内访问把 `localhost` 换成本机 IP（例如 `http://192.168.1.10:82/`）；**设备注册时填的 SIP 服务器地址必须是设备可达的 IP，不能填 `localhost`**。
-> - 控制台与接口在同一个端口上，无需 nginx 反向代理；确实要走代理时，在控制台「接口设置」里把接口前缀改成代理前缀即可。
-> - 用 `dotnet run` 时若未加 `--no-launch-profile`，会套用 `Properties/launchSettings.json` 的 `GB28181.Server` profile，端口变为 `http://localhost:5000` / `https://localhost:5001`；上表按 `appsettings.json` 的 `urls` 列出（直接运行编译产物即为此端口）。
+> - 局域网内访问把 `localhost` 换成本机 IP（例如 `http://192.168.1.10:60501/`）；**设备注册时填的 SIP 服务器地址必须是设备可达的 IP，不能填 `localhost`**。
+> - 控制台与接口在同一个端口（60501）上，由 `GB28181.WebAdmin` 反向代理；服务端 82 仅需本机可达。
+> - 控制台页面位于 `GB28181.WebAdmin/web/`，服务端不再托管静态文件。
 > - 日志出现 `SIPUDPChannel Initialise ... 每个套接字地址只允许使用一次` → 5061 被占用（已有实例或其它程序），先停掉再启动。
 
 ## 实现范围与外部依赖
@@ -162,7 +165,7 @@ flowchart LR
 
 ## 对外接口
 
-服务端提供 8 组 gRPC 服务、共 40 个方法，同时通过 gRPC-HTTP 转码暴露为 REST（完整清单见 [接口接入说明](./GB28181.Server/wwwroot/wiki/api.html) 与 Swagger）。
+服务端提供 8 组 gRPC 服务、共 40 个方法，同时通过 gRPC-HTTP 转码暴露为 REST（完整清单见 [接口接入说明](../GB28181.WebAdmin/web/wiki/api.html) 与 Swagger）。
 
 | 服务 | 方法 | 说明 |
 | --- | --- | --- |
@@ -182,7 +185,7 @@ flowchart LR
 REST 调用示例（gRPC-HTTP 转码，Swagger 位于 `/swagger`）：
 
 ```bash
-curl -X POST http://localhost:82/v1/PtzControl/PtzDirect \
+curl -X POST http://localhost:60501/v1/PtzControl/PtzDirect \
   -H "Content-Type: application/json" \
   -d '{"xyz":{"X":0,"Y":4,"Z":0},"speed":3,"deviceid":"789782010013200025"}'
 ```

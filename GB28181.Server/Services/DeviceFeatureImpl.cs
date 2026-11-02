@@ -312,7 +312,8 @@ namespace GB28181.Service.Protos.DeviceFeature
                         LastRegister = d.LastRegister,
                         LastKeepalive = d.LastKeepalive,
                         LastMessage = d.LastMessage,
-                        LogCount = d.LogCount
+                        LogCount = d.LogCount,
+                        ChannelCount = GetCachedChannelCount(d.DeviceId)
                     });
                 }
                 reply.Total = reply.Devices.Count;
@@ -322,6 +323,37 @@ namespace GB28181.Service.Protos.DeviceFeature
                 logger.Error("Exception GRPC GetRegisteredDevices: " + ex.Message);
             }
             return Task.FromResult(reply);
+        }
+
+        /// <summary>
+        /// 取平台已缓存的设备目录通道数。目录只在设备查询/订阅过之后才有缓存，
+        /// 未缓存时返回 0（页面显示「—」，不会为此阻塞或打扰设备）。
+        /// </summary>
+        private int GetCachedChannelCount(string deviceId)
+        {
+            if (string.IsNullOrEmpty(deviceId)) { return 0; }
+            var catalogs = _sipServiceDirector.Catalogs;
+            if (catalogs != null)
+            {
+                lock (catalogs)
+                {
+                    Catalog catalog;
+                    if (catalogs.TryGetValue(deviceId, out catalog) && catalog != null)
+                    {
+                        if (catalog.SumNum > 0)
+                        {
+                            return catalog.SumNum;
+                        }
+                        int count = catalog.DeviceList != null ? catalog.DeviceList.Items.Count : 0;
+                        if (count > 0)
+                        {
+                            return count;
+                        }
+                    }
+                }
+            }
+            // 目录缓存是内存态（服务重启后为空）；回落到持久化表，控制台通道数不会突然变 0
+            return GB28181.Server.Data.DeviceRepository.CountChannels(deviceId);
         }
 
         /// <summary>
@@ -347,6 +379,24 @@ namespace GB28181.Service.Protos.DeviceFeature
                     });
                 }
                 reply.Total = GB28181.Servers.DeviceCommRegistry.CountOf(request.Deviceid);
+
+                if (reply.Items.Count == 0)
+                {
+                    // 内存日志重启即清空：回落到持久化的 SIP 追溯，控制台仍能看到历史。
+                    // 只在内存为空时用，避免内存与库的条目重复。
+                    foreach (var e in GB28181.Server.Data.DeviceRepository.QueryTrace(request.Deviceid, request.Limit))
+                    {
+                        reply.Items.Add(new DeviceCommLogItem
+                        {
+                            Time = e.Time,
+                            Direction = e.Direction,
+                            Method = e.Method,
+                            CmdType = e.CmdType,
+                            Summary = e.Summary
+                        });
+                    }
+                    reply.Total = reply.Items.Count;
+                }
             }
             catch (Exception ex)
             {

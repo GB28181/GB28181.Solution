@@ -1,4 +1,4 @@
-﻿using System;
+﻿﻿using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using GB28181.Servers;
@@ -18,19 +18,18 @@ namespace GB28181.Server.Main
                 var mockCaller = _serviceProvider.GetService<ISIPServiceDirector>();
                 while (true)
                 {
-                    for (int i = 0; i < mockCaller.VideoSessionAlive.ToArray().Length; i++)
+                    // 并发字典可以直接遍历；过期的会话停掉并从保活表移除
+                    foreach (var kv in mockCaller.VideoSessionAlive)
                     {
-                        Dictionary<string, DateTime> dict = mockCaller.VideoSessionAlive[i];
-                        foreach (string key in dict.Keys)
+                        TimeSpan ts = (DateTime.Now - kv.Value).Duration();
+                        if (ts.Seconds > 30)
                         {
-                            TimeSpan ts1 = new TimeSpan(DateTime.Now.Ticks);
-                            TimeSpan ts2 = new TimeSpan(Convert.ToDateTime(dict[key]).Ticks);
-                            TimeSpan ts = ts1.Subtract(ts2).Duration();
-                            if (ts.Seconds > 30)
+                            string[] parts = kv.Key.Split(',');
+                            if (parts.Length == 2)
                             {
-                                mockCaller.Stop(key.ToString().Split(',')[0], key.ToString().Split(',')[1]);
-                                mockCaller.VideoSessionAlive.RemoveAt(i);
+                                mockCaller.Stop(parts[0], parts[1]);
                             }
+                            mockCaller.VideoSessionAlive.TryRemove(kv.Key, out _);
                         }
                     }
                 }

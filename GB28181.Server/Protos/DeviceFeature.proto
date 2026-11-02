@@ -243,6 +243,7 @@ message RegisteredDeviceItem {
   string last_keepalive = 5;   // 最后心跳时间
   string last_message = 6;     // 最后一条非心跳消息时间
   int32 log_count = 7;         // 内存里保留的通讯日志条数
+  int32 channel_count = 8;     // 通道数（取自平台已缓存的设备目录；未查询过目录时为 0）
 }
 
 message RegisteredDevicesReply {

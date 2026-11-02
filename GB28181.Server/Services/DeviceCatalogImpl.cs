@@ -33,7 +33,7 @@ namespace GB28181.Service.Protos.DeviceCatalog
         /// <para>入参：request.Deviceid —— 设备编码。</para>
         /// <para>返回：DeviceCatalogQueryReply；超时或异常时 Catalog 为 null。</para>
         /// </summary>
-        public override Task<DeviceCatalogQueryReply> DeviceCatalogQuery(DeviceCatalogQueryRequest request, ServerCallContext context)
+        public override async Task<DeviceCatalogQueryReply> DeviceCatalogQuery(DeviceCatalogQueryRequest request, ServerCallContext context)
         {
             Instance instance = null;
             Catalog _Catalog = null;
@@ -43,24 +43,25 @@ namespace GB28181.Service.Protos.DeviceCatalog
                 DateTime catalogDeadline = DateTime.Now.AddSeconds(CatalogWaitSeconds);
                 while (_Catalog == null && DateTime.Now < catalogDeadline)
                 {
-                    foreach (Catalog obj in _sipServiceDirector.Catalogs.Values)
+                    // Catalogs 的 key 就是设备编码，直接按 key 查；
+                    // 并与 SIP 回调线程的写入使用同一把锁，避免边写边遍历抛
+                    // InvalidOperationException（原实现遍历 Values）。
+                    lock (_sipServiceDirector.Catalogs)
                     {
-                        if (request.Deviceid.Equals(obj.DeviceID))
-                        {
-                            _Catalog = obj;
-                            break;
-                        }
+                        _sipServiceDirector.Catalogs.TryGetValue(request.Deviceid, out _Catalog);
                     }
                     if (_Catalog == null)
                     {
-                        System.Threading.Thread.Sleep(500);
+                        // 原实现用 Thread.Sleep 占住线程池线程；改成可取消的异步等待，
+                        // 客户端断开时立即返回，不再空转 10 秒。
+                        await Task.Delay(500, context.CancellationToken).ConfigureAwait(false);
                     }
                 }
 
                 if (_Catalog == null)
                 {
                     logger.Warn("DeviceCatalogQuery 超时，未获取到目录: " + request.Deviceid);
-                    return Task.FromResult(new DeviceCatalogQueryReply());
+                    return new DeviceCatalogQueryReply();
                 }
 
                 List<Catalog.Item> lstCatalogItems = _Catalog.DeviceList.Items;
@@ -91,11 +92,16 @@ namespace GB28181.Service.Protos.DeviceCatalog
                     }
                 }
             }
+            catch (OperationCanceledException)
+            {
+                // 客户端取消：交给 gRPC 继续传递，不当作业务失败记录
+                throw;
+            }
             catch (Exception ex)
             {
                 logger.Error("Exception GRPC DeviceCatalogQuery: " + ex.Message);
             }
-            return Task.FromResult(new DeviceCatalogQueryReply { Catalog = instance });
+            return new DeviceCatalogQueryReply { Catalog = instance };
         }
 
         /// <summary>

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Net.Sockets;
 using System.Threading.Tasks;
@@ -13,7 +14,12 @@ namespace GB28181.Servers
         ISIPMonitorCore GetTargetMonitorService(string gbid);
         Dictionary<string, DeviceStatus> DeviceStatuses { get; }
         Dictionary<string, RecordInfo> RecordInfoes { get; }
-        List<Dictionary<string, DateTime>> VideoSessionAlive { get; }
+        /// <summary>
+        /// 点播会话保活表：key = 设备编码 + "," + CallId，value = 最近一次保活时间。
+        /// 用并发字典而不是 List&lt;Dictionary&gt;：gRPC 线程会同时增删/遍历，
+        /// List 既可能抛 InvalidOperationException，Stop 后又没有清理点（只增不减）。
+        /// </summary>
+        ConcurrentDictionary<string, DateTime> VideoSessionAlive { get; }
 
         /// <summary>
         /// 设备信息查询响应缓存（key=设备编码），设备异步上报后由业务层读取

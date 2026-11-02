@@ -34,7 +34,7 @@ namespace GB28181.Service.Protos.VideoRecord
         /// <para>入参：deviceid 设备编码；start_time/end_time 查询时间段（支持日期时间字符串或 Unix 秒）；type 录像类型。</para>
         /// <para>返回：RecordFileQueryReply；成功时 RecordInfo 含录像明细 Items；时间解析失败或等待超时（上限 10 秒）返回空 RecordFileQueryReply（RecordInfo=null）。</para>
         /// </summary>
-        public override Task<RecordFileQueryReply> RecordFileQuery(RecordFileQueryRequest request, ServerCallContext context)
+        public override async Task<RecordFileQueryReply> RecordFileQuery(RecordFileQueryRequest request, ServerCallContext context)
         {
             RecordInfo _RecordInfo = null;
             Instance instance = null;
@@ -50,38 +50,37 @@ namespace GB28181.Service.Protos.VideoRecord
                 catch (FormatException ex)
                 {
                     logger.Warn("RecordFileQuery: 时间参数不合法: " + ex.Message);
-                    return Task.FromResult(new RecordFileQueryReply());
+                    return new RecordFileQueryReply();
                 }
 
                 _sipServiceDirector.RecordFileQuery(request.Deviceid, begin, end, request.Type);
                 DateTime recordDeadline = DateTime.Now.AddSeconds(RecordWaitSeconds);
                 while (_RecordInfo == null && DateTime.Now < recordDeadline)
                 {
-                    foreach (RecordInfo obj in _sipServiceDirector.RecordInfoes.Values)
+                    // RecordInfoes 的 key 就是设备编码，直接按 key 查；
+                    // 并与 SIP 回调线程的写入使用同一把锁，避免边写边遍历抛异常。
+                    lock (_sipServiceDirector.RecordInfoes)
                     {
-                        if (request.Deviceid.Equals(obj.DeviceID))
-                        {
-                            _RecordInfo = obj;
-                            break;
-                        }
+                        _sipServiceDirector.RecordInfoes.TryGetValue(request.Deviceid, out _RecordInfo);
                     }
                     if (_RecordInfo == null)
                     {
-                        System.Threading.Thread.Sleep(500);
+                        // 原实现用 Thread.Sleep 占住线程池线程；改成可取消的异步等待。
+                        await Task.Delay(500, context.CancellationToken).ConfigureAwait(false);
                     }
                 }
 
                 if (_RecordInfo == null)
                 {
                     logger.Warn("RecordFileQuery 超时，未获取到录像列表: " + request.Deviceid);
-                    return Task.FromResult(new RecordFileQueryReply());
+                    return new RecordFileQueryReply();
                 }
 
                 var recordItems = _RecordInfo.RecordItems;
                 if (recordItems == null || recordItems.Items == null)
                 {
                     logger.Warn("RecordFileQuery: 录像明细为空: " + request.Deviceid);
-                    return Task.FromResult(new RecordFileQueryReply());
+                    return new RecordFileQueryReply();
                 }
 
                 List<RecordInfo.Item> lstItems = recordItems.Items;
@@ -112,11 +111,16 @@ namespace GB28181.Service.Protos.VideoRecord
                     instance.RecordItems.Add(item);
                 }
             }
+            catch (OperationCanceledException)
+            {
+                // 客户端取消：交给 gRPC 继续传递，不当作业务失败记录
+                throw;
+            }
             catch (Exception ex)
             {
                 logger.Error("Exception GRPC RecordFileQuery: " + ex.Message);
             }
-            return Task.FromResult(new RecordFileQueryReply { RecordInfo = instance });
+            return new RecordFileQueryReply { RecordInfo = instance };
         }
     }
 }

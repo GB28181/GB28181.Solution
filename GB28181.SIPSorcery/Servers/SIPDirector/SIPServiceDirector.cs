@@ -27,8 +27,9 @@ namespace GB28181.Servers
         public Dictionary<string, DeviceStatus> DeviceStatuses => _DeviceStatuses;
         private Dictionary<string, RecordInfo> _RecordInfoes = new Dictionary<string, RecordInfo>();
         public Dictionary<string, RecordInfo> RecordInfoes => _RecordInfoes;
-        public List<Dictionary<string, DateTime>> VideoSessionAlive => _VideoSessionKeepAlive;
-        private List<Dictionary<string, DateTime>> _VideoSessionKeepAlive = new List<Dictionary<string, DateTime>>();
+        public System.Collections.Concurrent.ConcurrentDictionary<string, DateTime> VideoSessionAlive => _VideoSessionKeepAlive;
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTime> _VideoSessionKeepAlive =
+            new System.Collections.Concurrent.ConcurrentDictionary<string, DateTime>(StringComparer.Ordinal);
 
         // 设备异步上报的结果缓存：设备回响应时写入，REST 接口按设备编码读取
         private readonly Dictionary<string, DeviceInfo> _deviceInfos = new Dictionary<string, DeviceInfo>();
@@ -214,6 +215,10 @@ namespace GB28181.Servers
                 logger.Warn("RealVideoReq 超时，未收到设备 SIP 响应: " + gbid);
                 return null;
             }
+            if (!TryValidateMediaResponse("RealVideoReq", gbid, taskResult))
+            {
+                return null;
+            }
             var ipaddress = _sipCoreMessageService.GetReceiveIP(taskResult.Item2.Body);
             var port = _sipCoreMessageService.GetReceivePort(taskResult.Item2.Body, SDPMediaTypesEnum.video);
             var header = taskResult.Item1.Header;
@@ -269,9 +274,14 @@ namespace GB28181.Servers
                 logger.Warn("BackVideoReq 超时，未收到设备 SIP 响应: " + gbid);
                 return null;
             }
+            if (!TryValidateMediaResponse("BackVideoReq", gbid, taskResult))
+            {
+                return null;
+            }
             var ipaddress = _sipCoreMessageService.GetReceiveIP(taskResult.Item2.Body);
             var port = _sipCoreMessageService.GetReceivePort(taskResult.Item2.Body, SDPMediaTypesEnum.video);
             var header = taskResult.Item1.Header;
+            RememberSsrc(gbid, taskResult.Item2.Body);
             return Tuple.Create(ipaddress, port, header, ProtocolType.Udp);
         }
         /// <summary>
@@ -281,15 +291,26 @@ namespace GB28181.Servers
         /// <returns></returns>
         public bool Stop(string gbid, string sessionid)
         {
-            var target = GetTargetMonitorService(gbid);
+            string key = (gbid ?? "") + "," + (sessionid ?? "");
+            // 先摘掉保活记录：SIP 侧会话可能已被设备清理，不摘会一直留在表里（只增不减）
+            bool tracked = _VideoSessionKeepAlive.TryRemove(key, out _);
 
+            var target = GetTargetMonitorService(gbid);
             if (target == null)
             {
                 return false;
             }
-            target.ByeVideoReq(sessionid);
-            logger.Debug("Video request stopped.");
-            return true;
+            bool sent = target.ByeVideoReq(sessionid);
+            if (sent)
+            {
+                logger.Debug("Video request stopped.");
+            }
+            else
+            {
+                logger.Warn("SIP 会话不存在，可能已被设备侧清理: " + key);
+            }
+            // 保活表里登记过就说明这是一次真实点播；两者都没有则该停止请求无意义
+            return sent || tracked;
         }
         #endregion
 
@@ -391,14 +412,22 @@ namespace GB28181.Servers
         #region 录像点播
         private void _sipCoreMessageService_OnRecordInfoReceived(RecordInfo obj)
         {
-            if (!RecordInfoes.ContainsKey(obj.DeviceID))
+            if (obj == null || string.IsNullOrEmpty(obj.DeviceID))
             {
-                RecordInfoes.Add(obj.DeviceID, obj);
+                return;
             }
-            else
+            // 读取方（gRPC RecordFileQuery）会锁同一个对象，必须保持一致
+            lock (_RecordInfoes)
             {
-                RecordInfoes.Remove(obj.DeviceID);
-                RecordInfoes.Add(obj.DeviceID, obj);
+                if (!_RecordInfoes.ContainsKey(obj.DeviceID))
+                {
+                    _RecordInfoes.Add(obj.DeviceID, obj);
+                }
+                else
+                {
+                    _RecordInfoes.Remove(obj.DeviceID);
+                    _RecordInfoes.Add(obj.DeviceID, obj);
+                }
             }
         }
         /// <summary>
@@ -434,10 +463,52 @@ namespace GB28181.Servers
                 logger.Warn("VideoDownloadReq 超时，未收到设备 SIP 响应: " + gbid);
                 return null;
             }
+            if (!TryValidateMediaResponse("VideoDownloadReq", gbid, taskResult))
+            {
+                return null;
+            }
             var ipaddress = _sipCoreMessageService.GetReceiveIP(taskResult.Item2.Body);
             var port = _sipCoreMessageService.GetReceivePort(taskResult.Item2.Body, SDPMediaTypesEnum.video);
             var header = taskResult.Item1.Header;
+            RememberSsrc(gbid, taskResult.Item2.Body);
             return Tuple.Create(ipaddress, port, header, ProtocolType.Udp);
+        }
+
+        /// <summary>
+        /// 校验设备 SIP 响应里确实带了 SDP：设备回 400/488 等拒绝响应时 Body 为空，
+        /// 直接拿 Body 去解析会抛 NullReferenceException，被上层吞成 code=0，看不出真实原因。
+        /// </summary>
+        private bool TryValidateMediaResponse(string operation, string gbid, Tuple<SIPRequest, SIPResponse> taskResult)
+        {
+            if (taskResult.Item2 == null)
+            {
+                logger.Warn(operation + ": 设备无 SIP 响应，未返回 SDP: " + gbid);
+                return false;
+            }
+            if (string.IsNullOrEmpty(taskResult.Item2.Body))
+            {
+                logger.Warn(operation + ": 设备未返回 SDP（SIP " + taskResult.Item2.StatusCode + " "
+                    + taskResult.Item2.ReasonPhrase + "），可能已超过设备最大并发路数或被拒绝: " + gbid);
+                return false;
+            }
+            return true;
+        }
+
+        /// <summary>记住设备在 200 OK SDP 里回的 SSRC（y=），回放/下载同样要落进会话表</summary>
+        private void RememberSsrc(string gbid, string sdp)
+        {
+            try
+            {
+                uint ssrc = _sipCoreMessageService.GetSSRC(sdp);
+                if (ssrc > 0)
+                {
+                    _sessionSsrc[gbid] = ssrc;
+                }
+            }
+            catch (Exception ex)
+            {
+                logger.Warn("解析 SSRC 失败: " + ex.Message);
+            }
         }
 
         /// <summary>
@@ -448,15 +519,18 @@ namespace GB28181.Servers
         /// <returns></returns>
         public bool BackVideoStopPlayingControlReq(string gbid, string sessionid)
         {
+            string key = (gbid ?? "") + "," + (sessionid ?? "");
+            bool tracked = _VideoSessionKeepAlive.TryRemove(key, out _);
+
             var target = GetTargetMonitorService(gbid);
 
             if (target == null)
             {
                 return false;
             }
-            target.BackVideoStopPlayingControlReq(sessionid);
+            bool sent = target.BackVideoStopPlayingControlReq(sessionid);
             logger.Debug("BackVideoStopPlayingControlReq stopped.");
-            return true;
+            return sent || tracked;
         }
         /// <summary>
         /// BackVideoSpeed

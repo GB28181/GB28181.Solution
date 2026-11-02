@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using GB28181.Logger4Net;
+using GB28181.Server.Data;
 using GB28181.Servers;
 using GB28181.Server.Utils;
 using Grpc.Core;
@@ -33,12 +34,16 @@ namespace GB28181.Service.Protos.Video
         /// </summary>
         public override Task<KeepAliveReply> KeepAlive(KeepAliveRequest request, ServerCallContext context)
         {
-            foreach (Dictionary<string, DateTime> dict in _sipServiceDirector.VideoSessionAlive)
+            string key = request.Gbid + "," + (request.Hdr == null ? "" : request.Hdr.Sessionid);
+            var alive = _sipServiceDirector.VideoSessionAlive;
+            // 只刷新已登记的会话：直接赋值会给任意传参凭空造出一条保活记录
+            if (alive.ContainsKey(key))
             {
-                if (dict.ContainsKey(request.Gbid + "," + request.Hdr.Sessionid))
-                {
-                    dict[request.Gbid + "," + request.Hdr.Sessionid] = DateTime.Now;
-                }
+                alive[key] = DateTime.Now;
+            }
+            else
+            {
+                logger.Warn("KeepAlive: 会话未登记: " + key);
             }
             var keepAliveReply = new KeepAliveReply()
             {
@@ -79,7 +84,11 @@ namespace GB28181.Service.Protos.Video
                 {
                     return Task.FromResult(new StartLiveReply
                     {
-                        Status = new Status { Code = 404, Msg = "点播请求未能发出: " + request.Gbid }
+                        Status = new Status
+                        {
+                            Code = 404,
+                            Msg = "设备未应答或拒绝了点播请求（超时或回非 2xx，常见原因：超过最大并发路数）: " + request.Gbid
+                        }
                     });
                 }
 
@@ -109,11 +118,7 @@ namespace GB28181.Service.Protos.Video
                     }
                 };
                 //add Video Session Alive
-                Dictionary<string, DateTime> _Dictionary = new Dictionary<string, DateTime>
-                {
-                    { request.Gbid + ',' + resReply.Hdr.Sessionid, DateTime.Now }
-                };
-                _sipServiceDirector.VideoSessionAlive.Add(_Dictionary);
+                TrackSession(request.Gbid, resReply.Hdr.Sessionid, "LIVE", resReply.Ipaddr, resReply.Port);
                 logger.Debug("StartLive: resReply=" + resReply.ToString());
                 return Task.FromResult(resReply);
             }
@@ -202,11 +207,7 @@ namespace GB28181.Service.Protos.Video
                     }
                 };
                 //add Video Session Alive
-                Dictionary<string, DateTime> _Dictionary = new Dictionary<string, DateTime>
-                {
-                    { request.Gbid + ',' + resReply.Hdr.Sessionid, DateTime.Now }
-                };
-                _sipServiceDirector.VideoSessionAlive.Add(_Dictionary);
+                TrackSession(request.Gbid, resReply.Hdr.Sessionid, "PLAYBACK", resReply.Ipaddr, resReply.Port);
                 logger.Debug("StartPlayback: resReply=" + resReply.ToString());
                 return Task.FromResult(resReply);
             }
@@ -294,11 +295,7 @@ namespace GB28181.Service.Protos.Video
                     }
                 };
                 //add Video Session Alive
-                Dictionary<string, DateTime> _Dictionary = new Dictionary<string, DateTime>
-                {
-                    { request.Gbid + ',' + resReply.Hdr.Sessionid, DateTime.Now }
-                };
-                _sipServiceDirector.VideoSessionAlive.Add(_Dictionary);
+                TrackSession(request.Gbid, resReply.Hdr.Sessionid, "DOWNLOAD", resReply.Ipaddr, resReply.Port);
                 logger.Debug("StartDownload: resReply=" + resReply.ToString());
                 return Task.FromResult(resReply);
             }
@@ -401,6 +398,11 @@ namespace GB28181.Service.Protos.Video
                         tf = _sipServiceDirector.Stop(request.Gbid, request.Hdr.Sessionid);
                         break;
                 }
+                if (tf)
+                {
+                    // 只有真正停掉的会话才写结束标记；保活记录由 director 在 Stop 内摘除
+                    PlaySessionRecorder.RecordStop(request.Hdr.Sessionid, "BYE");
+                }
                 msg = tf ? "Stop Successful!" : "Stop Failed!";
                 var reply = new StopReply()
                 {
@@ -437,6 +439,22 @@ namespace GB28181.Service.Protos.Video
             };
             //header.Version = sipHeader.CSeq + sipHeader.CallId;
             return header;
+        }
+
+        /// <summary>
+        /// 点播成功后的登记：内存保活表 + 待落库的会话记录。
+        /// 媒体地址取设备在 200 OK SDP 里回给我们的地址（流的实际来源），便于以后按源核对 RTP。
+        /// </summary>
+        private void TrackSession(string gbid, string sessionId, string businessType, string mediaIp, int mediaPort)
+        {
+            if (string.IsNullOrEmpty(sessionId))
+            {
+                logger.Warn("TrackSession: 设备 " + gbid + " 未返回 CallId，跳过会话登记");
+                return;
+            }
+            _sipServiceDirector.VideoSessionAlive[gbid + "," + sessionId] = DateTime.Now;
+            PlaySessionRecorder.RecordStart(gbid, sessionId, businessType, mediaIp, mediaPort,
+                _sipServiceDirector.GetSessionSsrc(gbid));
         }
 
         /// <summary>
