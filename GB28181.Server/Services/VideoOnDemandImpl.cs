@@ -57,12 +57,8 @@ namespace GB28181.Service.Protos.VideoRecord
                 DateTime recordDeadline = DateTime.Now.AddSeconds(RecordWaitSeconds);
                 while (_RecordInfo == null && DateTime.Now < recordDeadline)
                 {
-                    // RecordInfoes 的 key 就是设备编码，直接按 key 查；
-                    // 并与 SIP 回调线程的写入使用同一把锁，避免边写边遍历抛异常。
-                    lock (_sipServiceDirector.RecordInfoes)
-                    {
-                        _sipServiceDirector.RecordInfoes.TryGetValue(request.Deviceid, out _RecordInfo);
-                    }
+                    // 录像检索结果按设备编码缓存（AppCache 线程安全，直接按 key 查）
+                    _sipServiceDirector.TryGetRecordInfo(request.Deviceid, out _RecordInfo);
                     if (_RecordInfo == null)
                     {
                         // 原实现用 Thread.Sleep 占住线程池线程；改成可取消的异步等待。

@@ -305,8 +305,7 @@ namespace GB28181.Server.Data
             foreach (ActivePlaySession s in sessions)
             {
                 DeviceRepository.EndPlaySession(s.SessionId, "SERVER_RESTART");
-                DateTime ignored;
-                _director.VideoSessionAlive.TryRemove(s.DeviceId + "," + s.SessionId, out ignored);
+                _director.RemoveKeepAlive(s.DeviceId + "," + s.SessionId);
             }
             if (sessions.Count > 0)
             {
@@ -376,8 +375,7 @@ namespace GB28181.Server.Data
                 if (reason == null) { continue; }
 
                 DeviceRepository.EndPlaySession(s.SessionId, reason);
-                DateTime ignored;
-                _director.VideoSessionAlive.TryRemove(s.DeviceId + "," + s.SessionId, out ignored);
+                _director.RemoveKeepAlive(s.DeviceId + "," + s.SessionId);
                 logger.Info("点播会话回收 " + s.SessionId + "（设备 " + s.DeviceId + "，原因 " + reason + "）");
 
                 if (expired == null) { expired = new List<string>(); }

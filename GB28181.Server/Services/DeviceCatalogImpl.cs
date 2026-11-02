@@ -44,13 +44,8 @@ namespace GB28181.Service.Protos.DeviceCatalog
                 DateTime catalogDeadline = DateTime.Now.AddSeconds(CatalogWaitSeconds);
                 while (_Catalog == null && DateTime.Now < catalogDeadline)
                 {
-                    // Catalogs 的 key 就是设备编码，直接按 key 查；
-                    // 并与 SIP 回调线程的写入使用同一把锁，避免边写边遍历抛
-                    // InvalidOperationException（原实现遍历 Values）。
-                    lock (_sipServiceDirector.Catalogs)
-                    {
-                        _sipServiceDirector.Catalogs.TryGetValue(request.Deviceid, out _Catalog);
-                    }
+                    // 目录缓存按设备编码读取（AppCache 线程安全，无需像字典那样加锁防边写边遍历）
+                    _sipServiceDirector.TryGetCatalog(request.Deviceid, out _Catalog);
                     if (_Catalog == null)
                     {
                         // 原实现用 Thread.Sleep 占住线程池线程；改成可取消的异步等待，

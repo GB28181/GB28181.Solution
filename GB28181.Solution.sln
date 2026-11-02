@@ -1,4 +1,4 @@
-﻿﻿
+﻿
 Microsoft Visual Studio Solution File, Format Version 12.00
 # Visual Studio Version 17
 VisualStudioVersion = 17.2.32630.192
@@ -31,13 +31,11 @@ Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "GB28181.WinTool", "GB28181.
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Testing", "Testing\Testing.csproj", "{8FB617A6-C3FB-4751-9639-0CA47BF0ACA8}"
 EndProject
-EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "GrpcHttpApi", "GrpcHttpApi", "{311E5E57-D515-4DCA-8DBF-B571C4C421DC}"
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Microsoft.AspNetCore.Grpc.HttpApi", "GrpcHttpApi\Microsoft.AspNetCore.Grpc.HttpApi\Microsoft.AspNetCore.Grpc.HttpApi.csproj", "{85045B98-C670-4F4D-B496-EA342FF521DD}"
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Microsoft.AspNetCore.Grpc.Swagger", "GrpcHttpApi\Microsoft.AspNetCore.Grpc.Swagger\Microsoft.AspNetCore.Grpc.Swagger.csproj", "{0CB3EEDE-B2A1-47B8-8FAC-31A246F9FCF5}"
-EndProject
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "GB28181.Simulator", "GB28181.Simulator\GB28181.Simulator.csproj", "{7F5E02E3-5F6D-4B6D-A4F3-EE66E839C085}"
 EndProject
@@ -45,7 +43,7 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "WebAdmin", "WebAdmin\WebAdm
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "BuiltInMedia", "BuiltInMedia\BuiltInMedia.csproj", "{75B0DEA5-BFE5-4502-BBCF-F623A6911ADE}"
 EndProject
-EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "GB28181.Cache", "GB28181.Cache\GB28181.Cache.csproj", "{0E3C8D7F-03EA-4E01-9818-DCDFEB664E1E}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
@@ -251,6 +249,22 @@ Global
 		{75B0DEA5-BFE5-4502-BBCF-F623A6911ADE}.Release|x64.Build.0 = Release|Any CPU
 		{75B0DEA5-BFE5-4502-BBCF-F623A6911ADE}.Release|x86.ActiveCfg = Release|Any CPU
 		{75B0DEA5-BFE5-4502-BBCF-F623A6911ADE}.Release|x86.Build.0 = Release|Any CPU
+		{0E3C8D7F-03EA-4E01-9818-DCDFEB664E1E}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{0E3C8D7F-03EA-4E01-9818-DCDFEB664E1E}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{0E3C8D7F-03EA-4E01-9818-DCDFEB664E1E}.Debug|Mixed Platforms.ActiveCfg = Debug|Any CPU
+		{0E3C8D7F-03EA-4E01-9818-DCDFEB664E1E}.Debug|Mixed Platforms.Build.0 = Debug|Any CPU
+		{0E3C8D7F-03EA-4E01-9818-DCDFEB664E1E}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{0E3C8D7F-03EA-4E01-9818-DCDFEB664E1E}.Debug|x64.Build.0 = Debug|Any CPU
+		{0E3C8D7F-03EA-4E01-9818-DCDFEB664E1E}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{0E3C8D7F-03EA-4E01-9818-DCDFEB664E1E}.Debug|x86.Build.0 = Debug|Any CPU
+		{0E3C8D7F-03EA-4E01-9818-DCDFEB664E1E}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{0E3C8D7F-03EA-4E01-9818-DCDFEB664E1E}.Release|Any CPU.Build.0 = Release|Any CPU
+		{0E3C8D7F-03EA-4E01-9818-DCDFEB664E1E}.Release|Mixed Platforms.ActiveCfg = Release|Any CPU
+		{0E3C8D7F-03EA-4E01-9818-DCDFEB664E1E}.Release|Mixed Platforms.Build.0 = Release|Any CPU
+		{0E3C8D7F-03EA-4E01-9818-DCDFEB664E1E}.Release|x64.ActiveCfg = Release|Any CPU
+		{0E3C8D7F-03EA-4E01-9818-DCDFEB664E1E}.Release|x64.Build.0 = Release|Any CPU
+		{0E3C8D7F-03EA-4E01-9818-DCDFEB664E1E}.Release|x86.ActiveCfg = Release|Any CPU
+		{0E3C8D7F-03EA-4E01-9818-DCDFEB664E1E}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

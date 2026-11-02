@@ -18,8 +18,8 @@ namespace GB28181.Server.Main
                 var mockCaller = _serviceProvider.GetService<ISIPServiceDirector>();
                 while (true)
                 {
-                    // 并发字典可以直接遍历；过期的会话停掉并从保活表移除
-                    foreach (var kv in mockCaller.VideoSessionAlive)
+                    // 保活表快照遍历；过期的会话停掉并从保活表移除
+                    foreach (var kv in mockCaller.GetAllKeepAlive())
                     {
                         TimeSpan ts = (DateTime.Now - kv.Value).Duration();
                         if (ts.Seconds > 30)
@@ -29,7 +29,7 @@ namespace GB28181.Server.Main
                             {
                                 mockCaller.Stop(parts[0], parts[1]);
                             }
-                            mockCaller.VideoSessionAlive.TryRemove(kv.Key, out _);
+                            mockCaller.RemoveKeepAlive(kv.Key);
                         }
                     }
                 }

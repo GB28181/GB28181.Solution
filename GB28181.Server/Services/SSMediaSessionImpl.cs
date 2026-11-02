@@ -35,11 +35,10 @@ namespace GB28181.Service.Protos.Video
         public override Task<KeepAliveReply> KeepAlive(KeepAliveRequest request, ServerCallContext context)
         {
             string key = request.Gbid + "," + (request.Hdr == null ? "" : request.Hdr.Sessionid);
-            var alive = _sipServiceDirector.VideoSessionAlive;
-            // 只刷新已登记的会话：直接赋值会给任意传参凭空造出一条保活记录
-            if (alive.ContainsKey(key))
+            // 只刷新已登记的会话：SetKeepAlive 只对已登记记录刷新，不会给任意传参凭空造一条保活记录
+            if (_sipServiceDirector.ContainsKeepAlive(key))
             {
-                alive[key] = DateTime.Now;
+                _sipServiceDirector.SetKeepAlive(key);
             }
             else
             {
@@ -518,7 +517,7 @@ namespace GB28181.Service.Protos.Video
                 logger.Warn("TrackSession: 设备 " + gbid + " 未返回 CallId，跳过会话登记");
                 return;
             }
-            _sipServiceDirector.VideoSessionAlive[gbid + "," + sessionId] = DateTime.Now;
+            _sipServiceDirector.SetKeepAlive(gbid + "," + sessionId);
             PlaySessionRecorder.RecordStart(gbid, sessionId, businessType, mediaIp, mediaPort,
                 _sipServiceDirector.GetSessionSsrc(gbid));
         }

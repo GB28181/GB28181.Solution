@@ -150,6 +150,8 @@ $RECYCLE.BIN/
 .DS_Store
 .vs
 *.cache
+# 例外：GB28181.Cache 是源码项目目录，不是缓存产物
+!GB28181.Cache/
 /.vs/
 /packages
 packages.config

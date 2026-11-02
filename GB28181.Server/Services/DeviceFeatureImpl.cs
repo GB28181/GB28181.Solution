@@ -42,14 +42,9 @@ namespace GB28181.Service.Protos.DeviceFeature
                 DateTime statusDeadline = DateTime.Now.AddSeconds(StatusWaitSeconds);
                 while (_DeviceStatus == null && DateTime.Now < statusDeadline)
                 {
-                    foreach (DeviceStatus obj in _sipServiceDirector.DeviceStatuses.Values)
-                    {
-                        if (request.Deviceid.Equals(obj.DeviceID))
-                        {
-                            _DeviceStatus = obj;
-                            break;
-                        }
-                    }
+                    // 设备状态是设备异步上报的缓存，直接按设备编码查；
+                    // IMemoryCache 线程安全，无需像字典那样遍历 Values 再按编码匹配
+                    _sipServiceDirector.TryGetDeviceStatus(request.Deviceid, out _DeviceStatus);
                     if (_DeviceStatus == null)
                     {
                         System.Threading.Thread.Sleep(500);
@@ -101,11 +96,8 @@ namespace GB28181.Service.Protos.DeviceFeature
                     return Task.FromResult(new DeviceInfoQueryReply { Success = false, Message = "设备未注册或不可寻址: " + request.Deviceid });
                 }
 
-                // 与 SIPServiceDirector 的写入使用同一把锁，避免清缓存时与其写入竞争
-                lock (_sipServiceDirector.DeviceInfos)
-                {
-                    _sipServiceDirector.DeviceInfos.Remove(request.Deviceid);
-                }
+                // 清除旧缓存，等待设备本次查询的异步上报结果（AppCache 线程安全，无需加锁）
+                _sipServiceDirector.RemoveDeviceInfo(request.Deviceid);
 
                 monitor.DeviceInfoQuery();
 
@@ -113,10 +105,7 @@ namespace GB28181.Service.Protos.DeviceFeature
                 DateTime deadline = DateTime.Now.AddSeconds(StatusWaitSeconds);
                 while (info == null && DateTime.Now < deadline)
                 {
-                    lock (_sipServiceDirector.DeviceInfos)
-                    {
-                        _sipServiceDirector.DeviceInfos.TryGetValue(request.Deviceid, out info);
-                    }
+                    _sipServiceDirector.TryGetDeviceInfo(request.Deviceid, out info);
                     if (info == null)
                     {
                         System.Threading.Thread.Sleep(500);
@@ -182,10 +171,8 @@ namespace GB28181.Service.Protos.DeviceFeature
 
                 string configType = string.IsNullOrEmpty(request.ConfigType) ? "BasicParam" : request.ConfigType;
 
-                lock (_sipServiceDirector.DeviceConfigs)
-                {
-                    _sipServiceDirector.DeviceConfigs.Remove(request.Deviceid);
-                }
+                // 清除旧缓存，等待设备本次查询的异步上报结果（AppCache 线程安全，无需加锁）
+                _sipServiceDirector.RemoveDeviceConfig(request.Deviceid);
 
                 monitor.DeviceConfigQuery(configType);
 
@@ -193,10 +180,7 @@ namespace GB28181.Service.Protos.DeviceFeature
                 DateTime deadline = DateTime.Now.AddSeconds(StatusWaitSeconds);
                 while (config == null && DateTime.Now < deadline)
                 {
-                    lock (_sipServiceDirector.DeviceConfigs)
-                    {
-                        _sipServiceDirector.DeviceConfigs.TryGetValue(request.Deviceid, out config);
-                    }
+                    _sipServiceDirector.TryGetDeviceConfig(request.Deviceid, out config);
                     if (config == null)
                     {
                         System.Threading.Thread.Sleep(500);
@@ -332,24 +316,16 @@ namespace GB28181.Service.Protos.DeviceFeature
         private int GetCachedChannelCount(string deviceId)
         {
             if (string.IsNullOrEmpty(deviceId)) { return 0; }
-            var catalogs = _sipServiceDirector.Catalogs;
-            if (catalogs != null)
+            if (_sipServiceDirector.TryGetCatalog(deviceId, out Catalog catalog) && catalog != null)
             {
-                lock (catalogs)
+                if (catalog.SumNum > 0)
                 {
-                    Catalog catalog;
-                    if (catalogs.TryGetValue(deviceId, out catalog) && catalog != null)
-                    {
-                        if (catalog.SumNum > 0)
-                        {
-                            return catalog.SumNum;
-                        }
-                        int count = catalog.DeviceList != null ? catalog.DeviceList.Items.Count : 0;
-                        if (count > 0)
-                        {
-                            return count;
-                        }
-                    }
+                    return catalog.SumNum;
+                }
+                int count = catalog.DeviceList != null ? catalog.DeviceList.Items.Count : 0;
+                if (count > 0)
+                {
+                    return count;
                 }
             }
             // 目录缓存是内存态（服务重启后为空）；回落到持久化表，控制台通道数不会突然变 0

@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Net.Sockets;
 using System.Threading.Tasks;
@@ -22,32 +21,48 @@ namespace GB28181.Servers
 
     public interface ISIPServiceDirector
     {
-        Dictionary<string, Catalog> Catalogs { get; }
         Queue<NotifyCatalog.Item> NotifyCatalogItem { get; }
         ISIPMonitorCore GetTargetMonitorService(string gbid);
-        Dictionary<string, DeviceStatus> DeviceStatuses { get; }
-        Dictionary<string, RecordInfo> RecordInfoes { get; }
-        /// <summary>
-        /// 点播会话保活表：key = 设备编码 + "," + CallId，value = 最近一次保活时间。
-        /// 用并发字典而不是 List&lt;Dictionary&gt;：gRPC 线程会同时增删/遍历，
-        /// List 既可能抛 InvalidOperationException，Stop 后又没有清理点（只增不减）。
-        /// </summary>
-        ConcurrentDictionary<string, DateTime> VideoSessionAlive { get; }
 
-        /// <summary>
-        /// 设备信息查询响应缓存（key=设备编码），设备异步上报后由业务层读取
-        /// </summary>
-        Dictionary<string, DeviceInfo> DeviceInfos { get; }
+        // ---- 设备异步上报结果缓存（AppCache：滑动过期自动清理，无需外部移除）----
 
-        /// <summary>
-        /// 预置位查询响应缓存（key=设备编码）
-        /// </summary>
-        Dictionary<string, PresetInfo> PresetInfos { get; }
+        /// <summary>目录查询响应缓存读取（key=设备编码）</summary>
+        bool TryGetCatalog(string deviceId, out Catalog catalog);
 
-        /// <summary>
-        /// 设备配置查询（ConfigDownload）响应缓存（key=设备编码）
-        /// </summary>
-        Dictionary<string, DeviceConfigDownload> DeviceConfigs { get; }
+        /// <summary>设备状态缓存读取（key=设备编码）</summary>
+        bool TryGetDeviceStatus(string deviceId, out DeviceStatus status);
+
+        /// <summary>录像检索响应缓存读取（key=设备编码）</summary>
+        bool TryGetRecordInfo(string deviceId, out RecordInfo info);
+
+        /// <summary>设备信息查询响应缓存读取/清除（key=设备编码）</summary>
+        bool TryGetDeviceInfo(string deviceId, out DeviceInfo info);
+        void RemoveDeviceInfo(string deviceId);
+
+        /// <summary>预置位查询响应缓存读取/清除（key=设备编码）</summary>
+        bool TryGetPresetInfo(string deviceId, out PresetInfo info);
+        void RemovePresetInfo(string deviceId);
+
+        /// <summary>设备配置查询（ConfigDownload）响应缓存读取/清除（key=设备编码）</summary>
+        bool TryGetDeviceConfig(string deviceId, out DeviceConfigDownload config);
+        void RemoveDeviceConfig(string deviceId);
+
+        // ---- 点播会话保活表（key = 设备编码 + "," + CallId，滑动过期自动清理）----
+
+        /// <summary>登记/刷新保活（会话开始或 KeepAlive 接口调用）</summary>
+        void SetKeepAlive(string key);
+
+        /// <summary>保活记录是否存在且未过期</summary>
+        bool ContainsKeepAlive(string key);
+
+        /// <summary>摘除保活记录（Stop/BYE/会话收尾）；返回是否存在（供判断会话是否曾被跟踪）</summary>
+        bool RemoveKeepAlive(string key);
+
+        /// <summary>按设备批量摘除保活记录（设备整体会话结束）</summary>
+        void RemoveKeepAliveByDevice(string deviceId);
+
+        /// <summary>保活表全量快照（key 已去掉组前缀；供清扫/测试用）</summary>
+        IEnumerable<KeyValuePair<string, DateTime>> GetAllKeepAlive();
 
         /// <summary>
         /// 设备主动上报的报警队列（队列式，供接口逐条拉取）

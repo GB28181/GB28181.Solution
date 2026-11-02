@@ -19,7 +19,8 @@ namespace GB28181.Logger4Net
     {
         Info = 1,
         Warn = 2,
-        Error = 4
+        Error = 4,
+        Debug = 8
     }
     [Serializable, Flags]
     public enum LogOutputMode
@@ -35,7 +36,11 @@ namespace GB28181.Logger4Net
         /// <summary>
         ///UDP
         /// </summary>
-        Udp = 4
+        Udp = 4,
+        /// <summary>
+        /// 事件回调（OnTrace）
+        /// </summary>
+        Trace = 8
     }
 
 

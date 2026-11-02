@@ -188,11 +188,8 @@ namespace GB28181.Service.Protos.Ptz
                     return Task.FromResult(new PresetQueryReply { Success = false, Message = "设备未注册或不可寻址: " + request.Deviceid });
                 }
 
-                // 与 SIPServiceDirector 的写入使用同一把锁，避免清缓存时与其写入竞争
-                lock (_sipServiceDirector.PresetInfos)
-                {
-                    _sipServiceDirector.PresetInfos.Remove(request.Deviceid);
-                }
+                // 清除旧缓存，等待设备本次查询的异步上报结果（AppCache 线程安全，无需加锁）
+                _sipServiceDirector.RemovePresetInfo(request.Deviceid);
 
                 monitor.DevicePresetQuery();
 
@@ -200,10 +197,7 @@ namespace GB28181.Service.Protos.Ptz
                 DateTime deadline = DateTime.Now.AddSeconds(QueryWaitSeconds);
                 while (presetInfo == null && DateTime.Now < deadline)
                 {
-                    lock (_sipServiceDirector.PresetInfos)
-                    {
-                        _sipServiceDirector.PresetInfos.TryGetValue(request.Deviceid, out presetInfo);
-                    }
+                    _sipServiceDirector.TryGetPresetInfo(request.Deviceid, out presetInfo);
                     if (presetInfo == null)
                     {
                         System.Threading.Thread.Sleep(500);

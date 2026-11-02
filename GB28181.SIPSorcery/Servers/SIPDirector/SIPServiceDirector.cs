@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Net.Sockets;
 using System.Threading.Tasks;
+using GB28181.Cache;
 using GB28181.Logger4Net;
 using GB28181.Net;
 using GB28181.Servers.SIPMessages;
@@ -16,28 +17,114 @@ namespace GB28181.Servers
     {
         private static ILog logger = AppState.logger;
         private ISipMessageCore _sipCoreMessageService;
-        private Dictionary<string, Catalog> _Catalogs = new Dictionary<string, Catalog>();
-        /// <summary>通道编码 → 最近一次点播设备回应的 SSRC（y=）</summary>
-        private readonly System.Collections.Concurrent.ConcurrentDictionary<string, uint> _sessionSsrc =
-            new System.Collections.Concurrent.ConcurrentDictionary<string, uint>(StringComparer.OrdinalIgnoreCase);
-        public Dictionary<string, Catalog> Catalogs => _Catalogs;
+
+        // 设备异步上报结果缓存：统一走 AppCache（IMemoryCache，滑动过期自动清理），
+        // 解决原字典「只增不减、无过期」的缓存泄漏问题。
+        private const string CacheGroupCatalog = "catalog";        // 设备目录（较大，保留更久）
+        private const string CacheGroupStatus = "status";          // 设备状态
+        private const string CacheGroupRecordInfo = "recordinfo";  // 录像检索结果
+        private const string CacheGroupDeviceInfo = "deviceinfo";  // 设备信息查询结果
+        private const string CacheGroupPreset = "preset";          // 预置位查询结果
+        private const string CacheGroupConfig = "deviceconfig";    // 配置查询（ConfigDownload）结果
+        private const string CacheGroupSsrc = "ssrc";              // 点播时设备回应的 SSRC
+        private const string CacheGroupKeepAlive = "keepalive";    // 点播会话保活
+        private const int CacheSlidingSeconds = 60;                // 上报结果类缓存：60 秒滑动过期
+        private const int CatalogCacheSlidingSeconds = 600;        // 目录缓存：10 分钟滑动过期
+        private const int SsrcCacheSlidingSeconds = 1800;          // SSRC：30 分钟（供控制台拼播放地址）
+        private const int KeepAliveSlidingSeconds = 600;            // 会话保活窗口：10 分钟（前端 30 秒保活一次）
+        // 说明：窗口过短（如 60s）会在用户直接关闭页面（未点停止）后，下次点播把仍在推流的
+        // 旧会话判定失效、重新向设备要流，造成同通道两路流；10 分钟既贴近旧的「永久复用」
+        // 行为（覆盖常见的短时重开场景），又仍有界自动清理，消除原「只增不减」泄漏。
+
         private Queue<NotifyCatalog.Item> _NotifyCatalogItem = new Queue<NotifyCatalog.Item>();
         public Queue<NotifyCatalog.Item> NotifyCatalogItem => _NotifyCatalogItem;
-        private Dictionary<string, DeviceStatus> _DeviceStatuses = new Dictionary<string, DeviceStatus>();
-        public Dictionary<string, DeviceStatus> DeviceStatuses => _DeviceStatuses;
-        private Dictionary<string, RecordInfo> _RecordInfoes = new Dictionary<string, RecordInfo>();
-        public Dictionary<string, RecordInfo> RecordInfoes => _RecordInfoes;
-        public System.Collections.Concurrent.ConcurrentDictionary<string, DateTime> VideoSessionAlive => _VideoSessionKeepAlive;
-        private readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTime> _VideoSessionKeepAlive =
-            new System.Collections.Concurrent.ConcurrentDictionary<string, DateTime>(StringComparer.Ordinal);
 
-        // 设备异步上报的结果缓存：设备回响应时写入，REST 接口按设备编码读取
-        private readonly Dictionary<string, DeviceInfo> _deviceInfos = new Dictionary<string, DeviceInfo>();
-        public Dictionary<string, DeviceInfo> DeviceInfos => _deviceInfos;
-        private readonly Dictionary<string, PresetInfo> _presetInfos = new Dictionary<string, PresetInfo>();
-        public Dictionary<string, PresetInfo> PresetInfos => _presetInfos;
-        private readonly Dictionary<string, DeviceConfigDownload> _deviceConfigs = new Dictionary<string, DeviceConfigDownload>();
-        public Dictionary<string, DeviceConfigDownload> DeviceConfigs => _deviceConfigs;
+        #region 设备异步上报结果缓存（AppCache）
+        // 设备回响应时写入，REST 接口按设备编码读取；滑动过期自动清理，无需手动移除。
+
+        public bool TryGetCatalog(string deviceId, out Catalog catalog)
+        {
+            return AppCache.TryGet(AppCache.MakeKey(CacheGroupCatalog, deviceId ?? ""), out catalog);
+        }
+
+        public bool TryGetDeviceStatus(string deviceId, out DeviceStatus status)
+        {
+            return AppCache.TryGet(AppCache.MakeKey(CacheGroupStatus, deviceId ?? ""), out status);
+        }
+
+        public bool TryGetRecordInfo(string deviceId, out RecordInfo info)
+        {
+            return AppCache.TryGet(AppCache.MakeKey(CacheGroupRecordInfo, deviceId ?? ""), out info);
+        }
+
+        public bool TryGetDeviceInfo(string deviceId, out DeviceInfo info)
+        {
+            return AppCache.TryGet(AppCache.MakeKey(CacheGroupDeviceInfo, deviceId ?? ""), out info);
+        }
+
+        public void RemoveDeviceInfo(string deviceId)
+        {
+            AppCache.Remove(AppCache.MakeKey(CacheGroupDeviceInfo, deviceId ?? ""));
+        }
+
+        public bool TryGetPresetInfo(string deviceId, out PresetInfo info)
+        {
+            return AppCache.TryGet(AppCache.MakeKey(CacheGroupPreset, deviceId ?? ""), out info);
+        }
+
+        public void RemovePresetInfo(string deviceId)
+        {
+            AppCache.Remove(AppCache.MakeKey(CacheGroupPreset, deviceId ?? ""));
+        }
+
+        public bool TryGetDeviceConfig(string deviceId, out DeviceConfigDownload config)
+        {
+            return AppCache.TryGet(AppCache.MakeKey(CacheGroupConfig, deviceId ?? ""), out config);
+        }
+
+        public void RemoveDeviceConfig(string deviceId)
+        {
+            AppCache.Remove(AppCache.MakeKey(CacheGroupConfig, deviceId ?? ""));
+        }
+
+        public void SetKeepAlive(string key)
+        {
+            if (string.IsNullOrEmpty(key)) { return; }
+            AppCache.Set(AppCache.MakeKey(CacheGroupKeepAlive, key), DateTime.Now,
+                TimeSpan.FromSeconds(KeepAliveSlidingSeconds));
+        }
+
+        public bool ContainsKeepAlive(string key)
+        {
+            if (string.IsNullOrEmpty(key)) { return false; }
+            return AppCache.ContainsKey(AppCache.MakeKey(CacheGroupKeepAlive, key));
+        }
+
+        /// <summary>摘掉保活记录；返回是否存在（供调用方判断会话是否曾被跟踪）。</summary>
+        public bool RemoveKeepAlive(string key)
+        {
+            if (string.IsNullOrEmpty(key)) { return false; }
+            var cacheKey = AppCache.MakeKey(CacheGroupKeepAlive, key);
+            bool existed = AppCache.ContainsKey(cacheKey);
+            AppCache.Remove(cacheKey);
+            return existed;
+        }
+
+        public void RemoveKeepAliveByDevice(string deviceId)
+        {
+            if (string.IsNullOrEmpty(deviceId)) { return; }
+            AppCache.RemoveByPrefix(AppCache.MakeKey(CacheGroupKeepAlive, deviceId + ","));
+        }
+
+        public IEnumerable<KeyValuePair<string, DateTime>> GetAllKeepAlive()
+        {
+            foreach (var kv in AppCache.GetAll<DateTime>(AppCache.MakeKey(CacheGroupKeepAlive, "")))
+            {
+                string rawKey = kv.Key.Substring(CacheGroupKeepAlive.Length + 1);
+                yield return new KeyValuePair<string, DateTime>(rawKey, kv.Value);
+            }
+        }
+        #endregion
 
         #region 实时点播会话复用缓存
         // 通道编码 → 最近一次实时点播会话（跨请求共享，必须是 Singleton 上的实例字段，
@@ -207,7 +294,7 @@ namespace GB28181.Servers
             {
                 return false;
             }
-            return _VideoSessionKeepAlive.ContainsKey(KeyOfSession(gbid, info.SessionId));
+            return ContainsKeepAlive(KeyOfSession(gbid, info.SessionId));
         }
 
         /// <summary>协商成功后把占位替换为真实会话信息。</summary>
@@ -271,13 +358,7 @@ namespace GB28181.Servers
             if (string.IsNullOrEmpty(callId))
             {
                 // 整设备：清掉该设备所有保活记录与复用会话
-                foreach (var key in _VideoSessionKeepAlive.Keys)
-                {
-                    if (key.StartsWith(deviceId + ",", StringComparison.OrdinalIgnoreCase))
-                    {
-                        _VideoSessionKeepAlive.TryRemove(key, out _);
-                    }
-                }
+                RemoveKeepAliveByDevice(deviceId);
                 lock (_liveLock)
                 {
                     _liveSessions.Remove(deviceId);
@@ -286,8 +367,7 @@ namespace GB28181.Servers
             else
             {
                 // 精确到会话：只清该 CallId 对应的保活记录
-                string key = KeyOfSession(deviceId, callId);
-                _VideoSessionKeepAlive.TryRemove(key, out _);
+                RemoveKeepAlive(KeyOfSession(deviceId, callId));
                 RemoveLiveSession(deviceId, callId);
             }
         }
@@ -335,10 +415,8 @@ namespace GB28181.Servers
             {
                 return;
             }
-            lock (_deviceInfos)
-            {
-                _deviceInfos[device.DeviceID] = device;
-            }
+            AppCache.Set(AppCache.MakeKey(CacheGroupDeviceInfo, device.DeviceID), device,
+                TimeSpan.FromSeconds(CacheSlidingSeconds));
         }
 
         /// <summary>预置位查询响应</summary>
@@ -348,10 +426,8 @@ namespace GB28181.Servers
             {
                 return;
             }
-            lock (_presetInfos)
-            {
-                _presetInfos[preset.DeviceID] = preset;
-            }
+            AppCache.Set(AppCache.MakeKey(CacheGroupPreset, preset.DeviceID), preset,
+                TimeSpan.FromSeconds(CacheSlidingSeconds));
         }
 
         /// <summary>设备配置查询（ConfigDownload）响应</summary>
@@ -361,10 +437,8 @@ namespace GB28181.Servers
             {
                 return;
             }
-            lock (_deviceConfigs)
-            {
-                _deviceConfigs[config.DeviceID] = config;
-            }
+            AppCache.Set(AppCache.MakeKey(CacheGroupConfig, config.DeviceID), config,
+                TimeSpan.FromSeconds(CacheSlidingSeconds));
         }
 
         /// <summary>设备报警上报（入队，供接口拉取；超过上限丢最旧的，避免无界增长）</summary>
@@ -490,7 +564,8 @@ namespace GB28181.Servers
                 uint ssrc = _sipCoreMessageService.GetSSRC(taskResult.Item2.Body);
                 if (ssrc > 0)
                 {
-                    _sessionSsrc[gbid] = ssrc;
+                    AppCache.Set(AppCache.MakeKey(CacheGroupSsrc, gbid), ssrc,
+                        TimeSpan.FromSeconds(SsrcCacheSlidingSeconds));
                 }
             }
             catch (Exception ex)
@@ -504,8 +579,7 @@ namespace GB28181.Servers
         public uint GetSessionSsrc(string gbid)
         {
             if (string.IsNullOrEmpty(gbid)) { return 0; }
-            uint ssrc;
-            return _sessionSsrc.TryGetValue(gbid, out ssrc) ? ssrc : 0;
+            return AppCache.TryGet(AppCache.MakeKey(CacheGroupSsrc, gbid), out uint ssrc) ? ssrc : 0;
         }
         /// <summary>
         /// StartPlayback
@@ -554,8 +628,8 @@ namespace GB28181.Servers
         public bool Stop(string gbid, string sessionid)
         {
             string key = (gbid ?? "") + "," + (sessionid ?? "");
-            // 先摘掉保活记录：SIP 侧会话可能已被设备清理，不摘会一直留在表里（只增不减）
-            bool tracked = _VideoSessionKeepAlive.TryRemove(key, out _);
+            // 先摘掉保活记录：SIP 侧会话可能已被设备清理，不摘会一直留在表里（滑动过期兜底）
+            bool tracked = RemoveKeepAlive(key);
 
             var target = GetTargetMonitorService(gbid);
             if (target == null)
@@ -579,8 +653,6 @@ namespace GB28181.Servers
         #region 设备目录
         /// <summary>
         /// 目录查询响应：设备回目录后写入缓存，REST 接口按设备编码读取。
-        /// 注意：原实现里这段处理逻辑被整段注释、且构造函数中也没有订阅该事件，
-        /// 因此 Catalogs 永远为空 —— 目录接口必然超时返回空。
         /// </summary>
         private void _sipCoreMessageService_OnCatalogReceived(Catalog obj)
         {
@@ -589,10 +661,8 @@ namespace GB28181.Servers
                 return;
             }
 
-            lock (_Catalogs)
-            {
-                _Catalogs[obj.DeviceID] = obj;
-            }
+            AppCache.Set(AppCache.MakeKey(CacheGroupCatalog, obj.DeviceID), obj,
+                TimeSpan.FromSeconds(CatalogCacheSlidingSeconds));
         }
         /// <summary>
         /// Device Catalog Query
@@ -652,15 +722,12 @@ namespace GB28181.Servers
         #region 设备状态
         private void _sipCoreMessageService_OnDeviceStatusReceived(SIPEndPoint arg1, DeviceStatus arg2)
         {
-            if (!DeviceStatuses.ContainsKey(arg2.DeviceID))
+            if (arg2 == null || string.IsNullOrEmpty(arg2.DeviceID))
             {
-                DeviceStatuses.Add(arg2.DeviceID, arg2);
+                return;
             }
-            else
-            {
-                DeviceStatuses.Remove(arg2.DeviceID);
-                DeviceStatuses.Add(arg2.DeviceID, arg2);
-            }
+            AppCache.Set(AppCache.MakeKey(CacheGroupStatus, arg2.DeviceID), arg2,
+                TimeSpan.FromSeconds(CacheSlidingSeconds));
         }
         /// <summary>
         /// Device Status Query
@@ -678,19 +745,8 @@ namespace GB28181.Servers
             {
                 return;
             }
-            // 读取方（gRPC RecordFileQuery）会锁同一个对象，必须保持一致
-            lock (_RecordInfoes)
-            {
-                if (!_RecordInfoes.ContainsKey(obj.DeviceID))
-                {
-                    _RecordInfoes.Add(obj.DeviceID, obj);
-                }
-                else
-                {
-                    _RecordInfoes.Remove(obj.DeviceID);
-                    _RecordInfoes.Add(obj.DeviceID, obj);
-                }
-            }
+            AppCache.Set(AppCache.MakeKey(CacheGroupRecordInfo, obj.DeviceID), obj,
+                TimeSpan.FromSeconds(CacheSlidingSeconds));
         }
         /// <summary>
         /// History Record File Query
@@ -764,7 +820,8 @@ namespace GB28181.Servers
                 uint ssrc = _sipCoreMessageService.GetSSRC(sdp);
                 if (ssrc > 0)
                 {
-                    _sessionSsrc[gbid] = ssrc;
+                    AppCache.Set(AppCache.MakeKey(CacheGroupSsrc, gbid), ssrc,
+                        TimeSpan.FromSeconds(SsrcCacheSlidingSeconds));
                 }
             }
             catch (Exception ex)
@@ -782,7 +839,7 @@ namespace GB28181.Servers
         public bool BackVideoStopPlayingControlReq(string gbid, string sessionid)
         {
             string key = (gbid ?? "") + "," + (sessionid ?? "");
-            bool tracked = _VideoSessionKeepAlive.TryRemove(key, out _);
+            bool tracked = RemoveKeepAlive(key);
 
             var target = GetTargetMonitorService(gbid);
 
