@@ -157,3 +157,7 @@ packages.config
 
 # 部署打包产物（deploy.ps1 生成的镜像包）
 *.tar.gz
+
+# Python 编译缓存（simulator 脚本）
+__pycache__/
+*.pyc
