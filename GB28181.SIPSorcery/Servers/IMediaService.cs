@@ -13,12 +13,12 @@ namespace GB28181.Servers
         void RealVideoReq();
 
         /// <summary>
-        /// 实时视频请求
+        /// 实时视频请求；返回 (CSeq, CallId)，CallId 供 <see cref="WaitRequestResult(string)"/> 精确等待本会话的响应
         /// </summary>
-        int RealVideoReq(int[] mediaPort, string receiveIP, bool needResult);
+        Tuple<int, string> RealVideoReq(int[] mediaPort, string receiveIP, bool needResult);
 
         //if an operation need Result you can wait the Result by WaitRequestResult
-        Tuple<SIPRequest, SIPResponse> WaitRequestResult();
+        Tuple<SIPRequest, SIPResponse> WaitRequestResult(string callId);
 
         /// <summary>
         /// 取消实时视频请求
@@ -61,7 +61,7 @@ namespace GB28181.Servers
         /// <param name="beginTime">开始时间</param>
         /// <param name="endTime">结束时间</param>
         void BackVideoReq(DateTime beginTime, DateTime endTime);
-        int BackVideoReq(ulong beginTime, ulong endTime, int[] mediaPort, string receiveIP, bool needResult = false);
+        Tuple<int, string> BackVideoReq(ulong beginTime, ulong endTime, int[] mediaPort, string receiveIP, bool needResult = false);
 
         /// <summary>
         /// 录像文件下载请求
@@ -69,7 +69,7 @@ namespace GB28181.Servers
         /// <param name="beginTime">开始时间</param>
         /// <param name="endTime">结束时间</param>
         void VideoDownloadReq(DateTime beginTime, DateTime endTime);
-        int VideoDownloadReq(DateTime beginTime, DateTime endTime, int[] mediaPort, string receiveIP, bool needResult = false);
+        Tuple<int, string> VideoDownloadReq(DateTime beginTime, DateTime endTime, int[] mediaPort, string receiveIP, bool needResult = false);
 
         /// <summary>
         /// 录像点播视频播放速度控制请求

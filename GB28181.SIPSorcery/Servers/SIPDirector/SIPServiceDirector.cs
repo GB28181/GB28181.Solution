@@ -467,8 +467,8 @@ namespace GB28181.Servers
             }
             var taskResult = await Task.Factory.StartNew(() =>
             {
-                var cSeq = target.RealVideoReq(mediaPort, receiveIP, true);
-                var result = target.WaitRequestResult();
+                var sent = target.RealVideoReq(mediaPort, receiveIP, true);
+                var result = target.WaitRequestResult(sent.Item2);
                 return result;
             });
             // WaitRequestResult 现在带超时（超时返回 null），必须先判空再解引用
@@ -526,8 +526,8 @@ namespace GB28181.Servers
             }
             var taskResult = await Task.Factory.StartNew(() =>
             {
-                var cSeq = target.BackVideoReq(beginTime, endTime, mediaPort, receiveIP, true);
-                var result = target.WaitRequestResult();
+                var sent = target.BackVideoReq(beginTime, endTime, mediaPort, receiveIP, true);
+                var result = target.WaitRequestResult(sent.Item2);
                 return result;
             });
             // 同上：超时返回 null，需判空
@@ -715,8 +715,8 @@ namespace GB28181.Servers
             }
             var taskResult = await Task.Factory.StartNew(() =>
             {
-                var cSeq = target.VideoDownloadReq(beginTime, endTime, mediaPort, receiveIP, true);
-                var result = target.WaitRequestResult();
+                var sent = target.VideoDownloadReq(beginTime, endTime, mediaPort, receiveIP, true);
+                var result = target.WaitRequestResult(sent.Item2);
                 return result;
             });
             // 同上：超时返回 null，需判空

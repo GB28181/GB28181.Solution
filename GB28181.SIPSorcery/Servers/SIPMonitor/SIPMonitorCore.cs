@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Net.Sockets;
 using System.Threading;
+using System.Threading.Tasks;
 using GB28181.App;
 using GB28181.Config;
 using GB28181.Logger4Net;
@@ -23,11 +24,15 @@ namespace GB28181.Servers.SIPMonitor
     {
         #region 私有字段
         private static ILog logger = AppState.logger;
-        private AutoResetEvent _autoResetEventForRpc = new AutoResetEvent(false);
 
         //concurent requet/reply
         private ConcurrentDictionary<string, SIPRequest> _syncRequestContext = new ConcurrentDictionary<string, SIPRequest>();
-        private ConcurrentQueue<Tuple<SIPRequest, SIPResponse>> _syncResponseContext = new ConcurrentQueue<Tuple<SIPRequest, SIPResponse>>();
+        /// <summary>
+        /// 按 Call-ID 隔离的响应等待器：AckRequest 收到 200 OK 时完成对应 CallId 的 TCS，
+        /// 多个并发点播（同一设备多通道）各自等待自己的响应，不再共享单个 AutoResetEvent。
+        /// </summary>
+        private readonly ConcurrentDictionary<string, TaskCompletionSource<Tuple<SIPRequest, SIPResponse>>> _responseWaiters =
+            new ConcurrentDictionary<string, TaskCompletionSource<Tuple<SIPRequest, SIPResponse>>>(StringComparer.Ordinal);
         private ISipMessageCore _sipMsgCoreService;
         /// <summary>
         /// 远程终结点
@@ -115,11 +120,12 @@ namespace GB28181.Servers.SIPMonitor
 
 
         /// <summary>
-        /// 实时视频请求
+        /// 实时视频请求；返回 (CSeq, CallId)。needResult=true 时按 CallId 登记等待器，
+        /// 供 <see cref="WaitRequestResult(string)"/> 精确等待本会话的 200 OK。
         /// </summary>
         /// <param name="mediaPort">接收Port</param>
         /// <param name="receiveIP">接收IP</param>
-        public int RealVideoReq(int[] mediaPort, string receiveIP, bool needResult = false)
+        public Tuple<int, string> RealVideoReq(int[] mediaPort, string receiveIP, bool needResult = false)
         {
             _mediaPort = mediaPort;
             //  _mediaPort = _msgCore.SetMediaPort();
@@ -151,8 +157,11 @@ namespace GB28181.Servers.SIPMonitor
             if (needResult)
             {
                 _syncRequestContext.TryAdd(callId, sipRequest);
+                // 发送前注册等待器，避免设备 200 OK 先于注册到达而丢失结果
+                _responseWaiters[callId] = new TaskCompletionSource<Tuple<SIPRequest, SIPResponse>>(
+                    TaskCreationOptions.RunContinuationsAsynchronously);
             }
-            return cSeq;
+            return Tuple.Create(cSeq, callId);
         }
 
 
@@ -215,13 +224,12 @@ namespace GB28181.Servers.SIPMonitor
                 SIPRequest request = _syncRequestContext[response.Header.CallId];
 
                 var targetValue = new Tuple<SIPRequest, SIPResponse>(request, response);
-                //update the collection
-                _syncResponseContext.Enqueue(targetValue);
-
-                //notice worker to go 
-                _autoResetEventForRpc.Set();
-                //remove it for collection.
-
+                // 完成对应 CallId 的等待者：并发点播各自唤醒自己的等待线程，
+                // 不再通过单个 AutoResetEvent 广播（避免唤醒错等待者 / 拿错响应）。
+                if (_responseWaiters.TryGetValue(response.Header.CallId, out TaskCompletionSource<Tuple<SIPRequest, SIPResponse>> waiter))
+                {
+                    waiter.TrySetResult(targetValue);
+                }
 
             }
             _sipMsgCoreService.SendRequest(RemoteEndPoint, ackReq);
@@ -251,38 +259,23 @@ namespace GB28181.Servers.SIPMonitor
         /// </summary>
         public void ByeVideoReq()
         {
-            if (_reqSession == null)
+            // 设备结束推流（MediaStatus 通知）或平台主动清理：不依赖"最后一次请求"字段 _reqSession，
+            // 遍历当前设备所有挂起会话逐个发 BYE 释放。原实现只对最后请求发 BYE，
+            // 同一设备多路并发（多通道同时点播）时会漏释放其它会话。
+            foreach (var kv in _syncRequestContext.ToArray())
             {
-                return;
+                try
+                {
+                    if (ByeVideoReq(kv.Key))
+                    {
+                        logger.Info("ByeVideoReq(全部释放): 已释放会话 " + kv.Key + "，DeviceId=" + DeviceId);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    logger.Warn("ByeVideoReq(全部释放): 会话 " + kv.Key + " 释放失败 " + ex.Message);
+                }
             }
-            SIPURI localUri = new SIPURI(_sipMsgCoreService.LocalSIPId, _sipMsgCoreService.LocalEP.ToHost(), "");
-            SIPURI remoteUri = new SIPURI(DeviceId, RemoteEndPoint.ToHost(), "");
-            SIPFromHeader from = _reqSession.Header.From;
-            SIPToHeader to = _reqSession.Header.To;
-            // 无参 BYE 也用该会话自己的 To-Tag，取不到再退回单字段 _toTag
-            to.ToTag = _toTags.TryGetValue(_reqSession.Header.CallId, out string noArgSessionToTag) ? noArgSessionToTag : _toTag;
-            SIPRequest byeReq = _sipTransport.GetRequest(SIPMethodsEnum.BYE, remoteUri);
-            SIPHeader header = new SIPHeader(from, to, _reqSession.Header.CSeq + 1, _reqSession.Header.CallId)
-            {
-                CSeqMethod = SIPMethodsEnum.BYE,
-                // 同上：会话里存的 Via 可能已被清空，缺失时会让事务创建抛异常，BYE 根本发不出去
-                Vias = HasVias(_reqSession.Header.Vias) ? _reqSession.Header.Vias : byeReq.Header.Vias,
-                UserAgent = GBSIPConstants.SIP_USERAGENT_STRING,
-                Contact = _reqSession.Header.Contact
-            };
-            byeReq.Header = header;
-            Stop();
-            // 无参 BYE 也要清理会话表，否则 _syncRequestContext / _toTags 只增不减
-            string callId = _reqSession.Header.CallId;
-            if (!string.IsNullOrEmpty(callId))
-            {
-                _syncRequestContext.TryRemove(callId, out _);
-                _toTags.TryRemove(callId, out _);
-                LiveSessionStore.Remove(callId);
-            }
-            // BYE 用直发：可靠事务要求请求必须带 Via，会话表里的 Via 一旦缺失事务创建就会失败，
-            // 导致设备侧会话永远挂着、再次点播被拒；BYE 不需要重传，直发即可（与音频 BYE 一致）
-            _sipMsgCoreService.SendRequest(RemoteEndPoint, byeReq);
         }
         public bool ByeVideoReq(string sessionid)
         {
@@ -596,7 +589,7 @@ namespace GB28181.Servers.SIPMonitor
             _sipMsgCoreService.SendRequest(RemoteEndPoint, backReq);
             _reqSession = backReq;
         }
-        public int BackVideoReq(ulong beginTime, ulong endTime, int[] mediaPort, string receiveIP, bool needResult = false)
+        public Tuple<int, string> BackVideoReq(ulong beginTime, ulong endTime, int[] mediaPort, string receiveIP, bool needResult = false)
         {
             //_mediaPort = _sipMsgCoreService.SetMediaPort();
 
@@ -633,8 +626,11 @@ namespace GB28181.Servers.SIPMonitor
             if (needResult)
             {
                 _syncRequestContext.TryAdd(callId, backReq);
+                // 发送前注册等待器，避免设备 200 OK 先于注册到达而丢失结果
+                _responseWaiters[callId] = new TaskCompletionSource<Tuple<SIPRequest, SIPResponse>>(
+                    TaskCreationOptions.RunContinuationsAsynchronously);
             }
-            return cSeq;
+            return Tuple.Create(cSeq, callId);
         }
 
         /// <summary>
@@ -685,7 +681,7 @@ namespace GB28181.Servers.SIPMonitor
             //_realTask.OnCloseRTPChannel += Task_OnCloseRTPChannel;
             //_realTask.Start();
         }
-        public int VideoDownloadReq(DateTime beginTime, DateTime endTime, int[] mediaPort, string receiveIP, bool needResult = false)
+        public Tuple<int, string> VideoDownloadReq(DateTime beginTime, DateTime endTime, int[] mediaPort, string receiveIP, bool needResult = false)
         {
             //_mediaPort = _sipMsgCoreService.SetMediaPort();
 
@@ -724,8 +720,11 @@ namespace GB28181.Servers.SIPMonitor
             if (needResult)
             {
                 _syncRequestContext.TryAdd(callId, backReq);
+                // 发送前注册等待器，避免设备 200 OK 先于注册到达而丢失结果
+                _responseWaiters[callId] = new TaskCompletionSource<Tuple<SIPRequest, SIPResponse>>(
+                    TaskCreationOptions.RunContinuationsAsynchronously);
             }
-            return cSeq;
+            return Tuple.Create(cSeq, callId);
         }
 
 
@@ -2328,19 +2327,29 @@ namespace GB28181.Servers.SIPMonitor
 
         //Wait Result of the Operation
         /// <summary>
-        /// 等待本次操作对应的 SIP 响应（由 AckRequest 唤醒）。
-        /// 原实现用 WaitOne() 无超时等待，设备不响应时会永久阻塞，进而挂住 gRPC 请求；
-        /// 这里限定等待上限，超时返回 null，由调用方按“未收到响应”处理。
+        /// 等待本次操作对应的 SIP 响应（由 AckRequest 按 CallId 完成等待器）。
+        /// 原实现用单 AutoResetEvent + 队列，同一设备并发多会话会唤醒错等待者 / 拿错响应；
+        /// 现按 CallId 精确等待，超时返回 null，由调用方按“未收到响应”处理。
         /// </summary>
-        public Tuple<SIPRequest, SIPResponse> WaitRequestResult()
+        public Tuple<SIPRequest, SIPResponse> WaitRequestResult(string callId)
         {
-            if (!_autoResetEventForRpc.WaitOne(TimeSpan.FromSeconds(WaitResultSeconds)))
+            TaskCompletionSource<Tuple<SIPRequest, SIPResponse>> tcs;
+            if (string.IsNullOrEmpty(callId) || !_responseWaiters.TryGetValue(callId, out tcs))
             {
-                logger.Warn("WaitRequestResult 超时（" + WaitResultSeconds + "s），未收到设备 SIP 响应: " + DeviceId);
+                logger.Warn("WaitRequestResult: 找不到等待器（CallId 缺失或未登记），DeviceId=" + DeviceId);
                 return null;
             }
-            _syncResponseContext.TryDequeue(out Tuple<SIPRequest, SIPResponse> sipResult);
-            return sipResult;
+
+            Task<Tuple<SIPRequest, SIPResponse>> task = tcs.Task;
+            if (!task.Wait(TimeSpan.FromSeconds(WaitResultSeconds)))
+            {
+                logger.Warn("WaitRequestResult 超时（" + WaitResultSeconds + "s），未收到设备 SIP 响应: " + DeviceId);
+                _responseWaiters.TryRemove(callId, out _);
+                return null;
+            }
+
+            _responseWaiters.TryRemove(callId, out _);
+            return task.IsCompletedSuccessfully ? task.Result : null;
         }
     }
 }

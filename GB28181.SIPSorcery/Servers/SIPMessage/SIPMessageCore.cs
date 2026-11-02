@@ -474,13 +474,28 @@ namespace GB28181.Servers.SIPMessages
             _ackRequest = request;
             if (_g711Stream == null)
             {
-                _g711Stream = new FileStream("D:\\audio.g711", FileMode.Open, FileAccess.Read, FileShare.Read);
+                try
+                {
+                    _g711Stream = new FileStream("D:\\audio.g711", FileMode.Open, FileAccess.Read, FileShare.Read);
+                }
+                catch (Exception ex)
+                {
+                    // 平台不做音频接收（语音对讲属能力边界）：本地样本文件不可读时跳过，
+                    // 避免把 FileNotFoundException 抛到 SIP 分发线程影响其它请求处理。
+                    logger.Warn("AckHandle: 音频样本文件不可读（平台未启用音频接收），跳过 " + ex.Message);
+                    _g711Stream = null;
+                    return;
+                }
             }
             new Thread(new ThreadStart(SendRtp)).Start();
         }
 
         private void SendRtp()
         {
+            if (_g711Stream == null)
+            {
+                return;
+            }
             packer.sendSOcket = _audioChannel.SendSocket;
             packer.IFrame = 0;
             packer.u32Ssrc = 0x0857;

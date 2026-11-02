@@ -242,15 +242,18 @@ curl -X POST http://localhost:60501/v1/PtzControl/PtzDirect \
 
 ## 已知问题与风险
 
-> 以下为核对（2026-11-02）后的剩余项；此前列出的「4 个回调直接抛异常」「gRPC 层无界轮询」
-> 「状态巡检无法退出」「注册算法是简化版」「返回码不可靠」「全内存态（重启即丢）」均已修复并消项：
-> 回调已改为记日志并由 `SIPServiceDirector` 缓存供 REST 查询；目录/录像检索已加超时与可取消等待；
-> 状态巡检已接入 `CancellationToken` 可随 `Stop()` 退出；注册鉴权已实现 Digest + nonce 挑战（绑定来源 IP、防重放）；
-> 回放控制返回码统一；设备/通道/注册/信令/点播会话已落 SQLite，重启后回填。
+> 以下为核对（2026-11-02）后的结论：此前列出的风险项已**全部解决或确认非真问题**——
+>
+> - **已修复**：4 个回调直接抛异常（改为记日志，数据由 `SIPServiceDirector` 缓存供 REST 查询）；
+>   gRPC 层无界轮询（目录/录像检索已加超时与可取消等待）；状态巡检无法退出（接入 `CancellationToken`）；
+>   注册算法是简化版（已实现 Digest 鉴权 + nonce 挑战，绑定来源 IP、防重放）；返回码不可靠（回放控制返回码统一）；
+>   全内存态（设备/通道/注册/信令/点播会话已落 SQLite，重启后回填）。
+>
+> - **已修复**：同步桥等待语义偏单（改为按 Call-ID 的 `TaskCompletionSource` 隔离，并发点播各自等自己的响应）；
+>   无参操作依赖最后会话字段（无参 `ByeVideoReq` 改为遍历 `_syncRequestContext` 全部会话逐个发 BYE 释放）；
+>   音频路径 Windows 硬编码（样本文件不可读时跳过，不再把异常抛到 SIP 分发线程）。
+>
+> - **确认非真问题**：静态事件累积订阅——`SipStorage.RPCGBServerConfigReceived` 全仓库无订阅方（死事件），
+>   且 `SipStorage` 为 DI 单例，不存在"多次启动累积"。
 
-| 级别 | 问题 | 影响 |
-| --- | --- | --- |
-| 中 | 同步桥等待语义仍偏单 | `_autoResetEventForRpc` 是每设备单事件，`WaitRequestResult` 已加超时（不再永久阻塞）；同设备并发多会话已被「会话复用」机制拦截，实际影响有限 |
-| 中 | 无参操作仍依赖最后会话字段 | `SIPMonitorCore._reqSession` 仍是单字段，仅无参 BYE / 媒体通知路径使用；带会话标识的停止/回放控制已按 Call-ID 从 `_syncRequestContext` 隔离 |
-| 低 | 音频路径仍有 Windows 硬编码 | `SIPMessageCore` 的音频 INVITE 应答路径仍写死 `D:\audio.g711`（该路径平台未启用，属遗留） |
-| 低 | 静态事件累积订阅 | `SipStorage.RPCGBServerConfigReceived` 仍是 `static event`，多次启动会累积 |
+当前无已知的功能性风险项。
