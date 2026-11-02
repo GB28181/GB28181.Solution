@@ -154,3 +154,6 @@ $RECYCLE.BIN/
 /packages
 packages.config
 *.orig
+
+# 部署打包产物（deploy.ps1 生成的镜像包）
+*.tar.gz

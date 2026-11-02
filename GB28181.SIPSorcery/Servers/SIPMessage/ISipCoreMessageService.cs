@@ -104,6 +104,13 @@ namespace GB28181.Servers.SIPMessages
         /// 历史媒体发送结束接收
         /// </summary>
         event Action<SIPEndPoint, MediaStatus> OnMediaStatusReceived;
+
+        /// <summary>
+        /// 设备侧媒体会话已结束（收到 MediaStatus 结束通知 / 设备主动 BYE）。
+        /// 参数：设备编码 + CallId；CallId 为空表示该设备所有实时会话均已结束。
+        /// </summary>
+        event Action<string, string> OnLiveSessionClosed;
+
         /// <summary>
         /// 响应状态码接收
         /// </summary>

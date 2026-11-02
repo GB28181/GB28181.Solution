@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8" />
+    <title>设备日志</title>
+    <link rel="stylesheet" href="../assets/css/admin.css" />
+</head>
+<body>
+
+<div class="toolbar">
+    <div class="form-item">
+        <label>设备</label>
+        <select id="deviceSel" class="w-260"></select>
+    </div>
+    <div class="form-item">
+        <label>关键字</label>
+        <input type="text" id="keyword" class="w-220" placeholder="设备编码 / 方法 / 类型 / 摘要" />
+    </div>
+    <label class="text-secondary" style="font-size:13px;">
+        <input type="checkbox" id="autoRefresh" checked /> 自动刷新（3 秒）
+    </label>
+    <button class="btn btn-primary" id="btnRefresh">刷新</button>
+</div>
+
+<div class="alert info">
+    <div>
+        日志来自平台内存（每台设备最多 300 条，心跳最多 60 秒记一条），平台服务重启后会清空。<br />
+        「全部在线设备」最多合并前 20 台在线设备的最近 30 条；需要完整记录时请选择单台设备。
+    </div>
+</div>
+
+<div class="stat-row">
+    <div class="stat">
+        <div class="label">当前范围</div>
+        <div class="value" id="statScope" style="font-size:14px;">—</div>
+    </div>
+    <div class="stat">
+        <div class="label">日志条数</div>
+        <div class="value" id="statCount">0</div>
+    </div>
+    <div class="stat">
+        <div class="label">显示条数</div>
+        <div class="value ok" id="statShown">0</div>
+    </div>
+    <div class="stat">
+        <div class="label">最近刷新</div>
+        <div class="value" id="statTime" style="font-size:14px;">—</div>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-head">
+        <div class="card-title">设备通讯日志</div>
+        <span class="pill brand" id="hint">加载中…</span>
+    </div>
+    <div class="table-wrap" style="max-height:620px;overflow:auto;">
+        <table class="data">
+            <thead>
+            <tr>
+                <th class="nowrap">时间</th>
+                <th class="nowrap">设备编码</th>
+                <th class="nowrap">方向</th>
+                <th class="nowrap">方法</th>
+                <th class="nowrap">类型</th>
+                <th>摘要</th>
+            </tr>
+            </thead>
+            <tbody id="tbody">
+            <tr><td colspan="6" class="empty">加载中…</td></tr>
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<script src="../assets/common/js/jquery-1.12.4.js"></script>
+<script src="../config/appsettings.js"></script>
+<script src="../assets/js/api.js"></script>
+<script src="../assets/js/page.js"></script>
+<script>
+    $(function () {
+        var ALL = '__all__';
+        var MAX_ALL_DEVICES = 20;   // 全部设备模式下最多并发查询的台数
+        var PER_DEVICE_LIMIT = 30;  // 全部设备模式每台取最近多少条
+        var SINGLE_LIMIT = 200;     // 单台设备取最近多少条
+        var MAX_SHOW = 500;
+
+        var devices = [];
+        var rows = [];
+        var loading = false;
+        var timer = null;
+
+        function onlineDevices() {
+            return devices.filter(function (d) {
+                return GB.Api.field(d, ['online'], false) === true;
+            });
+        }
+
+        function scopeText() {
+            var id = $('#deviceSel').val() || ALL;
+            if (id !== ALL) { return id; }
+            var n = onlineDevices().slice(0, MAX_ALL_DEVICES).length;
+            return '全部在线设备（' + n + ' 台）';
+        }
+
+        function normalize(deviceId, it) {
+            return {
+                time: GB.Api.field(it, ['time'], ''),
+                deviceId: deviceId,
+                direction: GB.Api.field(it, ['direction'], ''),
+                method: GB.Api.field(it, ['method'], ''),
+                cmdType: GB.Api.field(it, ['cmdType'], ''),
+                summary: GB.Api.field(it, ['summary'], '')
+            };
+        }
+
+        function render() {
+            var kw = $.trim($('#keyword').val()).toLowerCase();
+            var view = rows;
+            if (kw) {
+                view = rows.filter(function (r) {
+                    return (r.deviceId + ' ' + r.direction + ' ' + r.method + ' ' + r.cmdType + ' ' + r.summary)
+                        .toLowerCase().indexOf(kw) >= 0;
+                });
+            }
+
+            var $tb = $('#tbody');
+            if (!view.length) {
+                $tb.html('<tr><td colspan="6" class="empty">' +
+                    (rows.length ? '没有匹配关键字的日志' : '暂无设备通讯日志') + '</td></tr>');
+            } else {
+                var html = '';
+                view.slice(0, MAX_SHOW).forEach(function (r) {
+                    var dirHtml = r.direction === 'IN'
+                        ? '<span class="pill brand">IN</span>'
+                        : '<span class="pill">OUT</span>';
+                    html += '<tr>' +
+                        '<td class="mono nowrap">' + GB.esc(r.time) + '</td>' +
+                        '<td class="mono nowrap">' + GB.esc(r.deviceId) + '</td>' +
+                        '<td class="nowrap">' + dirHtml + '</td>' +
+                        '<td class="nowrap">' + GB.esc(r.method) + '</td>' +
+                        '<td class="nowrap">' + GB.esc(r.cmdType) + '</td>' +
+                        '<td>' + GB.esc(r.summary) + '</td>' +
+                        '</tr>';
+                });
+                $tb.html(html);
+            }
+
+            $('#statScope').text(scopeText());
+            $('#statCount').text(rows.length);
+            $('#statShown').text(view.length);
+            $('#statTime').text(new Date().toLocaleTimeString());
+            $('#hint').text('共 ' + rows.length + ' 条' + (view.length !== rows.length ? ('，匹配 ' + view.length + ' 条') : ''));
+        }
+
+        function loadDevices() {
+            return $.getJSON('/admin/api/devices').done(function (rep) {
+                devices = (rep && rep.devices) || [];
+                var keep = $('#deviceSel').val() || ALL;
+                var html = '<option value="' + ALL + '">全部在线设备（最多 ' + MAX_ALL_DEVICES + ' 台）</option>';
+                devices.forEach(function (d) {
+                    var id = GB.Api.field(d, ['deviceId'], '');
+                    if (!id) { return; }
+                    var online = GB.Api.field(d, ['online'], false) === true;
+                    html += '<option value="' + GB.esc(id) + '">' + GB.esc(id) +
+                        (online ? '（在线）' : '（离线）') + '</option>';
+                });
+                if (!devices.length) {
+                    html = '<option value="' + ALL + '">暂无已注册设备</option>';
+                }
+                $('#deviceSel').html(html);
+                if ($('#deviceSel option[value="' + keep + '"]').length) {
+                    $('#deviceSel').val(keep);
+                }
+            });
+        }
+
+        function refresh() {
+            if (loading) { return; }
+            loading = true;
+
+            var id = $('#deviceSel').val() || ALL;
+            var targets;
+            if (id === ALL) {
+                targets = onlineDevices().slice(0, MAX_ALL_DEVICES).map(function (d) {
+                    return { deviceId: GB.Api.field(d, ['deviceId'], ''), limit: PER_DEVICE_LIMIT };
+                });
+            } else {
+                targets = [{ deviceId: id, limit: SINGLE_LIMIT }];
+            }
+            targets = targets.filter(function (t) { return !!t.deviceId; });
+
+            if (!targets.length) {
+                rows = [];
+                loading = false;
+                render();
+                return;
+            }
+
+            var pending = targets.length;
+            var collected = [];
+            targets.forEach(function (t) {
+                GB.Api.deviceCommLog(t.deviceId, t.limit)
+                    .done(function (reply) {
+                        var items = GB.Api.field(reply, ['items'], []) || [];
+                        items.forEach(function (it) {
+                            collected.push(normalize(t.deviceId, it));
+                        });
+                    })
+                    .fail(function (xhr) {
+                        GB.toast('读取 ' + t.deviceId + ' 日志失败：' + GB.Api.errText(xhr));
+                    })
+                    .always(function () {
+                        pending--;
+                        if (pending > 0) { return; }
+                        collected.sort(function (a, b) {
+                            return a.time < b.time ? 1 : (a.time > b.time ? -1 : 0);
+                        });
+                        rows = collected;
+                        loading = false;
+                        render();
+                    });
+            });
+        }
+
+        function setupTimer() {
+            if (timer) { clearInterval(timer); timer = null; }
+            if ($('#autoRefresh').is(':checked')) {
+                timer = setInterval(refresh, 3000);
+            }
+        }
+
+        $('#deviceSel').on('change', refresh);
+        $('#keyword').on('input', render);
+        $('#btnRefresh').on('click', function () {
+            loadDevices().always(refresh);
+        });
+        $('#autoRefresh').on('change', setupTimer);
+
+        loadDevices().always(function () {
+            refresh();
+            setupTimer();
+        });
+    });
+</script>
+</body>
+</html>

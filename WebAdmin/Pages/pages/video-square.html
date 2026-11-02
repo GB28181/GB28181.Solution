@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8" />
+    <title>视频广场</title>
+    <link rel="stylesheet" href="../assets/css/admin.css" />
+    <style>
+        .vs-toolbar { margin-bottom: 12px; }
+        .vs-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+            gap: 14px;
+        }
+        .vs-card {
+            display: flex;
+            gap: 12px;
+            align-items: flex-start;
+            padding: 14px;
+            border: 1px solid #e2e8f0;
+            border-radius: 12px;
+            background: #fff;
+            text-decoration: none;
+            color: inherit;
+            transition: box-shadow .15s ease, transform .15s ease, border-color .15s ease;
+        }
+        .vs-card:hover {
+            border-color: #93c5fd;
+            box-shadow: 0 8px 20px rgba(15, 23, 42, .08);
+            transform: translateY(-2px);
+        }
+        .vs-icon {
+            flex: none;
+            width: 48px;
+            height: 48px;
+            border-radius: 12px;
+            background: linear-gradient(135deg, #dbeafe, #bfdbfe);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: #1d4ed8;
+        }
+        .vs-icon.off { background: #f1f5f9; color: #94a3b8; }
+        .vs-icon svg { width: 26px; height: 26px; }
+        .vs-body { min-width: 0; flex: 1; }
+        .vs-title {
+            font-weight: 600;
+            font-size: 15px;
+            line-height: 1.35;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+        .vs-sub {
+            margin-top: 3px;
+            font-size: 12px;
+            color: #64748b;
+            font-family: Consolas, Monaco, monospace;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+        .vs-meta {
+            margin-top: 7px;
+            font-size: 12px;
+            color: #94a3b8;
+            display: flex;
+            justify-content: space-between;
+            gap: 8px;
+        }
+        .vs-meta span:first-child {
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+        .vs-empty {
+            grid-column: 1 / -1;
+            padding: 48px 16px;
+            text-align: center;
+            color: #64748b;
+            border: 1px dashed #cbd5e1;
+            border-radius: 12px;
+            background: #f8fafc;
+        }
+        .vs-empty .btn { margin-top: 14px; }
+    </style>
+</head>
+<body>
+
+<div class="toolbar vs-toolbar">
+    <div class="form-item">
+        <label>搜索</label>
+        <input type="text" id="keyword" class="w-220" placeholder="名称 / 通道编码 / 厂商 / 型号" />
+    </div>
+    <label class="text-secondary" style="font-size:13px;">
+        <input type="checkbox" id="onlyOnline" /> 只看在线
+    </label>
+    <div class="grow"></div>
+    <button class="btn btn-primary" id="btnSync">刷新目录</button>
+    <button class="btn btn-plain" id="btnRefresh">刷新</button>
+</div>
+
+<div class="alert info">
+    <div>
+        视频广场展示平台已落库的设备目录通道（<code>DeviceCatalog/GetChannels</code>）。
+        点「刷新目录」会向在线设备重新查询目录，结果由平台落库；查询失败的设备保留上一次结果。点击卡片进入详细播放页。
+    </div>
+</div>
+
+<div class="stat-row">
+    <div class="stat">
+        <div class="label">摄像头总数</div>
+        <div class="value" id="statTotal">0</div>
+    </div>
+    <div class="stat">
+        <div class="label">在线</div>
+        <div class="value ok" id="statOnline">0</div>
+    </div>
+    <div class="stat">
+        <div class="label">离线/未知</div>
+        <div class="value" id="statOffline">0</div>
+    </div>
+    <div class="stat">
+        <div class="label">目录更新于</div>
+        <div class="value" id="statSync" style="font-size:14px;">—</div>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-head">
+        <div class="card-title">全部摄像头</div>
+        <span class="pill brand" id="hint">加载中…</span>
+    </div>
+    <div class="card-body">
+        <div class="vs-grid" id="grid">
+            <div class="vs-empty">加载中…</div>
+        </div>
+    </div>
+</div>
+
+<script src="../assets/common/js/jquery-1.12.4.js"></script>
+<script src="../config/appsettings.js"></script>
+<script src="../assets/js/api.js"></script>
+<script src="../assets/js/page.js"></script>
+<script>
+    $(function () {
+        var channels = [];
+        var updatedAt = '';
+        var loading = false;
+        var autoSyncTried = false;
+
+        var ICON =
+            '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" ' +
+            'stroke-linecap="round" stroke-linejoin="round">' +
+            '<rect x="3" y="6" width="12" height="12" rx="2"></rect>' +
+            '<path d="M15 10l6-3v10l-6-3"></path>' +
+            '<circle cx="9" cy="12" r="2.2"></circle>' +
+            '</svg>';
+
+        function isOnline(status) {
+            var s = String(status == null ? '' : status).trim().toLowerCase();
+            return s === 'on' || s === 'online' || s === '0' || s === 'true';
+        }
+
+        function statusInfo(status) {
+            var raw = String(status == null ? '' : status).trim();
+            if (!raw) { return { text: '未知', cls: '', online: false }; }
+            if (isOnline(raw)) { return { text: '在线', cls: 'on', online: true }; }
+            return { text: '离线', cls: 'off', online: false };
+        }
+
+        function render() {
+            var kw = $.trim($('#keyword').val()).toLowerCase();
+            var onlyOnline = $('#onlyOnline').is(':checked');
+
+            var view = channels.filter(function (c) {
+                if (onlyOnline && !statusInfo(c.status).online) { return false; }
+                if (!kw) { return true; }
+                var text = [c.name, c.channelId, c.deviceId, c.manufacturer, c.model]
+                    .join(' ').toLowerCase();
+                return text.indexOf(kw) >= 0;
+            });
+
+            var online = channels.filter(function (c) { return statusInfo(c.status).online; }).length;
+            $('#statTotal').text(channels.length);
+            $('#statOnline').text(online);
+            $('#statOffline').text(channels.length - online);
+            $('#statSync').text(updatedAt || '—');
+            $('#hint').text(onlyOnline || kw
+                ? ('显示 ' + view.length + ' / ' + channels.length + ' 个')
+                : ('共 ' + channels.length + ' 个'));
+
+            var $grid = $('#grid');
+            if (!view.length) {
+                $grid.html('<div class="vs-empty">' +
+                    (channels.length ? '没有匹配的摄像头' : '暂无摄像头，请点击「刷新目录」') +
+                    (channels.length ? '' : '<br/><button class="btn btn-primary" id="btnEmptySync">刷新目录</button>') +
+                    '</div>');
+                return;
+            }
+
+            var html = '';
+            view.forEach(function (c) {
+                var st = statusInfo(c.status);
+                var title = c.name || c.channelId || '未命名摄像头';
+                var sub = c.channelId || '';
+                var meta = [c.manufacturer, c.model].filter(function (x) { return !!x; }).join(' · ')
+                    || c.deviceId || '';
+                var href = '/pages/device-detail.html?deviceid=' + encodeURIComponent(c.deviceId || '') +
+                    '&channel=' + encodeURIComponent(c.channelId || '');
+                html += '<a class="vs-card" href="' + GB.esc(href) + '" title="' + GB.esc(title) + '">' +
+                    '<div class="vs-icon' + (st.online ? '' : ' off') + '">' + ICON + '</div>' +
+                    '<div class="vs-body">' +
+                        '<div class="vs-title">' + GB.esc(title) + '</div>' +
+                        '<div class="vs-sub">' + GB.esc(sub) + '</div>' +
+                        '<div class="vs-meta"><span>' + GB.esc(meta) + '</span>' +
+                        '<span class="pill ' + st.cls + '">' + st.text + '</span></div>' +
+                    '</div>' +
+                    '</a>';
+            });
+            $grid.html(html);
+        }
+
+        function loadChannels() {
+            if (loading) { return; }
+            loading = true;
+            var needRefresh = false;
+            $.getJSON('/admin/api/channels')
+                .done(function (rep) {
+                    channels = (rep && rep.channels) || [];
+                    updatedAt = (rep && rep.updatedAt) || '';
+                    render();
+                    if (!channels.length && !autoSyncTried) {
+                        autoSyncTried = true;
+                        needRefresh = true;
+                    }
+                })
+                .fail(function (xhr) {
+                    $('#hint').text('读取失败');
+                    GB.toast(GB.Api.errText(xhr, '读取摄像头列表失败'));
+                })
+                .always(function () {
+                    loading = false;
+                    if (needRefresh) { refreshChannels(true); }
+                });
+        }
+
+        function refreshChannels(silent) {
+            if (loading) { return; }
+            loading = true;
+            var reload = false;
+            var $btn = $('#btnSync').prop('disabled', true).text('查询中…');
+            $('#hint').text('正在向在线设备查询目录…');
+            $.ajax({ url: '/admin/api/channels/refresh', method: 'POST', dataType: 'json' })
+                .done(function (rep) {
+                    if (rep && rep.success) {
+                        if (!silent) { GB.toast(rep.message || '目录已刷新'); }
+                        reload = true;
+                    } else {
+                        var msg = (rep && rep.message) || '刷新失败';
+                        $('#hint').text(msg);
+                        if (!silent) { GB.toast(msg); }
+                    }
+                })
+                .fail(function (xhr) {
+                    var msg = GB.Api.errText(xhr, '刷新摄像头目录失败');
+                    $('#hint').text(msg);
+                    if (!silent) { GB.toast(msg); }
+                })
+                .always(function () {
+                    $btn.prop('disabled', false).text('刷新目录');
+                    loading = false;
+                    if (reload) { loadChannels(); }
+                });
+        }
+
+        $('#keyword').on('input', render);
+        $('#onlyOnline').on('change', render);
+        $('#btnRefresh').on('click', loadChannels);
+        $('#btnSync').on('click', function () { refreshChannels(false); });
+        $('#grid').on('click', '#btnEmptySync', function () { refreshChannels(false); });
+
+        loadChannels();
+    });
+</script>
+</body>
+</html>

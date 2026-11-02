@@ -1,0 +1,61 @@
+.search-box .kv-item{
+	float: left;
+}
+
+.search-box .kv-item input{
+	width: 110px;
+}
+.search-box .kv-item select{
+	width: 110px;
+}
+
+
+.search-box .query-btn{
+	float: left;
+	margin-left: 10px;
+}
+
+
+.iselect-wrapper{
+
+	width: 45px;
+}
+
+.iselect-wrapper .iselect{
+	width:72px;
+}
+
+/*page*/
+.pagin{position:relative;margin-top:10px;padding:0 12px;}
+.pagin .blue{color:#056dae;font-style:normal;}
+.pagin .paginList{position:absolute;right:12px;top:0;}
+.pagin .paginList .paginItem{float:left;}
+.pagin .paginList .paginItem a{float:left;width:51px;height:28px;border:1px solid #DDD; text-align:center;line-height:30px;border-left:none;color:#3399d5;}
+.pagin .paginList .paginItem:first-child a{border-left:1px solid #DDD;}
+.pagin .paginList .paginItem:first-child a{border-bottom-left-radius:5px;border-top-left-radius:5px;}
+.pagin .paginList .paginItem:last-child a{border-bottom-right-radius:5px;border-top-right-radius:5px;}
+.pagin .paginList .paginItem.current,.pagin .paginList .paginItem.current a{background:#f5f5f5; cursor:default;color:#737373;}
+.pagin .paginList .paginItem:hover{background:#f5f5f5;}
+.pagin .paginList .paginItem.more,.pagin .paginList .paginItem.more a:hover{ cursor:default;}
+.pagin .paginList .paginItem.more:hover{background:#FFF;}
+.pagin .paginList .paginItem.more a{color:#737373;}
+.pagepre{background:url(../images/pre.gif) no-repeat center center; width:61px; height:28px;}
+.pagenxt{background:url(../images/next.gif) no-repeat center center; width:61px; height:28px;}
+#toPages{height:30px;}
+
+.addDialog{display: none;}
+
+
+
+
+
+.Tabl01 {
+    border: 1px solid #808080;
+    border-collapse: collapse;
+    margin-left: auto;
+    margin-right: auto;
+}
+.Tabl01 th { border:1px solid #8fb9d1; border-collapse:collapse; background:url(../images/tabl_03.gif) repeat-x; height:28px; line-height:28px; text-align:left;}
+.Tabl01 td {border:1px solid #ebe2fe; border-collapse:collapse; height:26px; line-height:26px; text-align:left; color:#1d1c1c;padding:1px;}
+.Tabl01 .tdtitle {background-color:#F7F7F7;}
+

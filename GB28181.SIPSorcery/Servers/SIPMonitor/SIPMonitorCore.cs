@@ -205,6 +205,8 @@ namespace GB28181.Servers.SIPMonitor
             if (!string.IsNullOrEmpty(response.Header.CallId))
             {
                 _toTags[response.Header.CallId] = response.Header.To.ToTag;
+                // 落盘记录这次点播的对话信息，进程重启后据此补发 BYE 释放设备侧会话
+                PersistSession(session, response.Header.To.ToTag);
             }
 
             if (_syncRequestContext.ContainsKey(response.Header.CallId))
@@ -276,6 +278,7 @@ namespace GB28181.Servers.SIPMonitor
             {
                 _syncRequestContext.TryRemove(callId, out _);
                 _toTags.TryRemove(callId, out _);
+                LiveSessionStore.Remove(callId);
             }
             // BYE 用直发：可靠事务要求请求必须带 Via，会话表里的 Via 一旦缺失事务创建就会失败，
             // 导致设备侧会话永远挂着、再次点播被拒；BYE 不需要重传，直发即可（与音频 BYE 一致）
@@ -312,6 +315,7 @@ namespace GB28181.Servers.SIPMonitor
                 _sipMsgCoreService.SendRequest(RemoteEndPoint, byeReq);
                 _syncRequestContext.TryRemove(sessionid, out reqSession);
                 _toTags.TryRemove(sessionid, out string _);
+                LiveSessionStore.Remove(sessionid);
                 return true;
             }
             catch (Exception ex)
@@ -328,6 +332,70 @@ namespace GB28181.Servers.SIPMonitor
         private static bool HasVias(SIPViaSet vias)
         {
             return vias != null && vias.Length > 0;
+        }
+
+        /// <summary>把点播对话（Call-ID / CSeq / To-Tag）落盘，供进程重启后补发 BYE</summary>
+        private void PersistSession(SIPRequest session, string toTag)
+        {
+            try
+            {
+                if (session == null || session.Header == null || string.IsNullOrEmpty(session.Header.CallId))
+                {
+                    return;
+                }
+
+                LiveSessionStore.Upsert(new LiveSessionStore.Record
+                {
+                    DeviceId = DeviceId,
+                    CallId = session.Header.CallId,
+                    CSeq = session.Header.CSeq,
+                    FromTag = session.Header.From == null ? null : session.Header.From.FromTag,
+                    ToTag = toTag,
+                    Created = DateTime.Now
+                });
+            }
+            catch (Exception ex)
+            {
+                logger.Warn("PersistSession: 记录点播会话失败 " + ex.Message);
+            }
+        }
+
+        /// <summary>
+        /// 设备重新注册后调用：对上次进程遗留、还没释放的实时会话补发 BYE。
+        /// 没有这一步，设备侧会一直占着并发路数，新点播会被拒绝（常见 400 / 486）。
+        /// </summary>
+        public void RestorePendingSessions()
+        {
+            if (RemoteEndPoint == null || string.IsNullOrEmpty(DeviceId))
+            {
+                return;
+            }
+
+            foreach (LiveSessionStore.Record record in LiveSessionStore.GetByDevice(DeviceId))
+            {
+                try
+                {
+                    SIPURI localUri = new SIPURI(_sipMsgCoreService.LocalSIPId, _sipMsgCoreService.LocalEP.ToHost(), "");
+                    SIPURI remoteUri = new SIPURI(DeviceId, RemoteEndPoint.ToHost(), "");
+                    SIPFromHeader from = new SIPFromHeader(null, localUri, record.FromTag);
+                    SIPToHeader to = new SIPToHeader(null, remoteUri, record.ToTag);
+                    SIPRequest byeReq = _sipTransport.GetRequest(SIPMethodsEnum.BYE, remoteUri);
+                    byeReq.Header = new SIPHeader(from, to, record.CSeq + 1, record.CallId)
+                    {
+                        CSeqMethod = SIPMethodsEnum.BYE,
+                        Vias = byeReq.Header.Vias,
+                        UserAgent = GBSIPConstants.SIP_USERAGENT_STRING
+                    };
+
+                    _sipMsgCoreService.SendRequest(RemoteEndPoint, byeReq);
+                    LiveSessionStore.Remove(record.CallId);
+                    logger.Info("重启收尾：补发 BYE 释放设备侧会话，DeviceId=" + DeviceId + "，CallId=" + record.CallId);
+                }
+                catch (Exception ex)
+                {
+                    logger.Warn("重启收尾：补发 BYE 失败 " + DeviceId + " / " + record.CallId + "：" + ex.Message);
+                }
+            }
         }
 
         /// <summary>
@@ -868,6 +936,7 @@ namespace GB28181.Servers.SIPMonitor
                 _sipMsgCoreService.SendRequest(RemoteEndPoint, byeReq);
                 _syncRequestContext.TryRemove(sessionid, out reqSession);
                 _toTags.TryRemove(sessionid, out string _);
+                LiveSessionStore.Remove(sessionid);
                 return true;
             }
             catch (Exception ex)

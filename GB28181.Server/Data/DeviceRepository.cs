@@ -1,4 +1,4 @@
-﻿﻿using System;
+﻿﻿﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using Microsoft.Data.Sqlite;
@@ -27,6 +27,31 @@ namespace GB28181.Server.Data
         public int MediaPort { get; set; }
         public uint Ssrc { get; set; }
         public DateTime StartedAt { get; set; }
+    }
+
+    /// <summary>gb_channel 表里的一行（控制台通道列表用）</summary>
+    internal sealed class PersistedChannel
+    {
+        public string ChannelId { get; set; }
+        public string DeviceId { get; set; }
+        public string Name { get; set; }
+        public string Manufacturer { get; set; }
+        public string Model { get; set; }
+        public string Owner { get; set; }
+        public string CivilCode { get; set; }
+        public string Address { get; set; }
+        public string ParentId { get; set; }
+        public string Status { get; set; }
+        public double Longitude { get; set; }
+        public double Latitude { get; set; }
+        public string UpdatedAt { get; set; }
+    }
+
+    /// <summary>gb_channel 的汇总信息</summary>
+    internal sealed class ChannelStats
+    {
+        public int Count { get; set; }
+        public string UpdatedAt { get; set; } = "";
     }
 
     /// <summary>
@@ -67,15 +92,17 @@ namespace GB28181.Server.Data
             return list;
         }
 
-        /// <summary>写入/更新一台设备的运行状态（时间只前进不后退，空值不覆盖已有值）</summary>
+        /// <summary>写入/更新一台设备的运行状态（时间只前进不后退，空值不覆盖已有值）。写操作统一走串行写队列。</summary>
         internal static void UpsertDevice(DeviceRuntimeInfo info)
         {
             if (info == null || string.IsNullOrEmpty(info.DeviceId)) { return; }
 
-            using (SqliteConnection conn = GbDatabase.Open())
-            using (SqliteCommand cmd = conn.CreateCommand())
+            GbDatabase.Ensure();
+            SqliteWriteQueue.Run(GbDatabase.ConnStr, conn =>
             {
-                cmd.CommandText = @"
+                using (SqliteCommand cmd = conn.CreateCommand())
+                {
+                    cmd.CommandText = @"
 INSERT INTO gb_device(device_id, remote_ep, online, first_register, last_register, last_keepalive, last_message, updated_at)
 VALUES($id, $ep, $online, $lr, $lr, $lk, $lm, $now)
 ON CONFLICT(device_id) DO UPDATE SET
@@ -86,15 +113,16 @@ ON CONFLICT(device_id) DO UPDATE SET
   last_keepalive = CASE WHEN excluded.last_keepalive IS NULL THEN gb_device.last_keepalive ELSE excluded.last_keepalive END,
   last_message   = CASE WHEN excluded.last_message IS NULL THEN gb_device.last_message ELSE excluded.last_message END,
   updated_at     = excluded.updated_at;";
-                cmd.Parameters.AddWithValue("$id", info.DeviceId);
-                cmd.Parameters.Add("$ep", SqliteType.Text).Value = string.IsNullOrEmpty(info.RemoteEP) ? (object)DBNull.Value : info.RemoteEP;
-                cmd.Parameters.AddWithValue("$online", info.Online ? 1 : 0);
-                cmd.Parameters.Add("$lr", SqliteType.Text).Value = Text(info.LastRegister);
-                cmd.Parameters.Add("$lk", SqliteType.Text).Value = Text(info.LastKeepalive);
-                cmd.Parameters.Add("$lm", SqliteType.Text).Value = Text(info.LastMessage);
-                cmd.Parameters.AddWithValue("$now", DateTime.Now.ToString(TimeFmt, CultureInfo.InvariantCulture));
-                cmd.ExecuteNonQuery();
-            }
+                    cmd.Parameters.AddWithValue("$id", info.DeviceId);
+                    cmd.Parameters.Add("$ep", SqliteType.Text).Value = string.IsNullOrEmpty(info.RemoteEP) ? (object)DBNull.Value : info.RemoteEP;
+                    cmd.Parameters.AddWithValue("$online", info.Online ? 1 : 0);
+                    cmd.Parameters.Add("$lr", SqliteType.Text).Value = Text(info.LastRegister);
+                    cmd.Parameters.Add("$lk", SqliteType.Text).Value = Text(info.LastKeepalive);
+                    cmd.Parameters.Add("$lm", SqliteType.Text).Value = Text(info.LastMessage);
+                    cmd.Parameters.AddWithValue("$now", DateTime.Now.ToString(TimeFmt, CultureInfo.InvariantCulture));
+                    cmd.ExecuteNonQuery();
+                }
+            });
         }
 
         // ------------------------------------------------------------ 注册记录
@@ -104,16 +132,36 @@ ON CONFLICT(device_id) DO UPDATE SET
         {
             if (string.IsNullOrEmpty(deviceId)) { return; }
 
-            using (SqliteConnection conn = GbDatabase.Open())
-            using (SqliteCommand cmd = conn.CreateCommand())
+            GbDatabase.Ensure();
+            SqliteWriteQueue.Run(GbDatabase.ConnStr, conn =>
             {
-                cmd.CommandText = "INSERT INTO gb_registration(device_id, remote_ep, event, occurred_at) VALUES($id, $ep, $evt, $t);";
-                cmd.Parameters.AddWithValue("$id", deviceId);
-                cmd.Parameters.Add("$ep", SqliteType.Text).Value = string.IsNullOrEmpty(remoteEp) ? (object)DBNull.Value : remoteEp;
-                cmd.Parameters.AddWithValue("$evt", evt ?? "");
-                cmd.Parameters.AddWithValue("$t", occurredAt.ToString(TimeFmt, CultureInfo.InvariantCulture));
-                cmd.ExecuteNonQuery();
-            }
+                using (SqliteCommand cmd = conn.CreateCommand())
+                {
+                    cmd.CommandText = "INSERT INTO gb_registration(device_id, remote_ep, event, occurred_at) VALUES($id, $ep, $evt, $t);";
+                    cmd.Parameters.AddWithValue("$id", deviceId);
+                    cmd.Parameters.Add("$ep", SqliteType.Text).Value = string.IsNullOrEmpty(remoteEp) ? (object)DBNull.Value : remoteEp;
+                    cmd.Parameters.AddWithValue("$evt", evt ?? "");
+                    cmd.Parameters.AddWithValue("$t", occurredAt.ToString(TimeFmt, CultureInfo.InvariantCulture));
+                    cmd.ExecuteNonQuery();
+                }
+            });
+        }
+
+        /// <summary>删除超过保留期的注册/注销流水；保留期 &lt;= 0 表示不清理</summary>
+        internal static int PruneRegistration(int retentionDays)
+        {
+            if (retentionDays <= 0) { return 0; }
+            GbDatabase.Ensure();
+            string cutoff = DateTime.Now.AddDays(-retentionDays).ToString(TimeFmt, CultureInfo.InvariantCulture);
+            return SqliteWriteQueue.Run(GbDatabase.ConnStr, conn =>
+            {
+                using (SqliteCommand cmd = conn.CreateCommand())
+                {
+                    cmd.CommandText = "DELETE FROM gb_registration WHERE occurred_at < $cut;";
+                    cmd.Parameters.AddWithValue("$cut", cutoff);
+                    return cmd.ExecuteNonQuery();
+                }
+            });
         }
 
         // ------------------------------------------------------------ SIP 信令追溯
@@ -124,21 +172,24 @@ ON CONFLICT(device_id) DO UPDATE SET
         {
             if (string.IsNullOrEmpty(deviceId)) { return; }
 
-            using (SqliteConnection conn = GbDatabase.Open())
-            using (SqliteCommand cmd = conn.CreateCommand())
+            GbDatabase.Ensure();
+            SqliteWriteQueue.Run(GbDatabase.ConnStr, conn =>
             {
-                cmd.CommandText = @"
+                using (SqliteCommand cmd = conn.CreateCommand())
+                {
+                    cmd.CommandText = @"
 INSERT INTO gb_sip_trace(device_id, remote_ep, occurred_at, direction, method, cmd_type, summary)
 VALUES($id, $ep, $t, $dir, $m, $ct, $s);";
-                cmd.Parameters.AddWithValue("$id", deviceId);
-                cmd.Parameters.Add("$ep", SqliteType.Text).Value = Text(remoteEp);
-                cmd.Parameters.AddWithValue("$t", occurredAt ?? DateTime.Now.ToString(TimeFmt, CultureInfo.InvariantCulture));
-                cmd.Parameters.Add("$dir", SqliteType.Text).Value = Text(direction);
-                cmd.Parameters.Add("$m", SqliteType.Text).Value = Text(method);
-                cmd.Parameters.Add("$ct", SqliteType.Text).Value = Text(cmdType);
-                cmd.Parameters.Add("$s", SqliteType.Text).Value = Text(summary);
-                cmd.ExecuteNonQuery();
-            }
+                    cmd.Parameters.AddWithValue("$id", deviceId);
+                    cmd.Parameters.Add("$ep", SqliteType.Text).Value = Text(remoteEp);
+                    cmd.Parameters.AddWithValue("$t", occurredAt ?? DateTime.Now.ToString(TimeFmt, CultureInfo.InvariantCulture));
+                    cmd.Parameters.Add("$dir", SqliteType.Text).Value = Text(direction);
+                    cmd.Parameters.Add("$m", SqliteType.Text).Value = Text(method);
+                    cmd.Parameters.Add("$ct", SqliteType.Text).Value = Text(cmdType);
+                    cmd.Parameters.Add("$s", SqliteType.Text).Value = Text(summary);
+                    cmd.ExecuteNonQuery();
+                }
+            });
         }
 
         /// <summary>读取某台设备最近的通讯日志（新的在前），只用于内存为空时的兜底</summary>
@@ -181,14 +232,17 @@ LIMIT $lim;";
         internal static int PruneTrace(int retentionDays)
         {
             if (retentionDays <= 0) { return 0; }
+            GbDatabase.Ensure();
             string cutoff = DateTime.Now.AddDays(-retentionDays).ToString(TimeFmt, CultureInfo.InvariantCulture);
-            using (SqliteConnection conn = GbDatabase.Open())
-            using (SqliteCommand cmd = conn.CreateCommand())
+            return SqliteWriteQueue.Run(GbDatabase.ConnStr, conn =>
             {
-                cmd.CommandText = "DELETE FROM gb_sip_trace WHERE occurred_at < $cut;";
-                cmd.Parameters.AddWithValue("$cut", cutoff);
-                return cmd.ExecuteNonQuery();
-            }
+                using (SqliteCommand cmd = conn.CreateCommand())
+                {
+                    cmd.CommandText = "DELETE FROM gb_sip_trace WHERE occurred_at < $cut;";
+                    cmd.Parameters.AddWithValue("$cut", cutoff);
+                    return cmd.ExecuteNonQuery();
+                }
+            });
         }
 
         // ------------------------------------------------------------ 通道
@@ -198,13 +252,15 @@ LIMIT $lim;";
         {
             if (string.IsNullOrEmpty(deviceId) || items == null || items.Count == 0) { return; }
 
-            using (SqliteConnection conn = GbDatabase.Open())
-            using (SqliteTransaction tx = conn.BeginTransaction())
+            GbDatabase.Ensure();
+            SqliteWriteQueue.Run(GbDatabase.ConnStr, conn =>
             {
-                using (SqliteCommand cmd = conn.CreateCommand())
+                using (SqliteTransaction tx = conn.BeginTransaction())
                 {
-                    cmd.Transaction = tx;
-                    cmd.CommandText = @"
+                    using (SqliteCommand cmd = conn.CreateCommand())
+                    {
+                        cmd.Transaction = tx;
+                        cmd.CommandText = @"
 INSERT INTO gb_channel(channel_id, device_id, name, manufacturer, model, owner, civil_code, address, parent_id, status, longitude, latitude, updated_at)
 VALUES($cid, $did, $name, $mf, $model, $owner, $civil, $addr, $pid, $status, $lng, $lat, $now)
 ON CONFLICT(channel_id) DO UPDATE SET
@@ -221,43 +277,44 @@ ON CONFLICT(channel_id) DO UPDATE SET
   latitude     = excluded.latitude,
   updated_at   = excluded.updated_at;";
 
-                    cmd.Parameters.Add("$cid", SqliteType.Text);
-                    cmd.Parameters.Add("$did", SqliteType.Text);
-                    cmd.Parameters.Add("$name", SqliteType.Text);
-                    cmd.Parameters.Add("$mf", SqliteType.Text);
-                    cmd.Parameters.Add("$model", SqliteType.Text);
-                    cmd.Parameters.Add("$owner", SqliteType.Text);
-                    cmd.Parameters.Add("$civil", SqliteType.Text);
-                    cmd.Parameters.Add("$addr", SqliteType.Text);
-                    cmd.Parameters.Add("$pid", SqliteType.Text);
-                    cmd.Parameters.Add("$status", SqliteType.Text);
-                    cmd.Parameters.Add("$lng", SqliteType.Real);
-                    cmd.Parameters.Add("$lat", SqliteType.Real);
-                    cmd.Parameters.Add("$now", SqliteType.Text);
+                        cmd.Parameters.Add("$cid", SqliteType.Text);
+                        cmd.Parameters.Add("$did", SqliteType.Text);
+                        cmd.Parameters.Add("$name", SqliteType.Text);
+                        cmd.Parameters.Add("$mf", SqliteType.Text);
+                        cmd.Parameters.Add("$model", SqliteType.Text);
+                        cmd.Parameters.Add("$owner", SqliteType.Text);
+                        cmd.Parameters.Add("$civil", SqliteType.Text);
+                        cmd.Parameters.Add("$addr", SqliteType.Text);
+                        cmd.Parameters.Add("$pid", SqliteType.Text);
+                        cmd.Parameters.Add("$status", SqliteType.Text);
+                        cmd.Parameters.Add("$lng", SqliteType.Real);
+                        cmd.Parameters.Add("$lat", SqliteType.Real);
+                        cmd.Parameters.Add("$now", SqliteType.Text);
 
-                    string now = DateTime.Now.ToString(TimeFmt, CultureInfo.InvariantCulture);
-                    foreach (Catalog.Item item in items)
-                    {
-                        if (item == null || string.IsNullOrEmpty(item.DeviceID)) { continue; }
+                        string now = DateTime.Now.ToString(TimeFmt, CultureInfo.InvariantCulture);
+                        foreach (Catalog.Item item in items)
+                        {
+                            if (item == null || string.IsNullOrEmpty(item.DeviceID)) { continue; }
 
-                        cmd.Parameters["$cid"].Value = item.DeviceID;
-                        cmd.Parameters["$did"].Value = deviceId;
-                        cmd.Parameters["$name"].Value = Text(item.Name);
-                        cmd.Parameters["$mf"].Value = Text(item.Manufacturer);
-                        cmd.Parameters["$model"].Value = Text(item.Model);
-                        cmd.Parameters["$owner"].Value = Text(item.Owner);
-                        cmd.Parameters["$civil"].Value = Text(item.CivilCode);
-                        cmd.Parameters["$addr"].Value = Text(item.Address);
-                        cmd.Parameters["$pid"].Value = Text(item.ParentID);
-                        cmd.Parameters["$status"].Value = Text(item.Status.ToString());
-                        cmd.Parameters["$lng"].Value = item.Longitude.HasValue ? (object)item.Longitude.Value : DBNull.Value;
-                        cmd.Parameters["$lat"].Value = item.Latitude.HasValue ? (object)item.Latitude.Value : DBNull.Value;
-                        cmd.Parameters["$now"].Value = now;
-                        cmd.ExecuteNonQuery();
+                            cmd.Parameters["$cid"].Value = item.DeviceID;
+                            cmd.Parameters["$did"].Value = deviceId;
+                            cmd.Parameters["$name"].Value = Text(item.Name);
+                            cmd.Parameters["$mf"].Value = Text(item.Manufacturer);
+                            cmd.Parameters["$model"].Value = Text(item.Model);
+                            cmd.Parameters["$owner"].Value = Text(item.Owner);
+                            cmd.Parameters["$civil"].Value = Text(item.CivilCode);
+                            cmd.Parameters["$addr"].Value = Text(item.Address);
+                            cmd.Parameters["$pid"].Value = Text(item.ParentID);
+                            cmd.Parameters["$status"].Value = Text(item.Status.ToString());
+                            cmd.Parameters["$lng"].Value = item.Longitude.HasValue ? (object)item.Longitude.Value : DBNull.Value;
+                            cmd.Parameters["$lat"].Value = item.Latitude.HasValue ? (object)item.Latitude.Value : DBNull.Value;
+                            cmd.Parameters["$now"].Value = now;
+                            cmd.ExecuteNonQuery();
+                        }
                     }
+                    tx.Commit();
                 }
-                tx.Commit();
-            }
+            });
         }
 
         /// <summary>某台设备已写入的通道数（目录缓存是内存态，重启后用它兜底）</summary>
@@ -274,6 +331,86 @@ ON CONFLICT(channel_id) DO UPDATE SET
             }
         }
 
+        /// <summary>读取已落库的通道；deviceId 为空表示全部设备</summary>
+        internal static List<PersistedChannel> LoadChannels(string deviceId)
+        {
+            var list = new List<PersistedChannel>();
+            using (SqliteConnection conn = GbDatabase.Open())
+            using (SqliteCommand cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = @"
+SELECT channel_id, device_id, name, manufacturer, model, owner, civil_code,
+       address, parent_id, status, longitude, latitude, updated_at
+FROM gb_channel
+WHERE $id = '' OR device_id = $id
+ORDER BY device_id, name, channel_id;";
+                cmd.Parameters.AddWithValue("$id", deviceId ?? "");
+
+                using (SqliteDataReader reader = cmd.ExecuteReader())
+                {
+                    while (reader.Read())
+                    {
+                        list.Add(new PersistedChannel
+                        {
+                            ChannelId = reader.IsDBNull(0) ? "" : reader.GetString(0),
+                            DeviceId = reader.IsDBNull(1) ? "" : reader.GetString(1),
+                            Name = reader.IsDBNull(2) ? "" : reader.GetString(2),
+                            Manufacturer = reader.IsDBNull(3) ? "" : reader.GetString(3),
+                            Model = reader.IsDBNull(4) ? "" : reader.GetString(4),
+                            Owner = reader.IsDBNull(5) ? "" : reader.GetString(5),
+                            CivilCode = reader.IsDBNull(6) ? "" : reader.GetString(6),
+                            Address = reader.IsDBNull(7) ? "" : reader.GetString(7),
+                            ParentId = reader.IsDBNull(8) ? "" : reader.GetString(8),
+                            Status = reader.IsDBNull(9) ? "" : reader.GetString(9),
+                            Longitude = reader.IsDBNull(10) ? 0 : reader.GetDouble(10),
+                            Latitude = reader.IsDBNull(11) ? 0 : reader.GetDouble(11),
+                            UpdatedAt = reader.IsDBNull(12) ? "" : reader.GetString(12)
+                        });
+                    }
+                }
+            }
+            return list;
+        }
+
+        /// <summary>通道总数与最近一次落库时间（控制台刷新目录后用于提示）</summary>
+        internal static ChannelStats GetChannelStats()
+        {
+            using (SqliteConnection conn = GbDatabase.Open())
+            using (SqliteCommand cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = "SELECT COUNT(*), COALESCE(MAX(updated_at), '') FROM gb_channel;";
+                using (SqliteDataReader reader = cmd.ExecuteReader())
+                {
+                    if (!reader.Read()) { return new ChannelStats(); }
+                    return new ChannelStats
+                    {
+                        Count = reader.IsDBNull(0) ? 0 : reader.GetInt32(0),
+                        UpdatedAt = reader.IsDBNull(1) ? "" : reader.GetString(1)
+                    };
+                }
+            }
+        }
+
+        /// <summary>每台设备已落库的通道数（一次聚合查询，避免按设备逐条 COUNT）</summary>
+        internal static Dictionary<string, int> GetChannelCounts()
+        {
+            var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            using (SqliteConnection conn = GbDatabase.Open())
+            using (SqliteCommand cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = "SELECT device_id, COUNT(*) FROM gb_channel GROUP BY device_id;";
+                using (SqliteDataReader reader = cmd.ExecuteReader())
+                {
+                    while (reader.Read())
+                    {
+                        if (reader.IsDBNull(0)) { continue; }
+                        counts[reader.GetString(0)] = reader.GetInt32(1);
+                    }
+                }
+            }
+            return counts;
+        }
+
         // ------------------------------------------------------------ 点播会话
 
         /// <summary>
@@ -285,10 +422,12 @@ ON CONFLICT(channel_id) DO UPDATE SET
         {
             if (string.IsNullOrEmpty(sessionId) || string.IsNullOrEmpty(deviceId)) { return; }
 
-            using (SqliteConnection conn = GbDatabase.Open())
-            using (SqliteCommand cmd = conn.CreateCommand())
+            GbDatabase.Ensure();
+            SqliteWriteQueue.Run(GbDatabase.ConnStr, conn =>
             {
-                cmd.CommandText = @"
+                using (SqliteCommand cmd = conn.CreateCommand())
+                {
+                    cmd.CommandText = @"
 INSERT INTO gb_play_session(session_id, device_id, business_type, media_ip, media_port, ssrc, started_at, ended_at, end_reason, state)
 VALUES($sid, $did, $bt, $ip, $port, $ssrc, $start, NULL, NULL, 'PLAYING')
 ON CONFLICT(session_id) DO UPDATE SET
@@ -301,15 +440,16 @@ ON CONFLICT(session_id) DO UPDATE SET
   ended_at      = NULL,
   end_reason    = NULL,
   state         = 'PLAYING';";
-                cmd.Parameters.AddWithValue("$sid", sessionId);
-                cmd.Parameters.AddWithValue("$did", deviceId);
-                cmd.Parameters.AddWithValue("$bt", businessType ?? "");
-                cmd.Parameters.Add("$ip", SqliteType.Text).Value = Text(mediaIp);
-                cmd.Parameters.AddWithValue("$port", mediaPort);
-                cmd.Parameters.AddWithValue("$ssrc", (long)ssrc);
-                cmd.Parameters.AddWithValue("$start", startedAt.ToString(TimeFmt, CultureInfo.InvariantCulture));
-                cmd.ExecuteNonQuery();
-            }
+                    cmd.Parameters.AddWithValue("$sid", sessionId);
+                    cmd.Parameters.AddWithValue("$did", deviceId);
+                    cmd.Parameters.AddWithValue("$bt", businessType ?? "");
+                    cmd.Parameters.Add("$ip", SqliteType.Text).Value = Text(mediaIp);
+                    cmd.Parameters.AddWithValue("$port", mediaPort);
+                    cmd.Parameters.AddWithValue("$ssrc", (long)ssrc);
+                    cmd.Parameters.AddWithValue("$start", startedAt.ToString(TimeFmt, CultureInfo.InvariantCulture));
+                    cmd.ExecuteNonQuery();
+                }
+            });
         }
 
         /// <summary>把会话标记为已结束；已经结束的行不重复更新（保留首次的结束原因）</summary>
@@ -317,18 +457,21 @@ ON CONFLICT(session_id) DO UPDATE SET
         {
             if (string.IsNullOrEmpty(sessionId)) { return; }
 
-            using (SqliteConnection conn = GbDatabase.Open())
-            using (SqliteCommand cmd = conn.CreateCommand())
+            GbDatabase.Ensure();
+            SqliteWriteQueue.Run(GbDatabase.ConnStr, conn =>
             {
-                cmd.CommandText = @"
+                using (SqliteCommand cmd = conn.CreateCommand())
+                {
+                    cmd.CommandText = @"
 UPDATE gb_play_session
 SET state = 'ENDED', ended_at = $end, end_reason = $reason
 WHERE session_id = $sid AND state = 'PLAYING';";
-                cmd.Parameters.AddWithValue("$sid", sessionId);
-                cmd.Parameters.AddWithValue("$end", DateTime.Now.ToString(TimeFmt, CultureInfo.InvariantCulture));
-                cmd.Parameters.AddWithValue("$reason", reason ?? "");
-                cmd.ExecuteNonQuery();
-            }
+                    cmd.Parameters.AddWithValue("$sid", sessionId);
+                    cmd.Parameters.AddWithValue("$end", DateTime.Now.ToString(TimeFmt, CultureInfo.InvariantCulture));
+                    cmd.Parameters.AddWithValue("$reason", reason ?? "");
+                    cmd.ExecuteNonQuery();
+                }
+            });
         }
 
         /// <summary>读取所有仍为 PLAYING 的会话（启动时用来收尾上次进程留下的残会话）</summary>
@@ -360,6 +503,43 @@ WHERE state = 'PLAYING';";
                 }
             }
             return list;
+        }
+
+        // ------------------------------------------------------------ 系统配置（key-value）
+
+        /// <summary>读取一条系统配置；不存在或为空返回 defaultValue（读操作不走写队列，WAL 下读不阻塞）</summary>
+        internal static string GetConfig(string key, string defaultValue = "")
+        {
+            if (string.IsNullOrEmpty(key)) { return defaultValue; }
+            using (SqliteConnection conn = GbDatabase.Open())
+            using (SqliteCommand cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = "SELECT value FROM gb_system_config WHERE key = $k;";
+                cmd.Parameters.AddWithValue("$k", key);
+                object value = cmd.ExecuteScalar();
+                return value == null || value == DBNull.Value ? defaultValue : value.ToString();
+            }
+        }
+
+        /// <summary>写入一条系统配置（upsert）</summary>
+        internal static void SetConfig(string key, string value)
+        {
+            if (string.IsNullOrEmpty(key)) { return; }
+            GbDatabase.Ensure();
+            SqliteWriteQueue.Run(GbDatabase.ConnStr, conn =>
+            {
+                using (SqliteCommand cmd = conn.CreateCommand())
+                {
+                    cmd.CommandText = @"
+INSERT INTO gb_system_config(key, value, updated_at)
+VALUES($k, $v, $now)
+ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at;";
+                    cmd.Parameters.AddWithValue("$k", key);
+                    cmd.Parameters.Add("$v", SqliteType.Text).Value = string.IsNullOrEmpty(value) ? (object)DBNull.Value : value;
+                    cmd.Parameters.AddWithValue("$now", DateTime.Now.ToString(TimeFmt, CultureInfo.InvariantCulture));
+                    cmd.ExecuteNonQuery();
+                }
+            });
         }
 
         // ------------------------------------------------------------ 内部

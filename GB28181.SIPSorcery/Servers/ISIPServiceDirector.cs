@@ -7,6 +7,19 @@ using GB28181.Sys.XML;
 
 namespace GB28181.Servers
 {
+    /// <summary>
+    /// 一路实时点播会话的复用信息（点播成功后登记，供后续同通道点播复用，避免向设备重复要流）。
+    /// </summary>
+    public sealed class LiveSessionInfo
+    {
+        public string SessionId;
+        public string Ipaddr;
+        public int Port;
+        public uint Ssrc;
+        public int Sequence;
+        public DateTime LastUsed;
+    }
+
     public interface ISIPServiceDirector
     {
         Dictionary<string, Catalog> Catalogs { get; }
@@ -63,6 +76,28 @@ namespace GB28181.Servers
 
         //Stop 
         bool Stop(string gbid, string sessionid);
+
+        /// <summary>
+        /// 实时点播会话复用：登记（点播成功后调用）。
+        /// </summary>
+        void MarkLiveSession(string gbid, LiveSessionInfo info);
+
+        /// <summary>
+        /// 实时点播会话复用：检查并占位（StartLive 进入协商前调用）。
+        /// 返回可复用会话时 canNegotiate=false，调用方直接复用；返回 null 且
+        /// canNegotiate=true 表示调用方已拿到占位、可以继续发 INVITE；返回 null 且
+        /// canNegotiate=false 表示同通道另有请求正在协商（等待超时），调用方应直接失败。
+        /// </summary>
+        LiveSessionInfo ReserveLiveSession(string gbid, out bool canNegotiate);
+
+        /// <summary>实时点播会话复用：协商成功，把占位替换为真实会话信息。</summary>
+        void CompleteLiveSession(string gbid, LiveSessionInfo info);
+
+        /// <summary>实时点播会话复用：协商失败/取消，清除占位。</summary>
+        void AbortLiveSession(string gbid);
+
+        /// <summary>实时点播会话复用：停止会话后清理缓存（匹配 sessionId）。</summary>
+        void RemoveLiveSession(string gbid, string sessionId);
 
         /// <summary>
         /// Device Catalog Query

@@ -14,6 +14,11 @@ namespace GB28181.Servers
         string DeviceId { get; set; }
         SIPEndPoint RemoteEndPoint { get; set; }
 
+        /// <summary>
+        /// 设备重新注册后调用：对上次进程遗留、仍挂在设备侧的实时会话补发 BYE。
+        /// </summary>
+        void RestorePendingSessions();
+
         void Subscribe(SIPResponse ponse);
 
         /// <summary>

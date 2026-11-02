@@ -39,6 +39,265 @@ namespace GB28181.Servers
         private readonly Dictionary<string, DeviceConfigDownload> _deviceConfigs = new Dictionary<string, DeviceConfigDownload>();
         public Dictionary<string, DeviceConfigDownload> DeviceConfigs => _deviceConfigs;
 
+        #region 实时点播会话复用缓存
+        // 通道编码 → 最近一次实时点播会话（跨请求共享，必须是 Singleton 上的实例字段，
+        // 不能放在 Scoped 的 SSMediaSessionImpl 里——那是每次 gRPC 调用一个实例）。
+        private const int LiveReuseWindowSeconds = 3600;
+        private const int LiveNegotiationTimeoutMs = 3000;
+        private const int LiveNegotiationPlaceholderSeconds = 30;
+
+        private sealed class LiveSessionState
+        {
+            public LiveSessionInfo Info;   // 协商完成后非空
+            public bool Negotiating;       // 正在发 INVITE 协商（占位）
+            public DateTime ExpiresAt;     // 占位过期时间
+        }
+
+        private readonly object _liveLock = new object();
+        private readonly Dictionary<string, LiveSessionState> _liveSessions =
+            new Dictionary<string, LiveSessionState>(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>点播成功后登记复用会话（StartLive 成功后调用）。</summary>
+        public void MarkLiveSession(string gbid, LiveSessionInfo info)
+        {
+            if (string.IsNullOrEmpty(gbid) || info == null || string.IsNullOrEmpty(info.SessionId))
+            {
+                return;
+            }
+            lock (_liveLock)
+            {
+                _liveSessions[gbid] = new LiveSessionState { Info = info, Negotiating = false };
+            }
+        }
+
+        /// <summary>StartLive 进入协商前的复用检查 + 并发占位（防止同通道同时发两路 INVITE）。</summary>
+        public LiveSessionInfo ReserveLiveSession(string gbid, out bool canNegotiate)
+        {
+            canNegotiate = false;
+            if (string.IsNullOrEmpty(gbid))
+            {
+                return null;
+            }
+
+            while (true)
+            {
+                bool needWait = false;
+                lock (_liveLock)
+                {
+                    DateTime now = DateTime.Now;
+                    LiveSessionState st;
+                    if (!_liveSessions.TryGetValue(gbid, out st))
+                    {
+                        // 没有记录：占位后开始协商
+                        _liveSessions[gbid] = new LiveSessionState
+                        {
+                            Negotiating = true,
+                            ExpiresAt = now.AddSeconds(LiveNegotiationPlaceholderSeconds)
+                        };
+                        canNegotiate = true;
+                        return null;
+                    }
+
+                    if (st.Negotiating)
+                    {
+                        if (st.ExpiresAt < now)
+                        {
+                            // 占位已过期（上次协商失败没清掉）：接管，重新协商
+                            st.ExpiresAt = now.AddSeconds(LiveNegotiationPlaceholderSeconds);
+                            canNegotiate = true;
+                            return null;
+                        }
+                        // 同通道另一个请求正在协商：锁外等待其完成
+                        needWait = true;
+                    }
+                    else if (IsLiveReusable(gbid, st.Info, now))
+                    {
+                        st.Info.LastUsed = now;
+                        return st.Info;
+                    }
+                    else
+                    {
+                        // 记录已过期/设备侧会话已失效：移除后重新协商
+                        _liveSessions.Remove(gbid);
+                        _liveSessions[gbid] = new LiveSessionState
+                        {
+                            Negotiating = true,
+                            ExpiresAt = now.AddSeconds(LiveNegotiationPlaceholderSeconds)
+                        };
+                        canNegotiate = true;
+                        return null;
+                    }
+                }
+
+                if (!needWait)
+                {
+                    continue;
+                }
+
+                // 锁外等待对方协商完成（最多 3 秒）：长时间等待不能持有 _liveLock，
+                // 否则协商完成方调用 CompleteLiveSession/AbortLiveSession 会被阻塞。
+                LiveSessionInfo info = WaitForLiveNegotiation(gbid);
+                if (info != null)
+                {
+                    return info;
+                }
+
+                // 等待超时后重查一次：占位已被移除（对方失败/取消）则接管重新协商；
+                // 对方仍在协商则按「正在建立会话」失败。
+                lock (_liveLock)
+                {
+                    DateTime now = DateTime.Now;
+                    LiveSessionState current;
+                    if (!_liveSessions.TryGetValue(gbid, out current))
+                    {
+                        _liveSessions[gbid] = new LiveSessionState
+                        {
+                            Negotiating = true,
+                            ExpiresAt = now.AddSeconds(LiveNegotiationPlaceholderSeconds)
+                        };
+                        canNegotiate = true;
+                        return null;
+                    }
+                    if (!current.Negotiating && IsLiveReusable(gbid, current.Info, now))
+                    {
+                        current.Info.LastUsed = now;
+                        return current.Info;
+                    }
+                    if (!current.Negotiating)
+                    {
+                        // 对方已协商完成但会话不可复用：回到循环顶部重新占位协商
+                        continue;
+                    }
+                }
+                return null;   // 对方仍在协商且超时：调用方报「正在建立会话」
+            }
+        }
+
+        /// <summary>锁外等待同通道正在协商的会话完成（超时返回 null）。</summary>
+        private LiveSessionInfo WaitForLiveNegotiation(string gbid)
+        {
+            var deadline = DateTime.Now.AddMilliseconds(LiveNegotiationTimeoutMs);
+            while (DateTime.Now < deadline)
+            {
+                lock (_liveLock)
+                {
+                    LiveSessionState st;
+                    if (!_liveSessions.TryGetValue(gbid, out st))
+                    {
+                        return null;   // 占位被移除（对方失败/取消）
+                    }
+                    if (!st.Negotiating)
+                    {
+                        return IsLiveReusable(gbid, st.Info, DateTime.Now) ? st.Info : null;
+                    }
+                }
+                System.Threading.Thread.Sleep(50);
+            }
+            return null;       // 对方仍在协商且超时：让调用方报「正在建立会话」
+        }
+
+        /// <summary>会话是否可直接复用：sessionId 非空、未超过复用窗口、平台保活表里仍在。</summary>
+        private bool IsLiveReusable(string gbid, LiveSessionInfo info, DateTime now)
+        {
+            if (info == null || string.IsNullOrEmpty(info.SessionId))
+            {
+                return false;
+            }
+            if ((now - info.LastUsed).TotalSeconds > LiveReuseWindowSeconds)
+            {
+                return false;
+            }
+            return _VideoSessionKeepAlive.ContainsKey(KeyOfSession(gbid, info.SessionId));
+        }
+
+        /// <summary>协商成功后把占位替换为真实会话信息。</summary>
+        public void CompleteLiveSession(string gbid, LiveSessionInfo info)
+        {
+            lock (_liveLock)
+            {
+                LiveSessionState st;
+                if (_liveSessions.TryGetValue(gbid, out st) && st.Negotiating)
+                {
+                    st.Info = info;
+                    st.Negotiating = false;
+                    st.ExpiresAt = DateTime.Now;
+                }
+            }
+        }
+
+        /// <summary>协商失败/取消：清除占位，让后续请求重新协商。</summary>
+        public void AbortLiveSession(string gbid)
+        {
+            lock (_liveLock)
+            {
+                LiveSessionState st;
+                if (_liveSessions.TryGetValue(gbid, out st) && st.Negotiating)
+                {
+                    _liveSessions.Remove(gbid);
+                }
+            }
+        }
+
+        /// <summary>停止会话后清理复用缓存（按 sessionId 精确匹配）。</summary>
+        public void RemoveLiveSession(string gbid, string sessionId)
+        {
+            lock (_liveLock)
+            {
+                LiveSessionState st;
+                if (_liveSessions.TryGetValue(gbid, out st))
+                {
+                    if (string.IsNullOrEmpty(sessionId)
+                        || st.Info == null
+                        || string.Equals(st.Info.SessionId, sessionId, StringComparison.OrdinalIgnoreCase))
+                    {
+                        _liveSessions.Remove(gbid);
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// 设备侧会话结束通知（设备主动 BYE / MediaStatus 结束通知）：
+        /// 同步清理保活表与复用缓存，避免复用死会话导致再次点播黑屏。
+        /// callId 为空时按整设备清理。
+        /// </summary>
+        private void HandleLiveSessionClosed(string deviceId, string callId)
+        {
+            if (string.IsNullOrEmpty(deviceId))
+            {
+                return;
+            }
+
+            if (string.IsNullOrEmpty(callId))
+            {
+                // 整设备：清掉该设备所有保活记录与复用会话
+                foreach (var key in _VideoSessionKeepAlive.Keys)
+                {
+                    if (key.StartsWith(deviceId + ",", StringComparison.OrdinalIgnoreCase))
+                    {
+                        _VideoSessionKeepAlive.TryRemove(key, out _);
+                    }
+                }
+                lock (_liveLock)
+                {
+                    _liveSessions.Remove(deviceId);
+                }
+            }
+            else
+            {
+                // 精确到会话：只清该 CallId 对应的保活记录
+                string key = KeyOfSession(deviceId, callId);
+                _VideoSessionKeepAlive.TryRemove(key, out _);
+                RemoveLiveSession(deviceId, callId);
+            }
+        }
+
+        private static string KeyOfSession(string gbid, string sessionId)
+        {
+            return (gbid ?? "") + "," + (sessionId ?? "");
+        }
+        #endregion
+
         // 设备主动上报（报警/语音广播）：队列式缓存，等接口来拉取
         private const int MaxPendingReports = 200;
         private readonly Queue<Alarm> _alarmQueue = new Queue<Alarm>();
@@ -62,6 +321,9 @@ namespace GB28181.Servers
             _sipCoreMessageService.OnAlarmReceived += _sipCoreMessageService_OnAlarmReceived;
             _sipCoreMessageService.OnVoiceBroadcaseReceived += _sipCoreMessageService_OnVoiceBroadcaseReceived;
             _sipCoreMessageService.OnMobilePositionReceived += _sipCoreMessageService_OnMobilePositionReceived;
+            // 设备侧会话结束（主动 BYE / MediaStatus）：清理保活表与实时会话复用缓存，
+            // 避免复用检查命中死会话（再次点播黑屏）。
+            _sipCoreMessageService.OnLiveSessionClosed += HandleLiveSessionClosed;
         }
 
         #region 设备异步上报结果缓存

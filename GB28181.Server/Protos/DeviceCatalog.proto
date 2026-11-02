@@ -39,6 +39,16 @@ service DeviceCatalog {
       body: "*"
     };
   }
+  // 接口：DeviceCatalog/GetChannels —— 读取平台已落库的通道目录
+  // 作用：直接查询 gb_channel 表（目录查询/订阅成功后由平台写入），不向设备发任何 SIP 指令。
+  // 入参：deviceid 设备编码，留空表示全部设备。
+  // 返回：GetChannelsReply —— 通道列表、总数、最近更新时间。
+  rpc GetChannels (GetChannelsRequest) returns (GetChannelsReply) {
+    option (google.api.http) = {
+      post: "/v1/DeviceCatalog/GetChannels"
+      body: "*"
+    };
+  }
 }
 
 message DeviceCatalogQueryRequest {
@@ -151,4 +161,32 @@ message DeviceCatalogNotifyRequest {
 
 message DeviceCatalogNotifyReply {
   Item item = 1;
+}
+
+message GetChannelsRequest {
+  string deviceid = 1;
+}
+
+message GetChannelsReply {
+  repeated ChannelItem channels = 1;
+  int32 total = 2;
+  // 返回结果中最新的目录更新时间（yyyy-MM-dd HH:mm:ss），无通道时为空
+  string updatedAt = 3;
+}
+
+// 平台已落库的通道（gb_channel 一行）
+message ChannelItem {
+  string ChannelId = 1;
+  string DeviceId = 2;
+  string Name = 3;
+  string Manufacturer = 4;
+  string Model = 5;
+  string Owner = 6;
+  string CivilCode = 7;
+  string Address = 8;
+  string ParentId = 9;
+  string Status = 10;
+  double Longitude = 11;
+  double Latitude = 12;
+  string UpdatedAt = 13;
 }

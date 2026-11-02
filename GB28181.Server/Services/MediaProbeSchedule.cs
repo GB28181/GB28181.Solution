@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using GB28181.Server.Data;
 using Microsoft.Data.Sqlite;
 
 namespace GB28181.Service.Protos.MediaServer
@@ -33,7 +34,7 @@ namespace GB28181.Service.Protos.MediaServer
             Ensure();
         }
 
-        /// <summary>建库建表（进程内只做一次）</summary>
+        /// <summary>建库建表（进程内只做一次）；建表是写操作，走串行写队列</summary>
         private static void Ensure()
         {
             if (_created) return;
@@ -45,9 +46,8 @@ namespace GB28181.Service.Protos.MediaServer
                 {
                     Directory.CreateDirectory(dir);
                 }
-                using (var conn = new SqliteConnection(ConnStr))
+                SqliteWriteQueue.Run(ConnStr, conn =>
                 {
-                    conn.Open();
                     using (var cmd = conn.CreateCommand())
                     {
                         cmd.CommandText = @"
@@ -60,7 +60,7 @@ CREATE TABLE IF NOT EXISTS probe_schedule (
 );";
                         cmd.ExecuteNonQuery();
                     }
-                }
+                });
                 _created = true;
             }
         }
@@ -70,20 +70,16 @@ CREATE TABLE IF NOT EXISTS probe_schedule (
         {
             if (string.IsNullOrEmpty(serverId)) return;
             Ensure();
-            lock (_lock)
+            SqliteWriteQueue.Run(ConnStr, conn =>
             {
-                using (var conn = new SqliteConnection(ConnStr))
+                using (var cmd = conn.CreateCommand())
                 {
-                    conn.Open();
-                    using (var cmd = conn.CreateCommand())
-                    {
-                        cmd.CommandText = "INSERT OR IGNORE INTO probe_schedule(server_id, interval_seconds, enabled) VALUES($id, $iv, 1);";
-                        cmd.Parameters.AddWithValue("$id", serverId);
-                        cmd.Parameters.AddWithValue("$iv", Math.Max(0, defaultInterval));
-                        cmd.ExecuteNonQuery();
-                    }
+                    cmd.CommandText = "INSERT OR IGNORE INTO probe_schedule(server_id, interval_seconds, enabled) VALUES($id, $iv, 1);";
+                    cmd.Parameters.AddWithValue("$id", serverId);
+                    cmd.Parameters.AddWithValue("$iv", Math.Max(0, defaultInterval));
+                    cmd.ExecuteNonQuery();
                 }
-            }
+            });
         }
 
         /// <summary>新增/修改服务器时写入探查间隔（0 = 关闭定时探查）</summary>
@@ -91,43 +87,35 @@ CREATE TABLE IF NOT EXISTS probe_schedule (
         {
             if (string.IsNullOrEmpty(serverId)) return;
             Ensure();
-            lock (_lock)
+            SqliteWriteQueue.Run(ConnStr, conn =>
             {
-                using (var conn = new SqliteConnection(ConnStr))
+                using (var cmd = conn.CreateCommand())
                 {
-                    conn.Open();
-                    using (var cmd = conn.CreateCommand())
-                    {
-                        cmd.CommandText = @"
+                    cmd.CommandText = @"
 INSERT INTO probe_schedule(server_id, interval_seconds, enabled)
 VALUES($id, $iv, $en)
 ON CONFLICT(server_id) DO UPDATE SET interval_seconds = $iv, enabled = $en;";
-                        cmd.Parameters.AddWithValue("$id", serverId);
-                        cmd.Parameters.AddWithValue("$iv", Math.Max(0, intervalSeconds));
-                        cmd.Parameters.AddWithValue("$en", intervalSeconds > 0 ? 1 : 0);
-                        cmd.ExecuteNonQuery();
-                    }
+                    cmd.Parameters.AddWithValue("$id", serverId);
+                    cmd.Parameters.AddWithValue("$iv", Math.Max(0, intervalSeconds));
+                    cmd.Parameters.AddWithValue("$en", intervalSeconds > 0 ? 1 : 0);
+                    cmd.ExecuteNonQuery();
                 }
-            }
+            });
         }
 
         internal static void Remove(string serverId)
         {
             if (string.IsNullOrEmpty(serverId)) return;
             Ensure();
-            lock (_lock)
+            SqliteWriteQueue.Run(ConnStr, conn =>
             {
-                using (var conn = new SqliteConnection(ConnStr))
+                using (var cmd = conn.CreateCommand())
                 {
-                    conn.Open();
-                    using (var cmd = conn.CreateCommand())
-                    {
-                        cmd.CommandText = "DELETE FROM probe_schedule WHERE server_id=$id;";
-                        cmd.Parameters.AddWithValue("$id", serverId);
-                        cmd.ExecuteNonQuery();
-                    }
+                    cmd.CommandText = "DELETE FROM probe_schedule WHERE server_id=$id;";
+                    cmd.Parameters.AddWithValue("$id", serverId);
+                    cmd.ExecuteNonQuery();
                 }
-            }
+            });
         }
 
         /// <summary>serverId → 探查间隔（秒）；0 表示该服务器的定时探查已关闭</summary>
@@ -205,21 +193,17 @@ ON CONFLICT(server_id) DO UPDATE SET interval_seconds = $iv, enabled = $en;";
         {
             if (string.IsNullOrEmpty(serverId)) return;
             Ensure();
-            lock (_lock)
+            SqliteWriteQueue.Run(ConnStr, conn =>
             {
-                using (var conn = new SqliteConnection(ConnStr))
+                using (var cmd = conn.CreateCommand())
                 {
-                    conn.Open();
-                    using (var cmd = conn.CreateCommand())
-                    {
-                        cmd.CommandText = "UPDATE probe_schedule SET last_probe_at=$at, last_result=$r WHERE server_id=$id;";
-                        cmd.Parameters.AddWithValue("$at", DateTime.UtcNow.ToString("o"));
-                        cmd.Parameters.AddWithValue("$r", (online ? "在线：" : "离线：") + (result ?? string.Empty));
-                        cmd.Parameters.AddWithValue("$id", serverId);
-                        cmd.ExecuteNonQuery();
-                    }
+                    cmd.CommandText = "UPDATE probe_schedule SET last_probe_at=$at, last_result=$r WHERE server_id=$id;";
+                    cmd.Parameters.AddWithValue("$at", DateTime.UtcNow.ToString("o"));
+                    cmd.Parameters.AddWithValue("$r", (online ? "在线：" : "离线：") + (result ?? string.Empty));
+                    cmd.Parameters.AddWithValue("$id", serverId);
+                    cmd.ExecuteNonQuery();
                 }
-            }
+            });
         }
     }
 }

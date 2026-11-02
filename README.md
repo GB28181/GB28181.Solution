@@ -1,6 +1,8 @@
 # GB28181 Standard
 # 不做伸手党，一起贡献，开源力量会更强
 
+> **注意：Dev 分支未经充分测试**，仅供开发与联调使用；请勿直接用于生产环境，上线前请自行完成完整验证。
+
 + GB28181开源的目标是：通过代码复用，适当降低工作难度和减少业务代码的重复性，并非替代你的开发工作或者让你几乎不用开发工作。
 + 最新国标是：【[GB28181-2016](docs/GBT%2028181-2016%20公共安全视频监控联网系统信息传输、交换、控制技术要求-目录版.pdf)】
 + 项目非常年轻，诚邀请大家能一起完善，希望每一个对本项目感兴趣的朋友，都能成为本项目的共同作者或者贡献者
@@ -110,16 +112,17 @@ MIT & BSD v3 and later
 # 仓库根目录：先启动接口服务端（默认 82，只提供 REST/gRPC）
 dotnet run --project GB28181.Solution/GB28181.Server/GB28181.Server.csproj
 
-# 另开一个终端：启动 Web 控制台（默认 60501，托管页面并把 /v1、/swagger 反代到服务端）
+# 另开一个终端：启动监控后台（默认 60501，只托管页面并把 /v1、/swagger、/admin/api 反代到服务端）
 dotnet run --project GB28181.WebAdmin/GB28181.WebAdmin.csproj
 ```
 
-启动后的本机访问地址（控制台端口取自 `GB28181.WebAdmin/appsettings.json` 的 `Urls`，服务端端口取自 `GB28181.Server/appsettings.json` 的 `urls`）：
+启动后的本机访问地址（监控后台端口取自 `GB28181.WebAdmin/appsettings.json` 的 `Urls`，服务端端口取自 `GB28181.Server/appsettings.json` 的 `urls`）：
 
 | 用途 | 本地地址 |
 | --- | --- |
-| **Web 控制台（后台首页）** | `http://localhost:60501/`（等价于 `/main.html`） |
-| 平台 REST 接口 | `http://localhost:60501/v1/{Service}/{Method}`（由控制台**同源反代**） |
+| **监控后台（后台首页）** | `http://localhost:60501/`（等价于 `/main.html`） |
+| 平台 REST 接口 | `http://localhost:60501/v1/{Service}/{Method}`（由监控后台**同源反代**） |
+| 后台专用接口 | `http://localhost:60501/admin/api/*`（设备列表 / 通道列表 / 刷新目录） |
 | 接口文档（Swagger） | `http://localhost:60501/swagger` |
 | 接口接入说明页 | `http://localhost:60501/index.grpc-api.html` |
 | 系统说明 / 使用手册 | `http://localhost:60501/wiki/index.html`、`http://localhost:60501/wiki/manual.html` |
@@ -127,8 +130,8 @@ dotnet run --project GB28181.WebAdmin/GB28181.WebAdmin.csproj
 | SIP 信令 | UDP **5061**（设备注册 / 上报的目标端口，取自 `Config/gb28181.xml` 的 `LocalPort`） |
 
 > - 局域网内访问把 `localhost` 换成本机 IP（例如 `http://192.168.1.10:60501/`）；**设备注册时填的 SIP 服务器地址必须是设备可达的 IP，不能填 `localhost`**。
-> - 控制台与接口在同一个端口（60501）上，由 `GB28181.WebAdmin` 反向代理；服务端 82 仅需本机可达。
-> - 控制台页面位于 `GB28181.WebAdmin/web/`，服务端不再托管静态文件。
+> - 监控后台与接口在同一个端口（60501）上，由 `GB28181.WebAdmin` 反向代理；服务端 82 仅需本机可达。
+> - `GB28181.WebAdmin` **只做前端宿主**：页面在 `GB28181.WebAdmin/Pages/`（由 `Controllers/` 输出），静态资源在 `web/`，接口转发在 `Services/`；没有业务后端。后台接口实现在 `GB28181.Server/WebAdmin/`，统一挂在 `/admin/api` 下，与对外的 `/v1` 公开接口分开。
 > - 日志出现 `SIPUDPChannel Initialise ... 每个套接字地址只允许使用一次` → 5061 被占用（已有实例或其它程序），先停掉再启动。
 
 ## 实现范围与外部依赖
@@ -165,7 +168,7 @@ flowchart LR
 
 ## 对外接口
 
-服务端提供 8 组 gRPC 服务、共 40 个方法，同时通过 gRPC-HTTP 转码暴露为 REST（完整清单见 [接口接入说明](../GB28181.WebAdmin/web/wiki/api.html) 与 Swagger）。
+服务端提供 8 组 gRPC 服务、共 41 个方法，同时通过 gRPC-HTTP 转码暴露为 REST（完整清单见 [接口接入说明](../GB28181.WebAdmin/web/wiki/api.html) 与 Swagger）。
 
 | 服务 | 方法 | 说明 |
 | --- | --- | --- |
@@ -176,7 +179,7 @@ flowchart LR
 | | `KeepAlive` | 会话心跳保活 |
 | `PtzControl` | `PtzDirect` | 云台控制（xyz 分量映射） |
 | `VideoOnDemand` | `RecordFileQuery` | 录像文件检索 |
-| `DeviceCatalog` | `DeviceCatalogQuery` / `DeviceCatalogSubscribe` / `DeviceCatalogNotify` | 目录查询 / 订阅 / 通知 |
+| `DeviceCatalog` | `DeviceCatalogQuery` / `DeviceCatalogSubscribe` / `DeviceCatalogNotify` / `GetChannels` | 目录查询 / 订阅 / 通知 / 已落库通道 |
 | `DeviceFeature` | `DeviceStateQuery` | 设备状态与信息查询 |
 | `PlatformConfig` | `GetPlatformConfig` / `SavePlatformConfig` | 平台自身接入配置（Config/gb28181.xml）的读取与保存 |
 

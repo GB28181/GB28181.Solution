@@ -14,7 +14,7 @@ namespace GB28181.Server.Data
     internal static class GbDatabase
     {
         /// <summary>当前 schema 版本，新增表/字段时 +1 并追加一段迁移 SQL</summary>
-        internal const int SchemaVersion = 3;
+        internal const int SchemaVersion = 4;
 
         private static readonly object _lock = new object();
         private static bool _created;
@@ -29,7 +29,8 @@ namespace GB28181.Server.Data
             get { return "Data Source=" + DbPath; }
         }
 
-        /// <summary>建库 + 迁移；进程内只执行一次（多线程调用时串行等待第一次完成）</summary>
+        /// <summary>建库 + 迁移；进程内只执行一次（多线程调用时串行等待第一次完成）。
+        /// 建表/迁移是写操作，统一走串行写队列，避免与业务写入并发触发 SQLITE_BUSY。</summary>
         internal static void Ensure()
         {
             if (_created) { return; }
@@ -43,9 +44,8 @@ namespace GB28181.Server.Data
                     Directory.CreateDirectory(dir);
                 }
 
-                using (SqliteConnection conn = new SqliteConnection(ConnStr))
+                SqliteWriteQueue.Run(ConnStr, conn =>
                 {
-                    conn.Open();
                     using (SqliteCommand cmd = conn.CreateCommand())
                     {
                         cmd.CommandText = @"
@@ -69,8 +69,12 @@ CREATE TABLE IF NOT EXISTS schema_version (
                     {
                         ApplyMigration(conn, 3, V3);
                     }
-                    // 后续版本在这里继续 if (current < 4) ApplyMigration(conn, 4, V4);
-                }
+                    if (current < 4)
+                    {
+                        ApplyMigration(conn, 4, V4);
+                    }
+                    // 后续版本在这里继续 if (current < 5) ApplyMigration(conn, 5, V5);
+                });
 
                 _created = true;
             }
@@ -197,6 +201,17 @@ CREATE TABLE IF NOT EXISTS gb_play_session (
 
 CREATE INDEX IF NOT EXISTS idx_gb_play_session_device ON gb_play_session(device_id, state);
 CREATE INDEX IF NOT EXISTS idx_gb_play_session_state ON gb_play_session(state, started_at);
+";
+
+        /// <summary>
+        /// v4：平台系统配置（key-value），目前用于「数据保留期」等可由控制台设置的项。
+        /// </summary>
+        private const string V4 = @"
+CREATE TABLE IF NOT EXISTS gb_system_config (
+  key        TEXT PRIMARY KEY,
+  value      TEXT NULL,
+  updated_at TEXT NOT NULL
+);
 ";
     }
 }

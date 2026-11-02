@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 测试环境（192.168.197.31）专用的 SIP 账号配置 -->
+<sipaccounts>
+  <sipaccount>
+    <ID>10</ID>
+    <Name>GB28181测试平台(31)</Name>
+    <GbVersion>GB-2016</GbVersion>
+    <LocalID>34020000002000000001</LocalID>
+    <LocalIP>192.168.197.31</LocalIP>
+    <LocalPort>5061</LocalPort>
+    <RemotePort>5060</RemotePort>
+    <Authentication>false</Authentication>
+    <SIPUsername>admin</SIPUsername>
+    <SIPPassword>123456</SIPPassword>
+    <MsgProtocol>UDP</MsgProtocol>
+    <StreamProtocol>UDP</StreamProtocol>
+    <TcpMode>passive</TcpMode>
+    <MsgEncode>GB2312</MsgEncode>
+    <PacketOutOrder>true</PacketOutOrder>
+    <KeepaliveInterval>5000</KeepaliveInterval>
+    <KeepaliveNumber>3</KeepaliveNumber>
+    <MediaIP>192.168.197.31</MediaIP>
+    <MediaPort>9000</MediaPort>
+  </sipaccount>
+</sipaccounts>

@@ -1,0 +1,61 @@
+# GB28181 视频监控平台 —— 服务端 + 监控后台
+#
+# 部署位置：192.168.197.31:/opt/gb28181-test
+#
+# 结构说明：
+#   监控后台页面位于 GB28181.WebAdmin/Pages（由 Controllers 输出），静态资源在 web/，
+#   并把 /v1、/swagger、/admin/api 反向代理到 GB28181.Server，因此页面与接口同源。
+#   业务接口统一在服务端 GB28181.Server/WebAdmin/，WebAdmin 自身不保存业务数据。
+#     监控后台 -> http://192.168.197.31:60501/
+#     公开接口 -> http://192.168.197.31:60501/v1/{Service}/{Method}
+#     后台接口 -> http://192.168.197.31:60501/admin/api/*
+#     服务端   -> http://127.0.0.1:60500/（仅本机，不直接对外）
+#
+# 端口占用：60501/tcp（控制台 + REST/gRPC 反代）、60500/tcp（服务端接口）、5061/udp（SIP 监听）
+#
+# 独立部署说明：
+#   流媒体服务器（ZLMediaKit / SRS / 其它）是第三方组件，不在本部署包内，
+#   也不提供部署方式；平台部署完成后在控制台「系统设置 → 流媒体服务器」
+#   填写其 API 地址、收流地址与播放基址即可。
+#   模拟设备见 docker-compose.simulator.yml（工程 gb28181sim，测试用）。
+#
+# 隔离说明：独立 compose 工程名 gb28181test、独立容器名，
+#          不改动 31 上任何既有项目的容器、镜像与运行目录。
+
+name: gb28181test
+
+services:
+
+  gb28181-server:
+    container_name: gb28181-test-server
+    build:
+      context: ./server
+      dockerfile: Dockerfile
+    image: gb28181-test-server:latest
+    restart: unless-stopped
+    # SIP 服务必须使用 host 网络：需要在主机地址上收发 UDP 5061，
+    # 且 SDP 中通告的媒体地址必须是对端可达的真实 IP。
+    network_mode: host
+    environment:
+      TZ: Asia/Shanghai
+      ASPNETCORE_ENVIRONMENT: Development
+    volumes:
+      - ./logs/server:/app/Logs
+      # 运行期状态：点播会话对话信息（重启后据此向设备补发 BYE，释放设备侧占用的并发路数）
+      - ./state:/app/state
+
+  gb28181-web:
+    container_name: gb28181-test-web
+    build:
+      context: ./webadmin
+      dockerfile: Dockerfile
+    image: gb28181-test-web:latest
+    restart: unless-stopped
+    # 与 server 同用 host 网络：通过 127.0.0.1:60500 访问后端
+    network_mode: host
+    depends_on:
+      - gb28181-server
+    environment:
+      TZ: Asia/Shanghai
+      # 反代目标：/v1、/swagger、/admin/api 都转发到服务端
+      Backend: http://127.0.0.1:60500

@@ -30,8 +30,11 @@ namespace GB28181.Server.Data
         /// <summary>信令追溯单独给更大的上限（消息量比注册多一个量级）</summary>
         private const int MaxPendingTrace = 2000;
 
-        /// <summary>信令追溯保留天数，超期在后台清理</summary>
-        private const int TraceRetentionDays = 7;
+        /// <summary>信令追溯默认保留天数（可在系统配置里调整）</summary>
+        private const int DefaultTraceRetentionDays = 7;
+
+        /// <summary>注册流水默认保留天数（可在系统配置里调整）</summary>
+        private const int DefaultRegistrationRetentionDays = 30;
 
         /// <summary>清理间隔：不必每 5 秒都扫一遍表</summary>
         private static readonly TimeSpan PruneInterval = TimeSpan.FromHours(1);
@@ -114,7 +117,7 @@ namespace GB28181.Server.Data
                     DrainCatalogs();
                     DrainPlaySessions();
                     ReconcilePlaySessions();
-                    PruneTraceIfDue();
+                    PruneIfDue();
                 }
                 catch (Exception ex)
                 {
@@ -256,17 +259,38 @@ namespace GB28181.Server.Data
             }
         }
 
-        /// <summary>按保留期清理信令追溯，每小时最多执行一次</summary>
-        private void PruneTraceIfDue()
+        /// <summary>按配置的保留期清理信令追溯与注册流水，每小时最多执行一次。</summary>
+        private void PruneIfDue()
         {
             DateTime now = DateTime.Now;
             if (now - _lastPrune < PruneInterval) { return; }
             _lastPrune = now;
-            int removed = DeviceRepository.PruneTrace(TraceRetentionDays);
+
+            int traceDays = ReadConfigInt("sipTraceRetentionDays", DefaultTraceRetentionDays);
+            int removed = DeviceRepository.PruneTrace(traceDays);
             if (removed > 0)
             {
-                logger.Info("已清理 " + removed + " 条超过 " + TraceRetentionDays + " 天的 SIP 追溯");
+                logger.Info("已清理 " + removed + " 条超过 " + traceDays + " 天的 SIP 追溯");
             }
+
+            int registrationDays = ReadConfigInt("registrationRetentionDays", DefaultRegistrationRetentionDays);
+            int removedReg = DeviceRepository.PruneRegistration(registrationDays);
+            if (removedReg > 0)
+            {
+                logger.Info("已清理 " + removedReg + " 条超过 " + registrationDays + " 天的注册流水");
+            }
+        }
+
+        /// <summary>读取系统配置整数；未设置或非法时用默认值</summary>
+        private static int ReadConfigInt(string key, int defaultValue)
+        {
+            string value = DeviceRepository.GetConfig(key, "");
+            int result;
+            if (int.TryParse(value, out result) && result >= 0)
+            {
+                return result;
+            }
+            return defaultValue;
         }
 
         // ------------------------------------------------------------ 点播会话

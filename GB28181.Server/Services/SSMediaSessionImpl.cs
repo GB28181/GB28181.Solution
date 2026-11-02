@@ -79,9 +79,36 @@ namespace GB28181.Service.Protos.Video
                     });
                 }
 
+                // 同一通道只向设备要一路流：已有存活会话时直接复用，不再发 INVITE。
+                // 平台内的多观众 / 多协议播放由流媒体服务器分发，不需要设备重复推流。
+                // ReserveLiveSession 同时承担并发占位：同通道两个并发请求不会各发一路 INVITE。
+                LiveSessionInfo live = _sipServiceDirector.ReserveLiveSession(request.Gbid, out bool canNegotiate);
+                if (live != null)
+                {
+                    logger.Info("StartLive: 复用已有会话，通道=" + request.Gbid + "，sessionid=" + live.SessionId);
+                    return Task.FromResult(new StartLiveReply
+                    {
+                        Ipaddr = live.Ipaddr,
+                        Port = live.Port,
+                        Ssrc = live.Ssrc,
+                        Hdr = new Header { Sessionid = live.SessionId, Sequence = live.Sequence },
+                        Status = new Status { Code = 200, Msg = "Reuse Existing Session" }
+                    });
+                }
+                if (!canNegotiate)
+                {
+                    // 同通道另一个请求正在建立会话，等待超时：直接失败，避免重复要流
+                    logger.Warn("StartLive: 同通道会话正在建立中，请稍后重试: " + request.Gbid);
+                    return Task.FromResult(new StartLiveReply
+                    {
+                        Status = new Status { Code = 408, Msg = "同通道会话正在建立中，请稍后重试: " + request.Gbid }
+                    });
+                }
+
                 var reqeustProcessResult = _sipServiceDirector.RealVideoReq(request.Gbid, new int[] { request.Port }, request.Ipaddr);
                 if (reqeustProcessResult == null)
                 {
+                    _sipServiceDirector.AbortLiveSession(request.Gbid);
                     return Task.FromResult(new StartLiveReply
                     {
                         Status = new Status
@@ -96,6 +123,7 @@ namespace GB28181.Service.Protos.Video
                 reqeustProcessResult.Wait(System.TimeSpan.FromSeconds(25));
                 if (reqeustProcessResult.IsFaulted || !reqeustProcessResult.IsCompleted)
                 {
+                    _sipServiceDirector.AbortLiveSession(request.Gbid);
                     logger.Warn("StartLive: 等待设备响应失败或超时: " + request.Gbid);
                     return Task.FromResult(new StartLiveReply
                     {
@@ -104,6 +132,16 @@ namespace GB28181.Service.Protos.Video
                 }
 
                 //get the response .
+                if (reqeustProcessResult.Result == null)
+                {
+                    // RealVideoReq 超时/回非 2xx 时返回 null（Task 本身是成功完成的）
+                    _sipServiceDirector.AbortLiveSession(request.Gbid);
+                    logger.Warn("StartLive: 设备未应答点播请求（超时或回非 2xx）: " + request.Gbid);
+                    return Task.FromResult(new StartLiveReply
+                    {
+                        Status = new Status { Code = 408, Msg = "设备未应答点播请求（超时或回非 2xx）: " + request.Gbid }
+                    });
+                }
                 var resReply = new StartLiveReply()
                 {
                     Ipaddr = reqeustProcessResult.Result.Item1,
@@ -119,6 +157,16 @@ namespace GB28181.Service.Protos.Video
                 };
                 //add Video Session Alive
                 TrackSession(request.Gbid, resReply.Hdr.Sessionid, "LIVE", resReply.Ipaddr, resReply.Port);
+                // 记住这一路会话，后续同通道点播直接复用（把占位替换为真实会话信息）
+                _sipServiceDirector.CompleteLiveSession(request.Gbid, new LiveSessionInfo
+                {
+                    SessionId = resReply.Hdr == null ? null : resReply.Hdr.Sessionid,
+                    Ipaddr = resReply.Ipaddr,
+                    Port = resReply.Port,
+                    Ssrc = resReply.Ssrc,
+                    Sequence = resReply.Hdr == null ? 0 : resReply.Hdr.Sequence,
+                    LastUsed = DateTime.Now
+                });
                 logger.Debug("StartLive: resReply=" + resReply.ToString());
                 return Task.FromResult(resReply);
             }
@@ -195,6 +243,14 @@ namespace GB28181.Service.Protos.Video
                 }
 
                 //get the response .
+                if (reqeustProcessResult.Result == null)
+                {
+                    logger.Warn("StartPlayback: 设备未应答回放请求（超时或回非 2xx）: " + request.Gbid);
+                    return Task.FromResult(new StartPlaybackReply
+                    {
+                        Status = new Status { Code = 408, Msg = "设备未应答回放请求（超时或回非 2xx）: " + request.Gbid }
+                    });
+                }
                 var resReply = new StartPlaybackReply()
                 {
                     Ipaddr = reqeustProcessResult.Result.Item1,
@@ -283,6 +339,14 @@ namespace GB28181.Service.Protos.Video
                     });
                 }
 
+                if (reqeustProcessResult.Result == null)
+                {
+                    logger.Warn("StartDownload: 设备未应答下载请求（超时或回非 2xx）: " + request.Gbid);
+                    return Task.FromResult(new StartDownloadReply
+                    {
+                        Status = new Status { Code = 408, Msg = "设备未应答下载请求（超时或回非 2xx）: " + request.Gbid }
+                    });
+                }
                 var resReply = new StartDownloadReply()
                 {
                     Ipaddr = reqeustProcessResult.Result.Item1,
@@ -402,6 +466,8 @@ namespace GB28181.Service.Protos.Video
                 {
                     // 只有真正停掉的会话才写结束标记；保活记录由 director 在 Stop 内摘除
                     PlaySessionRecorder.RecordStop(request.Hdr.Sessionid, "BYE");
+                    // 停掉的是当前复用的实时会话时，同步清掉缓存，下次点播才会重新协商
+                    _sipServiceDirector.RemoveLiveSession(request.Gbid, request.Hdr.Sessionid);
                 }
                 msg = tf ? "Stop Successful!" : "Stop Failed!";
                 var reply = new StopReply()

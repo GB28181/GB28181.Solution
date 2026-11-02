@@ -1,0 +1,460 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8" />
+    <title>录像回放</title>
+    <link rel="stylesheet" href="../assets/css/admin.css" />
+</head>
+<body>
+
+<div class="toolbar">
+    <div class="form-item">
+        <label>设备编码</label>
+        <input type="text" id="deviceId" class="w-220" placeholder="通道编码" />
+    </div>
+    <div class="form-item">
+        <label>开始时间</label>
+        <input type="datetime-local" id="beginTime" />
+    </div>
+    <div class="form-item">
+        <label>结束时间</label>
+        <input type="datetime-local" id="endTime" />
+    </div>
+    <button class="btn btn-primary" id="btnSearch">检索录像</button>
+</div>
+
+<div class="stat-row">
+    <div class="stat">
+        <div class="label">检索到的录像</div>
+        <div class="value" id="statCount">0</div>
+    </div>
+    <div class="stat">
+        <div class="label">当前回放会话</div>
+        <div class="value" id="statSession" style="font-size:14px;">无</div>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-head">
+        <div class="card-title">录像文件列表</div>
+        <span class="pill" id="listDevice">未检索</span>
+    </div>
+    <div class="table-wrap">
+        <table class="data">
+            <thead>
+            <tr>
+                <th class="nowrap">序号</th>
+                <th>名称</th>
+                <th>文件路径</th>
+                <th class="nowrap">开始时间</th>
+                <th class="nowrap">结束时间</th>
+                <th class="nowrap">类型</th>
+                <th class="nowrap">操作</th>
+            </tr>
+            </thead>
+            <tbody id="tbody">
+            <tr><td colspan="7" class="empty">请选择时间段后点击「检索录像」</td></tr>
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-head">
+        <div class="card-title">回放控制</div>
+        <span class="pill" id="pbPill">未开始</span>
+    </div>
+    <div class="card-body">
+        <div class="toolbar" style="margin-bottom:12px;border:0;padding:0;background:transparent;">
+            <button class="btn btn-plain" id="btnPause" disabled>暂停</button>
+            <button class="btn btn-plain" id="btnResume" disabled>继续</button>
+            <div class="form-item">
+                <label>倍速</label>
+                <select id="scale" disabled>
+                    <option value="0.25">0.25×</option>
+                    <option value="0.5">0.5×</option>
+                    <option value="1" selected>1×</option>
+                    <option value="2">2×</option>
+                    <option value="4">4×</option>
+                </select>
+                <button class="btn btn-plain" id="btnScale" disabled>应用</button>
+            </div>
+            <div class="form-item">
+                <label>跳转到(秒)</label>
+                <input type="number" id="seekTime" class="w-120" value="0" min="0" disabled />
+                <button class="btn btn-plain" id="btnSeek" disabled>跳转</button>
+            </div>
+            <div class="grow"></div>
+            <button class="btn btn-danger" id="btnStop" disabled>停止回放</button>
+        </div>
+
+        <div class="player-box" style="max-width:720px;">
+            <div class="player-placeholder" id="placeholder">
+                尚未开始回放<br />
+                在列表中选择一条录像，点击「回放」
+            </div>
+            <video id="video" controls playsinline style="display:none;"></video>
+        </div>
+
+        <div class="form-item mt-12">
+            <label>播放地址</label>
+            <input type="text" id="playUrl" style="flex:1;"
+                   placeholder="流媒体服务器输出的播放地址（m3u8 / mp4）" />
+            <button class="btn btn-plain" id="btnPlay">播放</button>
+        </div>
+
+        <div class="kv mt-12">
+            <div class="kv-item"><span class="kv-label">媒体 IP</span><span class="kv-value" id="infoIp">—</span></div>
+            <div class="kv-item"><span class="kv-label">媒体端口</span><span class="kv-value" id="infoPort">—</span></div>
+            <div class="kv-item"><span class="kv-label">CSeq</span><span class="kv-value" id="infoSeq">—</span></div>
+            <div class="kv-item"><span class="kv-label">会话 ID</span><span class="kv-value" id="infoSession">—</span></div>
+        </div>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-head">
+        <div class="card-title">录像下载</div>
+        <span class="pill" id="dlPill">未开始</span>
+    </div>
+    <div class="card-body">
+        <div class="toolbar" style="margin-bottom:12px;border:0;padding:0;background:transparent;">
+            <div class="form-item">
+                <label>下载倍速</label>
+                <select id="dlScale" disabled>
+                    <option value="0.25">0.25×</option>
+                    <option value="0.5">0.5×</option>
+                    <option value="1" selected>1×</option>
+                    <option value="2">2×</option>
+                    <option value="4">4×</option>
+                </select>
+                <button class="btn btn-plain" id="btnDlScale" disabled>应用</button>
+            </div>
+            <div class="grow"></div>
+            <button class="btn btn-danger" id="btnStopDownload" disabled>停止下载</button>
+        </div>
+
+        <div class="kv">
+            <div class="kv-item"><span class="kv-label">媒体 IP</span><span class="kv-value" id="dlIp">—</span></div>
+            <div class="kv-item"><span class="kv-label">媒体端口</span><span class="kv-value" id="dlPort">—</span></div>
+            <div class="kv-item"><span class="kv-label">CSeq</span><span class="kv-value" id="dlSeq">—</span></div>
+            <div class="kv-item"><span class="kv-label">会话 ID</span><span class="kv-value" id="dlSession">—</span></div>
+        </div>
+
+        <p class="text-secondary mt-12" style="font-size:12px;">
+            在录像列表中点击「下载」即下发 SIP 下载指令，媒体流由<strong>流媒体服务器</strong>在返回的媒体地址收流并落盘；
+            本平台只负责信令与速度控制。
+        </p>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-head"><div class="card-title">操作日志</div></div>
+    <div class="card-body"><div class="log-box" id="logBox"></div></div>
+</div>
+
+<script src="../assets/common/js/jquery-1.12.4.js"></script>
+<script src="../config/appsettings.js"></script>
+<script src="../assets/js/api.js"></script>
+<script src="../assets/js/page.js"></script>
+<script>
+    $(function () {
+        var cfg = window.APP_CONFIG || {};
+        var rows = [];
+        var session = null;
+
+        /* 回放控制类型：0=暂停 1=继续 2=跳转 3=倍速 */
+        var PB = { PAUSE: 0, RESUME: 1, MOVETO: 2, SCALE: 3 };
+
+        $('#deviceId').val(GB.qs('deviceid') || cfg.defaultDeviceId || '');
+
+        /* 默认检索最近 24 小时 */
+        (function initTime() {
+            var pad = function (n) { return (n < 10 ? '0' : '') + n; };
+            var fmt = function (d) {
+                return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) +
+                    'T' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+            };
+            var end = new Date();
+            var begin = new Date(end.getTime() - 24 * 3600 * 1000);
+            $('#beginTime').val(fmt(begin));
+            $('#endTime').val(fmt(end));
+        })();
+
+        function gbid() { return $.trim($('#deviceId').val()); }
+
+        function setPbState(text, cls) {
+            var $p = $('#pbPill').removeClass('on off brand');
+            $p.text(text);
+            if (cls) { $p.addClass(cls); }
+            var active = !!session;
+            $('#btnPause,#btnResume,#btnStop,#scale,#btnScale,#seekTime,#btnSeek').prop('disabled', !active);
+        }
+
+        /* ---------------- 录像检索 ---------------- */
+        function search() {
+            var id = gbid();
+            if (!id) { GB.toast('请填写设备编码'); $('#deviceId').focus(); return; }
+            var begin = $('#beginTime').val();
+            var end = $('#endTime').val();
+            if (!begin || !end) { GB.toast('请选择时间段'); return; }
+
+            var $btn = $('#btnSearch').prop('disabled', true).text('检索中…');
+            GB.log('#logBox', '调用 RecordFileQuery：' + id + '，' + begin + ' ~ ' + end);
+
+            GB.Api.recordQuery({ deviceid: id, beginTime: begin, endTime: end, type: 'all' })
+                .done(function (reply) {
+                    var parsed = GB.Api.recordItems(reply);
+                    rows = parsed.items || [];
+                    GB.log('#logBox', '检索到 ' + rows.length + ' 条录像', 'ok');
+                    render();
+                    if (!rows.length) { GB.toast('该时间段没有录像（也可能设备未响应检索）'); }
+                })
+                .fail(function (xhr) {
+                    rows = [];
+                    render();
+                    GB.log('#logBox', GB.fail(xhr, '录像检索失败'), 'err');
+                })
+                .always(function () {
+                    $btn.prop('disabled', false).text('检索录像');
+                });
+        }
+
+        function render() {
+            var $tb = $('#tbody');
+            if (!rows.length) {
+                $tb.html('<tr><td colspan="7" class="empty">未检索到录像文件</td></tr>');
+            } else {
+                var html = '';
+                rows.forEach(function (it, i) {
+                    var name = GB.Api.field(it, ['name', 'Name'], '');
+                    var path = GB.Api.field(it, ['filePath', 'FilePath'], '');
+                    var st = GB.Api.field(it, ['startTime', 'StartTime'], '');
+                    var et = GB.Api.field(it, ['endTime', 'EndTime'], '');
+                    var type = GB.Api.field(it, ['type', 'Type'], '');
+                    html += '<tr>' +
+                        '<td class="nowrap">' + (i + 1) + '</td>' +
+                        '<td>' + GB.esc(name) + '</td>' +
+                        '<td class="mono">' + GB.esc(path) + '</td>' +
+                        '<td class="nowrap">' + GB.esc(st) + '</td>' +
+                        '<td class="nowrap">' + GB.esc(et) + '</td>' +
+                        '<td class="nowrap">' + GB.esc(type) + '</td>' +
+                        '<td class="actions">' +
+                        '<button class="btn btn-plain" data-act="playback" ' +
+                        'data-start="' + GB.esc(st) + '" data-end="' + GB.esc(et) + '">回放</button>' +
+                        '<button class="btn btn-plain" data-act="download" ' +
+                        'data-start="' + GB.esc(st) + '" data-end="' + GB.esc(et) + '">下载</button>' +
+                        '</td>' +
+                        '</tr>';
+                });
+                $tb.html(html);
+            }
+            $('#statCount').text(rows.length);
+            $('#listDevice').text(gbid() || '未检索');
+        }
+
+        /* ---------------- 开始回放 ---------------- */
+        function startPlayback(begin, end) {
+            var id = gbid();
+            if (!id) { GB.toast('请填写设备编码'); return; }
+
+            var follow = !(cfg.media && cfg.media.followConsoleHost === false);
+            var ip = (cfg.media && cfg.media.ipaddr) || '';
+            var port = follow ? GB.mapPort((cfg.media && cfg.media.port) || 0, (cfg.wanPorts || {}).media)
+                              : ((cfg.media && cfg.media.port) || 0);
+            if (!ip || !port) { GB.toast('请先在 config/appsettings.js 配置 media.ipaddr / port'); return; }
+
+            GB.log('#logBox', '调用 StartPlayback：' + id + '，' + begin + ' ~ ' + end);
+            GB.Api.startPlayback({ gbid: id, ipaddr: ip, port: port, beginTime: begin, endTime: end })
+                .done(function (reply) {
+                    var st = GB.Api.statusOf(reply);
+                    var hdr = GB.Api.field(reply, ['hdr', 'Hdr'], {}) || {};
+                    var seq = GB.Api.field(hdr, ['sequence', 'Sequence'], '');
+                    var sid = GB.Api.field(hdr, ['sessionid', 'Sessionid'], '');
+                    var rip = GB.Api.field(reply, ['ipaddr', 'Ipaddr'], '');
+                    var rport = GB.Api.field(reply, ['port', 'Port'], '');
+
+                    session = { sessionid: sid, sequence: seq, gbid: id, businessType: 1 };
+                    $('#infoIp').text(rip || '—');
+                    $('#infoPort').text(rport || '—');
+                    $('#infoSeq').text(seq === '' ? '—' : seq);
+                    $('#infoSession').text(sid || '—');
+                    $('#statSession').text(sid ? String(sid).slice(0, 12) + '…' : '—');
+
+                    if (st.code === 200) {
+                        setPbState('回放中', 'on');
+                        GB.log('#logBox', '回放已开始，媒体地址 ' + rip + ':' + rport, 'ok');
+                        GB.toast('回放已开始');
+                    } else {
+                        setPbState('失败', 'off');
+                        GB.log('#logBox', '回放失败（code=' + st.code + '）：' + st.msg, 'err');
+                        GB.toast('回放失败：' + (st.msg || ''));
+                    }
+                })
+                .fail(function (xhr) {
+                    setPbState('异常', 'off');
+                    GB.log('#logBox', GB.fail(xhr, 'StartPlayback 失败'), 'err');
+                });
+        }
+
+        /* ---------------- 回放控制 ---------------- */
+        /** target 可选：不传则作用于回放会话，传 download 则作用于下载会话 */
+        function control(type, extra, tag, target) {
+            var s = target || session;
+            if (!s) { GB.toast('当前没有回放会话'); return; }
+            var body = {
+                gbid: s.gbid,
+                sessionid: s.sessionid,
+                sequence: s.sequence,
+                playbackType: type
+            };
+            if (extra) { $.extend(body, extra); }
+            GB.log('#logBox', '调用 PlaybackControl：' + tag);
+            GB.Api.playbackControl(body)
+                .done(function (reply) {
+                    var st = GB.Api.statusOf(reply);
+                    GB.log('#logBox', tag + ' 结果：' + (st.msg || 'OK'), 'ok');
+                })
+                .fail(function (xhr) { GB.log('#logBox', GB.fail(xhr, tag + ' 失败'), 'err'); });
+        }
+
+        function stopPlayback() {
+            if (!session) { GB.toast('当前没有回放会话'); return; }
+            var s = session;
+            GB.log('#logBox', '调用 Stop（回放）');
+            GB.Api.stop({ gbid: s.gbid, sessionid: s.sessionid, sequence: s.sequence, businessType: 1 })
+                .done(function (reply) {
+                    var st = GB.Api.statusOf(reply);
+                    GB.log('#logBox', '回放已停止：' + (st.msg || 'OK'), 'ok');
+                })
+                .fail(function (xhr) { GB.log('#logBox', GB.fail(xhr, 'Stop 失败'), 'err'); })
+                .always(function () {
+                    session = null;
+                    setPbState('未开始');
+                    $('#statSession').text('无');
+                    try { $('#video')[0].pause(); } catch (e) { }
+                });
+        }
+
+        /* ---------------- 录像下载 ---------------- */
+        var download = null;
+
+        function setDlState(text, cls) {
+            var $p = $('#dlPill').removeClass('on off brand');
+            $p.text(text);
+            if (cls) { $p.addClass(cls); }
+            var active = !!download;
+            $('#btnStopDownload,#dlScale,#btnDlScale').prop('disabled', !active);
+        }
+
+        function startDownload(begin, end) {
+            var id = gbid();
+            if (!id) { GB.toast('请填写设备编码'); return; }
+
+            var follow = !(cfg.media && cfg.media.followConsoleHost === false);
+            var ip = (cfg.media && cfg.media.ipaddr) || '';
+            var port = follow ? GB.mapPort((cfg.media && cfg.media.port) || 0, (cfg.wanPorts || {}).media)
+                              : ((cfg.media && cfg.media.port) || 0);
+            if (!ip || !port) { GB.toast('请先在 config/appsettings.js 配置 media.ipaddr / port'); return; }
+
+            GB.log('#logBox', '调用 StartDownload：' + id + '，' + begin + ' ~ ' + end);
+            GB.Api.startDownload({ gbid: id, ipaddr: ip, port: port, beginTime: begin, endTime: end })
+                .done(function (reply) {
+                    var st = GB.Api.statusOf(reply);
+                    var hdr = GB.Api.field(reply, ['hdr', 'Hdr'], {}) || {};
+                    var seq = GB.Api.field(hdr, ['sequence', 'Sequence'], '');
+                    var sid = GB.Api.field(hdr, ['sessionid', 'Sessionid'], '');
+                    var rip = GB.Api.field(reply, ['ipaddr', 'Ipaddr'], '');
+                    var rport = GB.Api.field(reply, ['port', 'Port'], '');
+
+                    $('#dlIp').text(rip || '—');
+                    $('#dlPort').text(rport || '—');
+                    $('#dlSeq').text(seq === '' ? '—' : seq);
+                    $('#dlSession').text(sid || '—');
+
+                    if (st.code === 200) {
+                        download = { sessionid: sid, sequence: seq, gbid: id };
+                        setDlState('下载中', 'on');
+                        GB.log('#logBox', '下载已发起，媒体地址 ' + rip + ':' + rport, 'ok');
+                        GB.toast('下载已发起，取流与落盘由流媒体服务器完成');
+                    } else {
+                        download = null;
+                        setDlState('失败', 'off');
+                        GB.log('#logBox', '下载失败（code=' + st.code + '）：' + st.msg, 'err');
+                        GB.toast('下载失败：' + (st.msg || '未知原因'));
+                    }
+                })
+                .fail(function (xhr) {
+                    setDlState('异常', 'off');
+                    GB.log('#logBox', GB.fail(xhr, 'StartDownload 失败'), 'err');
+                });
+        }
+
+        function stopDownload() {
+            if (!download) { GB.toast('当前没有进行中的下载'); return; }
+            var d = download;
+            GB.log('#logBox', '调用 Stop（下载）');
+            GB.Api.stop({ gbid: d.gbid, sessionid: d.sessionid, sequence: d.sequence, businessType: 2 })
+                .done(function (reply) {
+                    var st = GB.Api.statusOf(reply);
+                    GB.log('#logBox', '下载已停止：' + (st.msg || 'OK'), 'ok');
+                    GB.toast('已停止下载');
+                })
+                .fail(function (xhr) { GB.log('#logBox', GB.fail(xhr, '停止下载失败'), 'err'); })
+                .always(function () {
+                    download = null;
+                    setDlState('未开始');
+                });
+        }
+
+        /* ---------------- 事件 ---------------- */
+        $('#btnSearch').on('click', search);
+        $('#deviceId').on('keydown', function (e) { if (e.keyCode === 13) { search(); } });
+
+        $('#tbody').on('click', 'button[data-act="playback"]', function () {
+            startPlayback($(this).data('start'), $(this).data('end'));
+        });
+
+        $('#tbody').on('click', 'button[data-act="download"]', function () {
+            startDownload($(this).data('start'), $(this).data('end'));
+        });
+
+        $('#btnStopDownload').on('click', stopDownload);
+
+        $('#btnDlScale').on('click', function () {
+            if (!download) { return; }
+            var scale = parseFloat($('#dlScale').val());
+            control(PB.SCALE, { scale: scale }, '下载倍速 ' + scale + '×', download);
+        });
+
+        $('#btnPause').on('click', function () { control(PB.PAUSE, null, '暂停'); });
+        $('#btnResume').on('click', function () { control(PB.RESUME, null, '继续'); });
+        $('#btnScale').on('click', function () {
+            control(PB.SCALE, { scale: parseFloat($('#scale').val()) }, '倍速 ' + $('#scale').val() + '×');
+        });
+        $('#btnSeek').on('click', function () {
+            var t = parseInt($('#seekTime').val(), 10) || 0;
+            control(PB.MOVETO, { startTime: t }, '跳转到 ' + t + ' 秒');
+        });
+        $('#btnStop').on('click', stopPlayback);
+
+        $('#btnPlay').on('click', function () {
+            var url = $.trim($('#playUrl').val());
+            if (!url) { GB.toast('请填写播放地址'); return; }
+            var v = $('#video')[0];
+            $('#placeholder').hide();
+            $('#video').show();
+            v.src = url;
+            v.play().catch(function (e) {
+                GB.log('#logBox', '播放失败：' + (e && e.message ? e.message : e), 'err');
+            });
+            GB.log('#logBox', '开始播放：' + url);
+        });
+
+        setPbState('未开始');
+        setDlState('未开始');
+        render();
+    });
+</script>
+</body>
+</html>

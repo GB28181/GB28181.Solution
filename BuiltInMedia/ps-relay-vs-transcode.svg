@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 292" width="720" height="292" role="img" aria-label="PS 流经平台后分成转发与转码两条路径">
+  <style>
+    .th { fill: #171717; font: 500 14px/20px "PingFang SC", "Segoe UI", sans-serif; }
+    .ts { fill: #52525B; font: 400 12px/18px "PingFang SC", "Segoe UI", sans-serif; }
+    .arr { stroke: #52525B; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; fill: none; }
+    .n-neutral rect { fill: #F7F7F8; stroke: #E4E4E7; }
+    .n-brand rect { fill: #E5FFF2; stroke: #0FDC78; }
+    .n-brand .th, .n-brand .ts { fill: #004D26; }
+    .n-accent rect { fill: #EAFBF8; stroke: #27D2BF; }
+    .n-accent .th { fill: #0F766E; }
+    .n-accent .ts { fill: #0F766E; opacity: .8; }
+    .cap rect { fill: #F7F7F8; stroke: #E4E4E7; }
+  </style>
+
+  <defs>
+    <marker id="ar" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M1 1 L7 4 L1 7 Z" fill="#52525B" />
+    </marker>
+  </defs>
+
+  <g class="n-neutral">
+    <rect x="44" y="56" width="112" height="56" rx="8" />
+    <text class="th" x="100" y="79" text-anchor="middle">摄像机</text>
+    <text class="ts" x="100" y="97" text-anchor="middle">PS over RTP</text>
+  </g>
+
+  <g class="n-neutral">
+    <rect x="216" y="56" width="132" height="56" rx="8" />
+    <text class="th" x="282" y="79" text-anchor="middle">平台收流</text>
+    <text class="ts" x="282" y="97" text-anchor="middle">RTP 承载 PS</text>
+  </g>
+
+  <g class="n-brand">
+    <rect x="408" y="56" width="112" height="56" rx="8" />
+    <text class="th" x="464" y="79" text-anchor="middle">① 转发</text>
+    <text class="ts" x="464" y="97" text-anchor="middle">原样重发</text>
+  </g>
+
+  <g class="n-neutral">
+    <rect x="580" y="56" width="96" height="56" rx="8" />
+    <text class="th" x="628" y="79" text-anchor="middle">上级平台</text>
+    <text class="ts" x="628" y="97" text-anchor="middle">或多客户端</text>
+  </g>
+
+  <g class="n-accent">
+    <rect x="216" y="192" width="132" height="56" rx="8" />
+    <text class="th" x="282" y="215" text-anchor="middle">② 转码</text>
+    <text class="ts" x="282" y="233" text-anchor="middle">解码再编码</text>
+  </g>
+
+  <g class="n-neutral">
+    <rect x="408" y="192" width="112" height="56" rx="8" />
+    <text class="th" x="464" y="215" text-anchor="middle">兼容终端</text>
+    <text class="ts" x="464" y="233" text-anchor="middle">H.264 输出</text>
+  </g>
+
+  <path class="arr" d="M156 84 H210" marker-end="url(#ar)" />
+  <path class="arr" d="M348 84 H402" marker-end="url(#ar)" />
+  <path class="arr" d="M520 84 H574" marker-end="url(#ar)" />
+  <path class="arr" d="M282 112 V186" marker-end="url(#ar)" />
+  <path class="arr" d="M348 220 H402" marker-end="url(#ar)" />
+
+  <g class="cap">
+    <rect x="292" y="137" width="76" height="22" rx="8" />
+    <text class="ts" x="330" y="152" text-anchor="middle">同一路流</text>
+  </g>
+</svg>

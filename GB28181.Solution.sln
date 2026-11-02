@@ -1,4 +1,4 @@
-﻿
+﻿﻿
 Microsoft Visual Studio Solution File, Format Version 12.00
 # Visual Studio Version 17
 VisualStudioVersion = 17.2.32630.192
@@ -43,7 +43,13 @@ Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "SIPSorcery", "sipsorcery\sr
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "GB28181.Simulator", "GB28181.Simulator\GB28181.Simulator.csproj", "{7F5E02E3-5F6D-4B6D-A4F3-EE66E839C085}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "GB28181.WebAdmin", "..\GB28181.WebAdmin\GB28181.WebAdmin.csproj", "{5ECA347B-97E7-40B1-8684-3D3D0594B1AB}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "WebAdmin", "WebAdmin\WebAdmin.csproj", "{5ECA347B-97E7-40B1-8684-3D3D0594B1AB}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "BuiltInMedia", "BuiltInMedia\BuiltInMedia.csproj", "{75B0DEA5-BFE5-4502-BBCF-F623A6911ADE}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "sipsorcery-src", "sipsorcery-src", "{1B03A801-A280-E2CF-24EF-562A7CC915E5}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "src", "src", "{B2F4D96F-7F54-DD1E-7882-5A602396BA97}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
@@ -265,6 +271,22 @@ Global
 		{5ECA347B-97E7-40B1-8684-3D3D0594B1AB}.Release|x64.Build.0 = Release|Any CPU
 		{5ECA347B-97E7-40B1-8684-3D3D0594B1AB}.Release|x86.ActiveCfg = Release|Any CPU
 		{5ECA347B-97E7-40B1-8684-3D3D0594B1AB}.Release|x86.Build.0 = Release|Any CPU
+		{75B0DEA5-BFE5-4502-BBCF-F623A6911ADE}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{75B0DEA5-BFE5-4502-BBCF-F623A6911ADE}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{75B0DEA5-BFE5-4502-BBCF-F623A6911ADE}.Debug|Mixed Platforms.ActiveCfg = Debug|Any CPU
+		{75B0DEA5-BFE5-4502-BBCF-F623A6911ADE}.Debug|Mixed Platforms.Build.0 = Debug|Any CPU
+		{75B0DEA5-BFE5-4502-BBCF-F623A6911ADE}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{75B0DEA5-BFE5-4502-BBCF-F623A6911ADE}.Debug|x64.Build.0 = Debug|Any CPU
+		{75B0DEA5-BFE5-4502-BBCF-F623A6911ADE}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{75B0DEA5-BFE5-4502-BBCF-F623A6911ADE}.Debug|x86.Build.0 = Debug|Any CPU
+		{75B0DEA5-BFE5-4502-BBCF-F623A6911ADE}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{75B0DEA5-BFE5-4502-BBCF-F623A6911ADE}.Release|Any CPU.Build.0 = Release|Any CPU
+		{75B0DEA5-BFE5-4502-BBCF-F623A6911ADE}.Release|Mixed Platforms.ActiveCfg = Release|Any CPU
+		{75B0DEA5-BFE5-4502-BBCF-F623A6911ADE}.Release|Mixed Platforms.Build.0 = Release|Any CPU
+		{75B0DEA5-BFE5-4502-BBCF-F623A6911ADE}.Release|x64.ActiveCfg = Release|Any CPU
+		{75B0DEA5-BFE5-4502-BBCF-F623A6911ADE}.Release|x64.Build.0 = Release|Any CPU
+		{75B0DEA5-BFE5-4502-BBCF-F623A6911ADE}.Release|x86.ActiveCfg = Release|Any CPU
+		{75B0DEA5-BFE5-4502-BBCF-F623A6911ADE}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -272,6 +294,7 @@ Global
 	GlobalSection(NestedProjects) = preSolution
 		{85045B98-C670-4F4D-B496-EA342FF521DD} = {311E5E57-D515-4DCA-8DBF-B571C4C421DC}
 		{0CB3EEDE-B2A1-47B8-8FAC-31A246F9FCF5} = {311E5E57-D515-4DCA-8DBF-B571C4C421DC}
+		{B2F4D96F-7F54-DD1E-7882-5A602396BA97} = {1B03A801-A280-E2CF-24EF-562A7CC915E5}
 	EndGlobalSection
 	GlobalSection(ExtensibilityGlobals) = postSolution
 		SolutionGuid = {7260E210-1C97-432B-A1FB-EC434B600A9F}

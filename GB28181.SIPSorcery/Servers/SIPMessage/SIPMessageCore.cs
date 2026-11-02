@@ -149,6 +149,14 @@ namespace GB28181.Servers.SIPMessages
         /// 历史媒体发送结束接收
         /// </summary>
         public event Action<SIPEndPoint, MediaStatus> OnMediaStatusReceived;
+
+        /// <summary>
+        /// 设备侧媒体会话已结束（收到 MediaStatus 结束通知 / 设备主动 BYE）。
+        /// 参数：设备编码 + CallId；CallId 为空表示该设备所有实时会话均已结束。
+        /// 由 SIPServiceDirector 订阅，用于清理平台侧的会话保活表与实时会话复用缓存，
+        /// 避免复用检查命中已经死掉的会话（表现为再次点播黑屏）。
+        /// </summary>
+        public event Action<string, string> OnLiveSessionClosed;
         /// <summary>
         /// 响应状态码接收
         /// </summary>
@@ -360,9 +368,11 @@ namespace GB28181.Servers.SIPMessages
         {
             // 设备通讯日志：所有「设备→平台」的请求都在这里归户（REGISTER/MESSAGE/INVITE/BYE…）
             // 放在 switch 之前，任何分支提前 return 也不影响记录。
+            // fromUser 在方法顶部声明：BYE 分支也要用它做会话结束通知。
+            string fromUser = "";
             try
             {
-                string fromUser = request.Header != null && request.Header.From != null
+                fromUser = request.Header != null && request.Header.From != null
                     && request.Header.From.FromURI != null
                     ? request.Header.From.FromURI.User : "";
                 DeviceCommRegistry.RecordInbound(remoteEP.ToHost(), request.Method.ToString(), request.Body, fromUser);
@@ -385,6 +395,9 @@ namespace GB28181.Servers.SIPMessages
                     break;
                 case SIPMethodsEnum.BYE:
                     SendResponse(localEP, remoteEP, request);
+                    // 设备主动 BYE：设备侧实时会话已释放，平台也要清理保活表与复用缓存，
+                    // 否则复用检查会命中死会话、再次点播黑屏。
+                    OnLiveSessionClosed?.Invoke(fromUser, request.Header == null ? null : request.Header.CallId);
                     break;
                 case SIPMethodsEnum.NONE:
                     break;
@@ -660,13 +673,15 @@ namespace GB28181.Servers.SIPMessages
                     case SIPResponseStatusCodesEnum.InternalServerError:    //服务器内部错误
                     case SIPResponseStatusCodesEnum.RequestTerminated:      //请求终止
                     case SIPResponseStatusCodesEnum.CallLegTransactionDoesNotExist: //呼叫/事务不存在
-                        OnResponseCodeReceived?.Invoke(response.Status, "对方国标平台返回状态【失败】", remoteEP);
+                        OnResponseCodeReceived?.Invoke(response.Status,
+                            "对方国标平台返回状态【失败】(" + (int)response.Status + ")", remoteEP);
                         break;
                     case SIPResponseStatusCodesEnum.Trying:                 //等待处理
                         OnResponseCodeReceived?.Invoke(response.Status, "对方国标平台返回状态【正在尝试】", remoteEP);
                         break;
                     default:
-                        OnResponseCodeReceived?.Invoke(response.Status, "对方国标平台返回状态【其他】", remoteEP);
+                        OnResponseCodeReceived?.Invoke(response.Status,
+                            "对方国标平台返回状态【其他】(" + (int)response.Status + ")", remoteEP);
                         break;
                 }
             }
@@ -712,13 +727,16 @@ namespace GB28181.Servers.SIPMessages
                     if (existing != null) { existing.RemoteEndPoint = remoteEP; }
                     return;
                 }
-                if (_nodeMonitorService.TryAdd(deviceId, new SIPMonitorCore(this, _transport, _sipAccountStorage)
+                var newMonitor = new SIPMonitorCore(this, _transport, _sipAccountStorage)
                 {
                     RemoteEndPoint = remoteEP,
                     DeviceId = deviceId
-                }))
+                };
+                if (_nodeMonitorService.TryAdd(deviceId, newMonitor))
                 {
                     logger.Debug("EnsureNodeMonitor: add " + deviceId + " @" + remoteEP.ToHost());
+                    // 设备重新上线后，先释放上次进程遗留的会话
+                    newMonitor.RestorePendingSessions();
                 }
             }
             catch (Exception ex)
@@ -788,11 +806,16 @@ namespace GB28181.Servers.SIPMessages
                         if (!_nodeMonitorService.ContainsKey(catalogItem.DeviceID))
                         {
                             //remoteEP.Port = _LocalSipAccount.RemotePort;
-                            _nodeMonitorService.TryAdd(catalogItem.DeviceID, new SIPMonitorCore(this, _transport, _sipAccountStorage)
+                            var newMonitor = new SIPMonitorCore(this, _transport, _sipAccountStorage)
                             {
                                 RemoteEndPoint = remoteEP,
                                 DeviceId = catalogItem.DeviceID
-                            });
+                            };
+                            if (_nodeMonitorService.TryAdd(catalogItem.DeviceID, newMonitor))
+                            {
+                                // 上次进程遗留的点播会话，设备侧还挂着：补发 BYE 释放，避免新点播被拒
+                                newMonitor.RestorePendingSessions();
+                            }
                             logger.Debug("CatalogHandle: nodeMonitorService.Count=" + _nodeMonitorService.Count);
                             logger.Debug("CatalogHandle: nodeMonitorService.TryAdd DeviceId=" + catalogItem.DeviceID);
                         }
@@ -890,6 +913,9 @@ namespace GB28181.Servers.SIPMessages
             if (mediaStatus != null && mediaStatus.CmdType == CommandType.MediaStatus)
             {
                 _nodeMonitorService[request.Header.From.FromURI.User].ByeVideoReq();
+                // 设备结束推流（实时/回放/下载）：通知平台清理会话复用缓存与保活表。
+                // MediaStatus 没有 SessionID 字段，按整设备清理。
+                OnLiveSessionClosed?.Invoke(request.Header.From.FromURI.User, null);
                 //取值121表示历史媒体文件发送结束（回放结束/下载结束）
                 //NotifyType未找到相关文档标明所有该类型值，暂时只处理121
                 if (mediaStatus.NotifyType.Equals("121"))

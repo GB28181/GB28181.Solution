@@ -1,0 +1,51 @@
+# GB28181 视频监控平台 —— 模拟设备（独立部署）
+#
+# 部署位置：默认 /opt/gb28181-simulator，可与平台同机或独立主机
+# 工程名：gb28181sim
+#
+# 参数全部来自同目录 .env（由 deploy-simulator.ps1 生成）：
+#   PLATFORM_HOST / PLATFORM_PORT   平台 SIP 地址
+#   LOCAL_IP / LOCAL_PORT           模拟器所在主机的可达 IP 与本地 SIP 端口
+#   MEDIA_IP / MEDIA_PORT           设备推流目标（流媒体服务器）
+#   DEVICE_ID / DEVICE_NAME / CHANNELS ...
+#
+# 用法：
+#   docker compose -p gb28181sim -f docker-compose.simulator.yml up -d --build --remove-orphans
+
+name: gb28181sim
+
+services:
+
+  gb28181-simulator:
+    container_name: gb28181-sim-simulator
+    build:
+      context: ./simulator
+      dockerfile: Dockerfile
+    image: gb28181-test-simulator:latest
+    restart: unless-stopped
+    # 需要在主机地址上收发 UDP，并把本机 IP 通告给平台
+    network_mode: host
+    environment:
+      TZ: Asia/Shanghai
+    command:
+      - "--platform-host=${PLATFORM_HOST}"
+      - "--platform-port=${PLATFORM_PORT}"
+      - "--platform-id=${PLATFORM_ID}"
+      - "--local-ip=${LOCAL_IP}"
+      - "--local-port=${LOCAL_PORT}"
+      - "--device-id=${DEVICE_ID}"
+      - "--device-name=${DEVICE_NAME}"
+      - "--address=${ADDRESS}"
+      - "--channels=${CHANNELS}"
+      - "--media-ip=${MEDIA_IP}"
+      - "--media-port=${MEDIA_PORT}"
+      - "--stream-file=/app/media/sample.ps"
+      - "--stream-duration=${STREAM_DURATION}"
+      # 可选：另以 MPEG-TS over UDP 推一路到 SRS 的收流口（不启用时端口填 0）
+      - "--ts-stream-host=${TS_STREAM_HOST}"
+      - "--ts-stream-port=${TS_STREAM_PORT}"
+      - "--ts-stream-file=/app/media/sample.ts"
+      - "--ts-stream-duration=${STREAM_DURATION}"
+    volumes:
+      # PS/TS 测试码流由部署脚本在目标主机上用 ffmpeg 生成
+      - ./media:/app/media:ro

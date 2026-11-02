@@ -1,10 +1,12 @@
 using System.Globalization;
+using GB28181.BuiltInMedia;
 using GB28181.Cache;
 using GB28181.Config;
 using GB28181.Logger4Net;
 using GB28181.Server.Main;
 using GB28181.Server.Message;
 using GB28181.Server.Settings;
+using GB28181.Server.WebAdmin;
 using GB28181.Servers;
 using GB28181.Servers.SIPMessages;
 using GB28181.Servers.SIPMonitor;
@@ -53,9 +55,11 @@ namespace GB28181.Service
             services.AddHostedService<GB28181.Server.BackgroundJobs.MediaProbeScheduler>();
             // 设备/通道/注册记录持久化（SQLite: Config/gb28181.db），重启后控制台仍有历史
             services.AddHostedService<GB28181.Server.Data.DevicePersistenceService>();
+            // 监控后台（WebAdmin）专用接口的服务层；接口挂在 /admin/api，与 /v1 公开接口分开
+            services.AddSingleton<GB28181.Server.WebAdmin.WebAdminChannelRefreshService>();
             // 内置流媒体（RTP 收流 + PS→H264 + WebRTC 应答）：仅当「当前使用」的
             // 流媒体服务器 type=builtin 时占用 9000/8037/22805，与 ZLM 端口保持一致
-            services.AddHostedService<GB28181.Server.BuiltIn.BuiltInMediaService>();
+            services.AddHostedService<BuiltInMediaService>();
             services.AddGrpc();
 
             //添加grpchttpapi的引用
@@ -155,6 +159,8 @@ namespace GB28181.Service
                 endpoints.MapGrpcService<VideoOnDemandImpl>();
                 endpoints.MapGrpcService<SSMediaSessionImpl>();
                 //endpoints.MapGrpcService<DeviceManageImpl>(); // 没有加载
+                // 监控后台接口：/admin/api/*，仅服务控制台页面
+                endpoints.MapWebAdminApi();
                 endpoints.MapGet("/", async context =>
                 {
                     await context.Response.WriteAsync("Communication with gRPC endpoints must be made through a gRPC client. To learn how to create a client, visit: https://go.microsoft.com/fwlink/?linkid=2086909");

@@ -1,0 +1,396 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GB28181 视频监控平台 · 接口接入说明</title>
+<meta name="description" content="GB28181.Solution 对外 REST 接口的接入说明：调用约定、快速开始、8 组 41 个方法清单、错误码与鉴权现状">
+<link rel="stylesheet" href="assets/css/base.css">
+<link rel="stylesheet" href="assets/css/app.css">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <button class="nav-toggle" type="button" data-nav-toggle aria-expanded="false" aria-label="打开目录">
+      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M2 4h12M2 8h12M2 12h12" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" fill="none"/>
+      </svg>
+    </button>
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">GB</span>
+      <span class="brand-text">
+        <span class="brand-name">GB28181 视频监控平台</span>
+        <span class="brand-sub">信令接入网关 · 接口接入说明</span>
+      </span>
+    </div>
+    <div class="topbar-meta">
+      <span class="chip">v2.0.0</span>
+      <span class="chip">gRPC-HTTP 转码</span>
+      <a class="chip chip--brand" href="index.html">系统说明</a>
+      <a class="chip chip--brand" href="manual.html">使用手册</a>
+      <a class="chip chip--brand" href="quickstart.html">新手上路</a>
+    </div>
+  </div>
+</header>
+
+<button class="scrim" type="button" data-scrim aria-label="关闭目录"></button>
+
+<div class="layout">
+
+  <!-- ================= 目录 ================= -->
+  <aside class="sidebar" data-sidebar>
+    <nav class="sidebar-inner" aria-label="文档目录">
+      <div class="toc-title">目录</div>
+      <ul class="toc-list">
+        <li class="toc-item"><a class="toc-link" href="#overview">1. 接口总览</a></li>
+        <li class="toc-item"><a class="toc-link" href="#convention">2. 调用约定</a></li>
+        <li class="toc-item"><a class="toc-link" href="#quickstart">3. 快速开始</a></li>
+        <li class="toc-item"><a class="toc-link" href="#api">4. 接口清单（41 个）</a></li>
+        <li class="toc-item"><a class="toc-link" href="#errors">5. 返回值与错误</a></li>
+        <li class="toc-item"><a class="toc-link" href="#security">6. 鉴权与安全现状</a></li>
+        <li class="toc-item"><a class="toc-link" href="#docs">7. 相关文档</a></li>
+      </ul>
+    </nav>
+  </aside>
+
+  <!-- ================= 正文 ================= -->
+  <main class="main">
+    <div class="content">
+
+      <section class="hero">
+        <h1 class="hero-title">接口接入说明</h1>
+        <p class="hero-lead">
+          服务端用 <span class="hero-key">gRPC</span> 承载国标业务能力，再通过
+          <span class="hero-key">gRPC-HTTP 转码</span>（GrpcHttpApi）把同一套接口暴露成 REST，
+          因此<strong>一个服务端口同时提供 gRPC、REST 与 Swagger</strong>，无需另起网关或反向代理。
+        </p>
+        <div class="hero-meta">
+          <span class="pill pill--brand">POST /v1/{Service}/{Method}</span>
+          <span class="pill">JSON 请求体</span>
+          <span class="pill">8 组 41 个方法</span>
+          <span class="pill">Swagger 在线试调</span>
+        </div>
+      </section>
+
+      <!-- ========== 1. 接口总览 ========== -->
+      <section class="section" id="overview">
+        <div class="section-head">
+          <span class="section-no">01</span>
+          <h2 class="section-title">接口总览</h2>
+        </div>
+        <p class="section-lead">
+          所有接口都在 <code>GB28181.Server</code> 这一个进程里，与 Web 控制台<strong>同源、同端口</strong>。
+          接口契约写在 <code>Protos/*.proto</code>，每个方法都带 <code>option (google.api.http)</code>，
+          转码器据此生成 REST 路由。
+        </p>
+
+        <div class="table-wrap">
+          <table class="data">
+            <thead>
+              <tr><th>用途</th><th>本地地址</th><th>说明</th></tr>
+            </thead>
+            <tbody>
+              <tr><th>Web 控制台</th><td class="mono">http://localhost:60501/</td><td>由 <code>GB28181.WebAdmin</code> 托管，等价于 <code>/main.html</code></td></tr>
+              <tr><th>REST 接口</th><td class="mono">http://localhost:60501/v1/{Service}/{Method}</td><td>控制台同源反代到服务端，本文档描述的调用入口</td></tr>
+              <tr><th>Swagger UI</th><td class="mono">http://localhost:60501/swagger</td><td>同源反代；也可直连服务端 <code>:82</code></td></tr>
+              <tr><th>gRPC</th><td class="mono">http://localhost:82</td><td>服务端直连端口（<code>Http1AndHttp2</code>），proto 在 <code>Protos/</code></td></tr>
+              <tr><th>SIP 信令</th><td class="mono">UDP 5061</td><td>设备注册 / 上报的目标端口，非 HTTP 接口</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="callout callout--info">
+          <div class="callout-title">接口前缀</div>
+          <p>
+            默认前缀是 <code>/v1</code>，与 proto 里声明的路径一致；<code>GB28181.WebAdmin</code> 默认把它原样反代到服务端。
+            控制台「接口设置」可临时覆盖前缀（存浏览器 <code>localStorage</code>，仅影响控制台页面发起的请求）；
+            直连服务端调试时同样使用 <code>/v1</code>。
+          </p>
+        </div>
+      </section>
+
+      <!-- ========== 2. 调用约定 ========== -->
+      <section class="section" id="convention">
+        <div class="section-head">
+          <span class="section-no">02</span>
+          <h2 class="section-title">调用约定</h2>
+        </div>
+
+        <div class="table-wrap">
+          <table class="data">
+            <thead>
+              <tr><th>项</th><th>约定</th></tr>
+            </thead>
+            <tbody>
+              <tr><th>方法与路径</th><td>统一 <code>POST {前缀}/{Service}/{Method}</code>，例如 <code>POST /v1/PtzControl/PtzCommand</code></td></tr>
+              <tr><th>请求头</th><td><code>Content-Type: application/json; charset=utf-8</code></td></tr>
+              <tr><th>请求体</th><td>proto 中对应的请求 message（转码配置为 <code>body: "*"</code>，整个 body 即该 message）</td></tr>
+              <tr><th>字段命名</th><td>用 proto 原名（小写下划线），如 <code>gbid</code>、<code>trans_proto</code>、<code>begin_time</code>、<code>deviceid</code></td></tr>
+              <tr><th>枚举字段</th><td>传<strong>数字值</strong>，如 <code>"trans_proto": 1</code>（0=TCP / 1=UDP）、<code>"playback_type": 3</code>（0 暂停 / 1 继续 / 2 跳转 / 3 倍速）</td></tr>
+              <tr><th>响应</th><td>JSON。多数接口返回 <code>status.code</code> / <code>status.msg</code>，业务类接口返回 <code>success</code> / <code>message</code>，以各方法 proto 定义为准</td></tr>
+              <tr><th>超时</th><td>需要设备异步应答的接口（目录查询、预置位查询、配置查询等），服务端等待上限 <strong>10 秒</strong>后返回超时说明</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="callout callout--warn">
+          <div class="callout-title">别传枚举名</div>
+          <p>
+            当前 GrpcHttpApi 转码器无法按枚举名解析本项目 proto 里的自定义枚举，传 <code>"UDP"</code> 这类名字会直接
+            返回 <strong>HTTP 400 <code>Unable to resolve descriptor</code></strong>。
+            枚举一律传数字；云台命令这类需要传字符串的字段，proto 里已特意声明成 <code>string</code>。
+          </p>
+        </div>
+      </section>
+
+      <!-- ========== 3. 快速开始 ========== -->
+      <section class="section" id="quickstart">
+        <div class="section-head">
+          <span class="section-no">03</span>
+          <h2 class="section-title">快速开始</h2>
+        </div>
+        <p class="section-lead">
+          下面用 <code>curl</code> 演示三个典型调用。把 <code>localhost:60501</code> 换成本机 IP 即可从局域网访问。
+        </p>
+
+        <div class="block">
+          <h3 class="block-title">3.1 查询设备目录</h3>
+          <pre class="code"><code>curl -X POST http://localhost:60501/v1/DeviceCatalog/DeviceCatalogQuery \
+  -H "Content-Type: application/json" \
+  -d '{"deviceid":"34020000001320000001"}'</code></pre>
+          <p>
+            返回目录列表（通道编码 / 名称 / 厂商 / 型号 / 状态）。设备未在平台注册时返回
+            <code>{"success":false,"message":"设备未注册或不可寻址: ..."}</code>。
+          </p>
+        </div>
+
+        <div class="block">
+          <h3 class="block-title">3.2 云台方向控制</h3>
+          <pre class="code"><code>curl -X POST http://localhost:60501/v1/PtzControl/PtzCommand \
+  -H "Content-Type: application/json" \
+  -d '{"deviceid":"34020000001320000001","command":"PtzUp","speed":3,"preset":0}'</code></pre>
+          <p>
+            <code>command</code> 传字符串，大小写不敏感、可省略 <code>Ptz</code> 前缀。可用取值：
+            <code>Stop</code> / <code>Up</code> / <code>UpLeft</code> / <code>UpRight</code> / <code>Down</code> /
+            <code>DownLeft</code> / <code>DownRight</code> / <code>Left</code> / <code>Right</code> /
+            <code>FocusNear</code> / <code>FocusFar</code> / <code>ZoomIn</code> / <code>ZoomOut</code> /
+            <code>IrisOpen</code> / <code>IrisClose</code> / <code>SetPreset</code> / <code>GetPreset</code> /
+            <code>RemovePreset</code>（后三个需带 <code>preset</code> 编号）。
+          </p>
+        </div>
+
+        <div class="block">
+          <h3 class="block-title">3.3 实时点播</h3>
+          <pre class="code"><code>curl -X POST http://localhost:60501/v1/VideoSession/StartLive \
+  -H "Content-Type: application/json" \
+  -d '{"hdr":{},"trans_proto":1,"gbid":"34020000001320000001","ipaddr":"192.168.1.10","port":9000}'</code></pre>
+          <p>
+            <code>ipaddr</code> / <code>port</code> 填<strong>流媒体服务器</strong>的收流地址（设备会把 PS/RTP 发到这里），
+            不是本机浏览器地址。成功返回本次会话的媒体 ip / port 与会话信息；随后按需调用
+            <code>KeepAlive</code> 保活、<code>Stop</code>（<code>business_type: 0</code>）停止。
+          </p>
+        </div>
+
+        <div class="callout callout--info">
+          <div class="callout-title">建议先用 Swagger</div>
+          <p>
+            打开 <a href="/swagger" target="_blank" rel="noopener">/swagger</a>，展开对应服务，
+            点 <em>Try it out</em> 可直接填参数调用，省去手写 JSON 的字段拼写问题。字段的必填与类型也以 Swagger 为准。
+          </p>
+        </div>
+      </section>
+
+      <!-- ========== 4. 接口清单 ========== -->
+      <section class="section" id="api">
+        <div class="section-head">
+          <span class="section-no">04</span>
+          <h2 class="section-title">接口清单（41 个）</h2>
+        </div>
+        <p class="section-lead">
+          共 <strong>8 组服务、41 个方法</strong>，路径规律为 <code>{前缀}/{服务名}/{方法名}</code>。
+          契约文件在 <code>GB28181.Server/Protos/</code>，实现在 <code>Services/*Impl.cs</code>。
+        </p>
+
+        <div class="table-wrap">
+          <table class="data">
+            <thead>
+              <tr><th>服务</th><th>方法</th><th>REST 路径</th><th>说明</th></tr>
+            </thead>
+            <tbody>
+              <tr><th class="mono" rowspan="6">VideoSession</th><td class="mono">StartLive</td><td class="mono">/v1/VideoSession/StartLive</td><td>实时点播，返回媒体接收 ip / port</td></tr>
+              <tr><td class="mono">StartPlayback</td><td class="mono">/v1/VideoSession/StartPlayback</td><td>录像回放（带 <code>begin_time</code> / <code>end_time</code>）</td></tr>
+              <tr><td class="mono">StartDownload</td><td class="mono">/v1/VideoSession/StartDownload</td><td>录像下载（字段同回放，落盘由流媒体服务器完成）</td></tr>
+              <tr><td class="mono">Stop</td><td class="mono">/v1/VideoSession/Stop</td><td>停止，按 <code>business_type</code> 分派：0 实时 / 1 回放 / 2 下载</td></tr>
+              <tr><td class="mono">PlaybackControl</td><td class="mono">/v1/VideoSession/PlaybackControl</td><td>暂停 / 继续 / 跳转 / 倍速（下载倍速复用此接口）</td></tr>
+              <tr><td class="mono">KeepAlive</td><td class="mono">/v1/VideoSession/KeepAlive</td><td>会话心跳保活</td></tr>
+
+              <tr><th class="mono" rowspan="6">PtzControl</th><td class="mono">PtzDirect</td><td class="mono">/v1/PtzControl/PtzDirect</td><td>云台控制（xyz 分量映射，兼容既有调用方）</td></tr>
+              <tr><td class="mono">PtzCommand</td><td class="mono">/v1/PtzControl/PtzCommand</td><td>方向 / 变倍 / 聚焦 / 光圈 / 预置位 / 停止</td></tr>
+              <tr><td class="mono">PresetQuery</td><td class="mono">/v1/PtzControl/PresetQuery</td><td>预置位查询（设备异步上报，服务端最多等 10 秒）</td></tr>
+              <tr><td class="mono">HomePosition</td><td class="mono">/v1/PtzControl/HomePosition</td><td>看守位开 / 关（<code>enabled</code>）</td></tr>
+              <tr><td class="mono">DragZoom</td><td class="mono">/v1/PtzControl/DragZoom</td><td>拉框放大 / 缩小（<code>zoom_in</code> + 中心点与长宽）</td></tr>
+              <tr><td class="mono">KeyFrame</td><td class="mono">/v1/PtzControl/KeyFrame</td><td>关键帧请求</td></tr>
+
+              <tr><th class="mono" rowspan="7">MediaServer</th><td class="mono">ListMediaServers</td><td class="mono">/v1/MediaServer/ListMediaServers</td><td>流媒体服务器清单</td></tr>
+              <tr><td class="mono">GetActiveMediaServer</td><td class="mono">/v1/MediaServer/GetActiveMediaServer</td><td>当前「正在使用」的一台</td></tr>
+              <tr><td class="mono">ProbeMediaServer</td><td class="mono">/v1/MediaServer/ProbeMediaServer</td><td>探测单台（在线 / 版本 / 流数 / 客户端数 / 耗时）</td></tr>
+              <tr><td class="mono">ProbeAllMediaServers</td><td class="mono">/v1/MediaServer/ProbeAllMediaServers</td><td>探测全部</td></tr>
+              <tr><td class="mono">SaveMediaServer</td><td class="mono">/v1/MediaServer/SaveMediaServer</td><td>新增 / 保存配置（类型 zlm / srs / custom）</td></tr>
+              <tr><td class="mono">DeleteMediaServer</td><td class="mono">/v1/MediaServer/DeleteMediaServer</td><td>删除配置</td></tr>
+              <tr><td class="mono">SetActiveMediaServer</td><td class="mono">/v1/MediaServer/SetActiveMediaServer</td><td>指定「当前使用」</td></tr>
+
+              <tr><th class="mono" rowspan="4">DeviceCatalog</th><td class="mono">DeviceCatalogQuery</td><td class="mono">/v1/DeviceCatalog/DeviceCatalogQuery</td><td>目录查询（设备异步应答，服务端等待）</td></tr>
+              <tr><td class="mono">DeviceCatalogSubscribe</td><td class="mono">/v1/DeviceCatalog/DeviceCatalogSubscribe</td><td>目录订阅（设备变更后推送）</td></tr>
+              <tr><td class="mono">DeviceCatalogNotify</td><td class="mono">/v1/DeviceCatalog/DeviceCatalogNotify</td><td>取一条目录变更通知（队列式，无数据返回空）</td></tr>
+              <tr><td class="mono">GetChannels</td><td class="mono">/v1/DeviceCatalog/GetChannels</td><td>读取平台已落库的通道（不向设备发指令）</td></tr>
+
+              <tr><th class="mono" rowspan="8">DeviceFeature</th><td class="mono">DeviceStateQuery</td><td class="mono">/v1/DeviceFeature/DeviceStateQuery</td><td>设备状态（在线 / 离线等）</td></tr>
+              <tr><td class="mono">DeviceInfoQuery</td><td class="mono">/v1/DeviceFeature/DeviceInfoQuery</td><td>设备信息（厂商 / 型号 / 固件等）</td></tr>
+              <tr><td class="mono">DeviceReboot</td><td class="mono">/v1/DeviceFeature/DeviceReboot</td><td>重启设备</td></tr>
+              <tr><td class="mono">DeviceConfigQuery</td><td class="mono">/v1/DeviceFeature/DeviceConfigQuery</td><td>配置查询（按配置类型，异步应答）</td></tr>
+              <tr><td class="mono">DeviceConfigSet</td><td class="mono">/v1/DeviceFeature/DeviceConfigSet</td><td>配置下发（名称 / 注册有效期 / 心跳周期 / 心跳次数）</td></tr>
+              <tr><td class="mono">GuardSet</td><td class="mono">/v1/DeviceFeature/GuardSet</td><td>布防</td></tr>
+              <tr><td class="mono">GuardReset</td><td class="mono">/v1/DeviceFeature/GuardReset</td><td>撤防</td></tr>
+              <tr><td class="mono">AlarmReset</td><td class="mono">/v1/DeviceFeature/AlarmReset</td><td>报警复位</td></tr>
+
+              <tr><th class="mono" rowspan="7">DeviceEvent</th><td class="mono">AlarmSubscribe</td><td class="mono">/v1/DeviceEvent/AlarmSubscribe</td><td>报警订阅（告诉设备往哪上报）</td></tr>
+              <tr><td class="mono">EventSubscribe</td><td class="mono">/v1/DeviceEvent/EventSubscribe</td><td>事件订阅</td></tr>
+              <tr><td class="mono">AlarmNotify</td><td class="mono">/v1/DeviceEvent/AlarmNotify</td><td>取一条报警上报（队列式）</td></tr>
+              <tr><td class="mono">VoiceBroadcastNotify</td><td class="mono">/v1/DeviceEvent/VoiceBroadcastNotify</td><td>取一条语音广播通知（队列式）</td></tr>
+              <tr><td class="mono">MobilePositionSubscribe</td><td class="mono">/v1/DeviceEvent/MobilePositionSubscribe</td><td>移动位置订阅（可带上报周期）/ 取消</td></tr>
+              <tr><td class="mono">MobilePositionNotify</td><td class="mono">/v1/DeviceEvent/MobilePositionNotify</td><td>取一条位置上报（队列式）</td></tr>
+              <tr><td class="mono">AudioPublishNotify</td><td class="mono">/v1/DeviceEvent/AudioPublishNotify</td><td>语音广播下发</td></tr>
+
+              <tr><th class="mono">VideoOnDemand</th><td class="mono">RecordFileQuery</td><td class="mono">/v1/VideoOnDemand/RecordFileQuery</td><td>录像文件检索（按设备与时间范围）</td></tr>
+              <tr><th class="mono" rowspan="2">PlatformConfig</th><td class="mono">GetPlatformConfig</td><td class="mono">/v1/PlatformConfig/GetPlatformConfig</td><td>读取平台自身接入配置（服务端 <code>Config/gb28181.xml</code>）</td></tr>
+              <tr><td class="mono">SavePlatformConfig</td><td class="mono">/v1/PlatformConfig/SavePlatformConfig</td><td>保存接入配置（写前自动备份，需重启服务端生效）</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="callout callout--info">
+          <div class="callout-title">「拉取式」上报接口</div>
+          <p>
+            告警、语音广播通知、移动位置、目录变更这四类是<strong>设备异步上报</strong>的：
+            服务端把上报放进内存队列（上限 200 条，超出丢最旧，重启即清空），
+            接口每次<strong>只取一条</strong>，无数据时返回空（<code>hasAlarm:false</code> / <code>hasItem:false</code> 等）。
+            调用顺序必须是「先订阅 → 设备上报 → 再拉取」。
+          </p>
+        </div>
+
+        <div class="callout callout--warn">
+          <div class="callout-title">Protos/AsClient/ 不是本服务的对外接口</div>
+          <p>
+            <code>Protos/AsClient/</code> 下的 <code>DevicesManager</code>、<code>ServiceConfig</code>
+            是平台<strong>反向调用外部微服务</strong>的客户端契约（生成方式为 <code>GrpcServices="Client"</code>），
+            本服务不会暴露它们的 REST 路由，调用会 404。
+          </p>
+        </div>
+      </section>
+
+      <!-- ========== 5. 返回值与错误 ========== -->
+      <section class="section" id="errors">
+        <div class="section-head">
+          <span class="section-no">05</span>
+          <h2 class="section-title">返回值与错误</h2>
+        </div>
+
+        <div class="table-wrap">
+          <table class="data">
+            <thead>
+              <tr><th>返回</th><th>含义</th><th>处理</th></tr>
+            </thead>
+            <tbody>
+              <tr><td class="mono">{"success":false,"message":"设备未注册或不可寻址: xxx"}</td><td>该编码不在平台的注册缓存里</td><td>等设备注册，或先在控制台「设备管理」查目录确认编码</td></tr>
+              <tr><td class="mono">{"status":{"code":404,"msg":"等待设备返回…超时"}}</td><td>信令已发出，设备未在 10 秒内应答</td><td>检查设备在线、网络与 SIP 日志</td></tr>
+              <tr><td class="mono">{"hasAlarm":false,"pending":0}</td><td>拉取类接口队列为空</td><td>先做订阅并触发设备上报</td></tr>
+              <tr><td class="mono">HTTP 400 Unable to resolve descriptor</td><td>请求里传了枚举名</td><td>该字段改传数字（见第 2 节）</td></tr>
+              <tr><td class="mono">HTTP 400 / 500</td><td>请求体字段拼写或类型不符</td><td>对照 <a href="/swagger" target="_blank" rel="noopener">/swagger</a> 的字段定义</td></tr>
+              <tr><td class="mono">HTTP 404</td><td>路径或前缀不对</td><td>核对 <code>{前缀}/{服务名}/{方法名}</code>，默认前缀 <code>/v1</code></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- ========== 6. 鉴权与安全现状 ========== -->
+      <section class="section" id="security">
+        <div class="section-head">
+          <span class="section-no">06</span>
+          <h2 class="section-title">鉴权与安全现状</h2>
+        </div>
+
+        <div class="callout callout--danger">
+          <div class="callout-title">当前没有鉴权</div>
+          <p>
+            服务端 <code>Authentication</code> 默认为 <code>false</code>：控制台与 REST / Swagger 都能<strong>匿名访问</strong>，
+            接口也没有 Token、签名或 IP 白名单。因此<strong>不要直接暴露到公网</strong>，
+            只在受控内网或经反向代理 + 访问控制的前提下使用。
+          </p>
+        </div>
+
+        <div class="table-wrap">
+          <table class="data">
+            <thead>
+              <tr><th>项</th><th>现状</th></tr>
+            </thead>
+            <tbody>
+              <tr><th>接口鉴权</th><td>未启用（无 Token / 签名）</td></tr>
+              <tr><th>控制台登录</th><td>无登录页，直接进入 <code>/main.html</code></td></tr>
+              <tr><th>传输加密</th><td>控制台默认 <code>http://*:60501</code>，服务端接口默认 <code>http://*:82</code>；生产环境建议在前置网关统一启用 HTTPS</td></tr>
+              <tr><th>Swagger</th><td>生产环境建议关闭或限制访问</td></tr>
+              <tr><th>后续计划</th><td>补鉴权（账号 / Token）后再对外提供服务，见「系统说明」第 8 节</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- ========== 7. 相关文档 ========== -->
+      <section class="section" id="docs">
+        <div class="section-head">
+          <span class="section-no">07</span>
+          <h2 class="section-title">相关文档</h2>
+        </div>
+
+        <div class="card-grid">
+          <div class="card card--focus">
+            <h3 class="card-title">Swagger UI</h3>
+            <p class="card-text">
+              在线试调与字段定义。<a href="/swagger" target="_blank" rel="noopener">打开 /swagger</a>
+            </p>
+          </div>
+          <div class="card">
+            <h3 class="card-title">系统说明</h3>
+            <p class="card-text">
+              架构、实现范围、接口实现模式与已知问题。<a href="index.html">打开系统说明</a>
+            </p>
+          </div>
+          <div class="card">
+            <h3 class="card-title">使用手册</h3>
+            <p class="card-text">
+              部署启动、控制台使用、排障与接口调用速查。<a href="manual.html">打开使用手册</a>
+            </p>
+          </div>
+          <div class="card">
+            <h3 class="card-title">新手上手指南</h3>
+            <p class="card-text">
+              第一次接入时看这份：选设备、部署、流媒体选型、设备配置到出图。<a href="quickstart.html">打开新手上手指南</a>
+            </p>
+          </div>
+        </div>
+      </section>
+
+    </div>
+  </main>
+</div>
+
+<footer class="footer">
+  <div class="footer-inner">
+    <span>GB28181 视频监控平台 · 接口接入说明</span>
+    <span>v2.0.0（2026-10-17）　·　配套：<a href="index.html">系统说明</a>　·　<a href="manual.html">使用手册</a></span>
+  </div>
+</footer>
+
+<script src="assets/js/app.js"></script>
+</body>
+</html>

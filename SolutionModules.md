@@ -7,6 +7,7 @@
 ## 模块清单
 
 + **GB28181.Server** GB28181服务启动和服务承载(HOST)模块,是服务的入口，服务从这里启动.
++ **BuiltInMedia** 内置流媒体模块：RTP 收流、PS 解复用、HTTP-FLV / WebSocket-FLV / HLS / WebRTC 输出，由 Server 按 `mediaServers.json` 决定是否启用.
 + **GB28181.SIPSorcery** GB28181的业务模块，依赖并在逻辑关系上继承sipsorcery，其中有一部分代码与sipsorcery是重合的，正在除去重合的部分.
 + **Logger4Net** 兼容Log4net日志接口的日志类库，可以在这里扩展log逻辑将日志输入/输出到需要目标
 + **Common** 通用模块，主要提供泛型，网络，流相关的一些操作，以及一些帮助类
@@ -22,6 +23,7 @@
 | 层 | 项目 | 职责 | 对外契约 |
 | --- | --- | --- | --- |
 | 宿主/接入层 | GB28181.Server | 托管进程；对外 gRPC/REST；对接 DMS、NATS、配置服务；内存态消息汇聚 | 上游：`Protos/`；下游：`ISIPServiceDirector`、`ISipMessageCore` |
+| 内置媒体层 | BuiltInMedia | 内置 RTP 收流、PS→H264、HTTP-FLV / WebSocket-FLV / HLS / WebRTC 输出（`type=builtin` 时启用） | `BuiltInMediaService`（BackgroundService） |
 | 域业务层 | GB28181.SIPSorcery | SIP 信令收发、注册、设备纳管、目录/心跳/告警、点播与回放控制、媒体协商 | 上游：`ISIPTransport`；下游：RTP/RTCP/PS 与 XML 消息体 |
 | 协议层 | sipsorcery | SIP 协议栈实现 | `SIPTransport` 等 |
 | 流处理层 | StreamingKit | TS/PS 流、MP4 打包、H264 SPS/PPS 解析、封装与缩略图 | 媒体处理相关类型 |
@@ -38,6 +40,7 @@ GB28181.Server ──► GB28181.SIPSorcery ──► sipsorcery
       │                    │                  ▲
       ├──► StreamingKit ────┴──► Common       │
       ├──► Logger4Net                         │
+      ├──► BuiltInMedia ──► sipsorcery / Logger4Net
       └──► GrpcHttpApi ◄───────────────────────┘
 GB28181.WinTool ──► StreamingKit / GB28181.SIPSorcery（Windows 专用）
 Testing         ──► GB28181.Server / GB28181.WinTool
@@ -77,6 +80,19 @@ Program.Main
 判断逻辑写在 `SipStorage.Accounts` 的属性 getter 中，惰性求值。
 
 > `appsettings.json` 的 `SipAccounts` / `Remotes` / `DbConfig` 三段配置目前**没有被任何代码消费**（`DbConfig` 仅被 `services.Configure<DbConfig>()` 注册后无人注入）。
+
+## 监控后台接口（WebAdmin）
+
+`GB28181.WebAdmin` 只做前端宿主：页面在 `Pages/`（由 `Controllers/` 输出），静态资源在 `web/`，接口转发在 `Services/`，自身没有业务后端、也不保存数据。
+后台专用接口放在 `GB28181.Server/WebAdmin/`，统一挂在 `/admin/api` 下，和对外公开的 `/v1/{Service}/{Method}` 分开：
+
+| 接口 | 说明 | 实现 |
+| --- | --- | --- |
+| `GET /admin/api/devices` | 设备列表（SIP 注册表 + 已落库通道数） | `WebAdminApi` |
+| `GET /admin/api/channels` | 通道列表（直接读 `gb_channel`，不发 SIP 指令） | `WebAdminApi` |
+| `POST /admin/api/channels/refresh` | 向在线设备下发目录查询，等待目录落库 | `WebAdminChannelRefreshService` |
+
+约定：`/admin/api` 只服务控制台页面，可以随前端一起调整；需要给外部对接的能力才放进 proto 的 `/v1`。
 
 ## gRPC 接口实现模式
 
@@ -252,21 +268,23 @@ target.XXX(...);                              // 委托给设备代理
 # 仓库根目录：接口服务端（82）
 dotnet run --project GB28181.Solution/GB28181.Server/GB28181.Server.csproj
 
-# 另开终端：Web 控制台（60501，托管 web/ 并反代 /v1、/swagger）
+# 另开终端：监控后台（60501，只托管 web/ 并反代 /v1、/swagger、/admin/api）
 dotnet run --project GB28181.WebAdmin/GB28181.WebAdmin.csproj
 ```
 
 | 用途 | 本地地址 | 说明 |
 | --- | --- | --- |
-| **Web 控制台（后台首页）** | `http://localhost:60501/` | 由 `GB28181.WebAdmin` 托管；入口 `index.html` 会自动跳转 |
-| 平台 REST 接口 | `http://localhost:60501/v1/{Service}/{Method}` | 由控制台同源反代到服务端 |
+| **监控后台（后台首页）** | `http://localhost:60501/` | 由 `GB28181.WebAdmin` 托管；入口 `index.html` 会自动跳转 |
+| 平台 REST 接口 | `http://localhost:60501/v1/{Service}/{Method}` | 由监控后台同源反代到服务端 |
+| 后台专用接口 | `http://localhost:60501/admin/api/*` | 实现在 `GB28181.Server/WebAdmin/`，与 `/v1` 分开 |
 | 接口文档（Swagger） | `http://localhost:60501/swagger` | 可在线试调全部接口 |
 | 接口接入说明页 | `http://localhost:60501/index.grpc-api.html` | 页面内链到 Swagger |
 | 系统说明 / 使用手册 | `http://localhost:60501/wiki/index.html`、`http://localhost:60501/wiki/manual.html` | 控制台「帮助文档」菜单 |
 | SIP 信令 | UDP **5061** | 设备注册 / 上报的目标端口，取自 `Config/gb28181.xml` 的 `LocalPort` |
 | 服务端直连（内部） | `http://127.0.0.1:82` | 只提供 REST/gRPC/Swagger，不托管页面 |
 
-> 控制台端口来自 `GB28181.WebAdmin/appsettings.json` 的 `Urls`；服务端端口来自 `GB28181.Server/appsettings.json` 的 `urls`。
+> 监控后台端口来自 `GB28181.WebAdmin/appsettings.json` 的 `Urls`；服务端端口来自 `GB28181.Server/appsettings.json` 的 `urls`。
+> `GB28181.WebAdmin` 只做前端（静态页面 + 同源反代），后台业务接口在 `GB28181.Server/WebAdmin/`。
 > 局域网访问把 `localhost` 换成本机 IP；**设备侧填写的 SIP 服务器地址必须是设备可达的 IP，不能填 `localhost`**。
 
 ---
@@ -285,6 +303,7 @@ dotnet run --project GB28181.WebAdmin/GB28181.WebAdmin.csproj
 | `DeviceCatalog` | `DeviceCatalogQuery` | 设备目录查询 | `DeviceCatalogImpl` |
 | | `DeviceCatalogSubscribe` | 目录订阅 | |
 | | `DeviceCatalogNotify` | 目录变更通知 | |
+| | `GetChannels` | 读取平台已落库的通道（不向设备发指令） | |
 | `DeviceFeature` | `DeviceStateQuery` | 设备状态 / 信息查询 | `DeviceFeatureImpl` |
 
 反向调用外部微服务的客户端契约（`Protos/AsClient/`）：

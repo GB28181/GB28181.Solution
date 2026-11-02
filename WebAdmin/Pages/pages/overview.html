@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8" />
+    <title>平台概览</title>
+    <link rel="stylesheet" href="../assets/css/admin.css" />
+</head>
+<body>
+
+<div class="stat-row">
+    <div class="stat">
+        <div class="label">接口连通</div>
+        <div class="value" id="statConn">—</div>
+    </div>
+    <div class="stat">
+        <div class="label">接口前缀</div>
+        <div class="value" id="statPrefix" style="font-size:14px;font-weight:600;word-break:break-all;">—</div>
+    </div>
+    <div class="stat">
+        <div class="label">已接入页面</div>
+        <!-- 与控制台菜单保持一致：概览/设备/预览/回放/事件/平台配置/流媒体服务器 -->
+        <div class="value">7</div>
+    </div>
+</div>
+
+<div class="alert info">
+    <div>
+        <strong>定位说明：</strong>本平台是 GB28181 <strong>信令接入网关</strong>，只负责与设备协商信令并返回媒体地址；
+        真正的收流、转发、存储由外部流媒体服务器完成。因此本控制台提供的是<strong>信令与设备控制能力</strong>，
+        而不是媒体服务本身。
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-head">
+        <div class="card-title">已接入的接口能力 <span class="sub">由 Protos 定义，经 gRPC-HTTP 转码为 REST</span></div>
+        <button class="btn btn-plain" id="btnProbe">重新检测</button>
+    </div>
+    <div class="table-wrap">
+        <table class="data">
+            <thead>
+            <tr>
+                <th class="nowrap">服务</th>
+                <th class="nowrap">方法</th>
+                <th>说明</th>
+                <th class="nowrap">控制台入口</th>
+            </tr>
+            </thead>
+            <tbody>
+            <tr>
+                <td class="mono">DeviceCatalog</td>
+                <td class="mono">DeviceCatalogQuery</td>
+                <td>查询指定设备/下级平台的通道目录</td>
+                <td><a href="device.html">设备管理</a></td>
+            </tr>
+            <tr>
+                <td class="mono">DeviceCatalog</td>
+                <td class="mono">DeviceCatalogSubscribe</td>
+                <td>订阅目录变更</td>
+                <td><a href="device.html">设备管理</a></td>
+            </tr>
+            <tr>
+                <td class="mono">DeviceCatalog</td>
+                <td class="mono">DeviceCatalogNotify</td>
+                <td>拉取目录变更通知</td>
+                <td><a href="device.html">设备管理</a></td>
+            </tr>
+            <tr>
+                <td class="mono">DeviceFeature</td>
+                <td class="mono">DeviceStateQuery</td>
+                <td>查询设备在线状态</td>
+                <td><a href="device.html">设备管理</a></td>
+            </tr>
+            <tr>
+                <td class="mono">VideoSession</td>
+                <td class="mono">StartLive</td>
+                <td>实时点播，返回媒体 ip / port / 会话句柄</td>
+                <td><a href="live.html">实时预览</a></td>
+            </tr>
+            <tr>
+                <td class="mono">VideoSession</td>
+                <td class="mono">Stop / KeepAlive</td>
+                <td>停止点播、会话保活</td>
+                <td><a href="live.html">实时预览</a></td>
+            </tr>
+            <tr>
+                <td class="mono">PtzControl</td>
+                <td class="mono">PtzDirect</td>
+                <td>云台上/下/左/右/变倍</td>
+                <td><a href="live.html">实时预览</a></td>
+            </tr>
+            <tr>
+                <td class="mono">VideoOnDemand</td>
+                <td class="mono">RecordFileQuery</td>
+                <td>按时间段检索录像文件</td>
+                <td><a href="playback.html">录像回放</a></td>
+            </tr>
+            <tr>
+                <td class="mono">VideoSession</td>
+                <td class="mono">StartPlayback</td>
+                <td>开始历史录像回放（按时间段发起 INVITE）</td>
+                <td><a href="playback.html">录像回放</a></td>
+            </tr>
+            <tr>
+                <td class="mono">VideoSession</td>
+                <td class="mono">PlaybackControl</td>
+                <td>暂停 / 继续 / 跳转 / 倍速</td>
+                <td><a href="playback.html">录像回放</a></td>
+            </tr>
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-head">
+        <div class="card-title">接入前置条件 <span class="sub">任一不满足都会导致接口调用失败</span></div>
+    </div>
+    <div class="card-body">
+        <div class="kv">
+            <div class="kv-item"><span class="kv-label">1.</span><span class="kv-value">GB28181.Server 已启动并监听 gRPC/REST 端口（本机默认 82，Docker 环境为 60501，或 appsettings 中的 urls）</span></div>
+            <div class="kv-item"><span class="kv-label">2.</span><span class="kv-value">本控制台的接口前缀指向正确（左侧栏底部「接口设置」可改）</span></div>
+            <div class="kv-item"><span class="kv-label">3.</span><span class="kv-value">设备已 REGISTER 到平台（否则 NodeMonitorService 中找不到目标设备）</span></div>
+            <div class="kv-item"><span class="kv-label">4.</span><span class="kv-value">点播/回放还需 <code>MediaIP:MediaPort</code> 指向的流媒体服务器在线</span></div>
+        </div>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-head"><div class="card-title">探测日志</div></div>
+    <div class="card-body">
+        <div class="log-box" id="logBox"></div>
+    </div>
+</div>
+
+<script src="../assets/common/js/jquery-1.12.4.js"></script>
+<script src="../config/appsettings.js"></script>
+<script src="../assets/js/api.js"></script>
+<script src="../assets/js/page.js"></script>
+<script>
+    $(function () {
+        var prefix = GB.Api.prefix;
+        $('#statPrefix').text(prefix);
+
+        function probe() {
+            $('#statConn').text('检测中…').removeClass('ok bad');
+            GB.log('#logBox', '探测接口前缀：' + prefix);
+            /* 用真实接口做探针：KeepAlive 恒返回 200，可验证路由可达且无副作用 */
+            $.ajax({
+                url: prefix + '/VideoSession/KeepAlive',
+                type: 'POST',
+                contentType: 'application/json; charset=utf-8',
+                dataType: 'json',
+                data: JSON.stringify({ hdr: {}, gbid: '' }),
+                cache: false,
+                timeout: 8000
+            })
+                .done(function () {
+                    $('#statConn').text('正常').addClass('ok');
+                    GB.log('#logBox', '接口连通正常（' + prefix + '/VideoSession/KeepAlive 返回 200）', 'ok');
+                })
+                .fail(function (xhr) {
+                    $('#statConn').text('不可达').addClass('bad');
+                    GB.log('#logBox', GB.fail(xhr, '接口探测'), 'err');
+                });
+        }
+
+        $('#btnProbe').on('click', probe);
+        probe();
+    });
+</script>
+</body>
+</html>

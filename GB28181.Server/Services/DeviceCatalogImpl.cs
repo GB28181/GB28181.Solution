@@ -10,8 +10,9 @@ using Newtonsoft.Json;
 namespace GB28181.Service.Protos.DeviceCatalog
 {
     /// <summary>
-    /// <para>设备目录服务实现：承载 DeviceCatalog/DeviceCatalogQuery、DeviceCatalogSubscribe、DeviceCatalogNotify 三个接口。</para>
-    /// <para>数据来源：通过 ISIPServiceDirector 与 SIP 设备交互（发起目录查询/订阅、读取 Catalogs 缓存与 NotifyCatalogItem 通知队列），本类不做本地文件持久化。</para>
+    /// <para>设备目录服务实现：承载 DeviceCatalog/DeviceCatalogQuery、DeviceCatalogSubscribe、DeviceCatalogNotify、GetChannels 四个接口。</para>
+    /// <para>数据来源：目录查询/订阅通过 ISIPServiceDirector 与 SIP 设备交互（读取 Catalogs 缓存与 NotifyCatalogItem 通知队列）；
+    /// 已落库的通道由 DeviceRepository 直接读取，不再要求调用方自己缓存一份。</para>
     /// <para>关键实现：目录查询为设备异步上报，最多等待 10 秒（CatalogWaitSeconds）轮询 Catalogs，超时返回空；序列化用 Newtonsoft.Json 并对 null 字段做兜底替换。</para>
     /// </summary>
     public class DeviceCatalogImpl : DeviceCatalog.DeviceCatalogBase
@@ -185,6 +186,53 @@ namespace GB28181.Service.Protos.DeviceCatalog
                 msg = ex.Message;
             }
             return Task.FromResult(new DeviceCatalogNotifyReply { Item = instance });
+        }
+
+        /// <summary>
+        /// <para>接口：<c>DeviceCatalog/GetChannels</c> —— 读取平台已落库的通道目录（REST: POST /v1/DeviceCatalog/GetChannels）</para>
+        /// <para>作用：直接查询 gb_channel 表，不向设备发 SIP 指令；目录查询/订阅成功后由 DevicePersistenceService 写入。</para>
+        /// <para>入参：request.Deviceid —— 设备编码，留空表示全部设备。</para>
+        /// <para>返回：GetChannelsReply —— 通道列表、总数、最近更新时间；异常时返回空列表。</para>
+        /// </summary>
+        public override Task<GetChannelsReply> GetChannels(GetChannelsRequest request, ServerCallContext context)
+        {
+            var reply = new GetChannelsReply();
+            try
+            {
+                foreach (GB28181.Server.Data.PersistedChannel c in
+                         GB28181.Server.Data.DeviceRepository.LoadChannels(request.Deviceid))
+                {
+                    reply.Channels.Add(new ChannelItem
+                    {
+                        ChannelId = c.ChannelId ?? "",
+                        DeviceId = c.DeviceId ?? "",
+                        Name = c.Name ?? "",
+                        Manufacturer = c.Manufacturer ?? "",
+                        Model = c.Model ?? "",
+                        Owner = c.Owner ?? "",
+                        CivilCode = c.CivilCode ?? "",
+                        Address = c.Address ?? "",
+                        ParentId = c.ParentId ?? "",
+                        Status = c.Status ?? "",
+                        Longitude = c.Longitude,
+                        Latitude = c.Latitude,
+                        UpdatedAt = c.UpdatedAt ?? ""
+                    });
+
+                    // 列表按设备/名称排序，不是按时间，这里单独取最大值给控制台展示
+                    if (string.CompareOrdinal(c.UpdatedAt, reply.UpdatedAt) > 0)
+                    {
+                        reply.UpdatedAt = c.UpdatedAt;
+                    }
+                }
+
+                reply.Total = reply.Channels.Count;
+            }
+            catch (Exception ex)
+            {
+                logger.Error("Exception GRPC GetChannels: " + ex.Message);
+            }
+            return Task.FromResult(reply);
         }
     }
 }

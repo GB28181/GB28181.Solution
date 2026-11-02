@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <RootNamespace>GB28181.BuiltInMedia</RootNamespace>
+    <Description>GB28181 内置流媒体：RTP 收流、PS 解复用、HTTP-FLV / WebSocket-FLV / HLS / WebRTC 输出</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" Version="10.0.0" />
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Logger4Net\Logger4Net.csproj" />
+    <ProjectReference Include="..\sipsorcery\src\SIPSorcery.csproj" />
+  </ItemGroup>
+
+</Project>

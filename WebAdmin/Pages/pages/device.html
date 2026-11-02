@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8" />
+    <title>设备管理</title>
+    <link rel="stylesheet" href="../assets/css/admin.css" />
+</head>
+<body>
+
+<div class="toolbar">
+    <div class="form-item">
+        <label>快速进入</label>
+        <input type="text" id="jumpId" class="w-220" placeholder="输入设备编码后回车" />
+    </div>
+    <button class="btn btn-plain" id="btnJump">打开设备</button>
+    <div class="grow"></div>
+    <label class="text-secondary" style="font-size:13px;">
+        <input type="checkbox" id="autoRefresh" checked /> 自动刷新（3 秒）
+    </label>
+    <button class="btn btn-primary" id="btnRefresh">刷新</button>
+</div>
+
+<div class="alert info">
+    <div>
+        设备列表直接来自接口服务（SIP 注册表 + 平台本地库），控制台不再保存副本；
+        每 3 秒自动刷新，设备注册/离线后状态会立即反映。<br />
+        「通道数」取自平台已落库的设备目录：进入设备详情查询过目录（或订阅过目录）后即可显示；未查询过显示「—」。
+    </div>
+</div>
+
+<div class="stat-row">
+    <div class="stat">
+        <div class="label">设备总数</div>
+        <div class="value" id="statTotal">0</div>
+    </div>
+    <div class="stat">
+        <div class="label">在线</div>
+        <div class="value ok" id="statOnline">0</div>
+    </div>
+    <div class="stat">
+        <div class="label">离线</div>
+        <div class="value" id="statOffline">0</div>
+    </div>
+    <div class="stat">
+        <div class="label">最近刷新</div>
+        <div class="value" id="statTime" style="font-size:14px;">—</div>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-head">
+        <div class="card-title">已注册设备</div>
+        <span class="pill brand" id="listHint">加载中…</span>
+    </div>
+    <div class="table-wrap">
+        <table class="data">
+            <thead>
+            <tr>
+                <th class="nowrap">序号</th>
+                <th class="nowrap">设备编码</th>
+                <th class="nowrap">状态</th>
+                <th class="nowrap">通道数</th>
+                <th class="nowrap">最后心跳</th>
+                <th class="nowrap">最后注册</th>
+                <th class="nowrap">远端地址</th>
+                <th class="nowrap">通讯日志</th>
+                <th class="nowrap">操作</th>
+            </tr>
+            </thead>
+            <tbody id="tbody">
+            <tr><td colspan="9" class="empty">加载中…</td></tr>
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-head"><div class="card-title">操作日志</div></div>
+    <div class="card-body"><div class="log-box" id="logBox"></div></div>
+</div>
+
+<script src="../assets/common/js/jquery-1.12.4.js"></script>
+<script src="../config/appsettings.js"></script>
+<script src="../assets/js/api.js"></script>
+<script src="../assets/js/page.js"></script>
+<script>
+    $(function () {
+        var rows = [];
+        var timer = null;
+        var loading = false;
+
+        function openDevice(id) {
+            if (!id) { return; }
+            GB.nav('/pages/device-detail.html?deviceid=' + encodeURIComponent(id));
+        }
+
+        function render() {
+            var $tb = $('#tbody');
+            if (!rows.length) {
+                $tb.html('<tr><td colspan="9" class="empty">暂无已注册设备（设备注册成功后会自动出现）</td></tr>');
+            } else {
+                var html = '';
+                rows.forEach(function (it, i) {
+                    var id = GB.Api.field(it, ['deviceId', 'device_id'], '');
+                    var online = GB.Api.field(it, ['online'], false) === true;
+                    var hb = GB.Api.field(it, ['lastKeepalive'], '');
+                    var reg = GB.Api.field(it, ['lastRegister'], '');
+                    var ep = GB.Api.field(it, ['remoteEp'], '');
+                    var logs = GB.Api.field(it, ['logCount'], 0);
+                    var channels = GB.Api.field(it, ['channelCount', 'channel_count'], 0);
+
+                    html += '<tr data-id="' + GB.esc(id) + '">' +
+                        '<td class="nowrap">' + (i + 1) + '</td>' +
+                        '<td class="mono nowrap">' + GB.esc(id) + '</td>' +
+                        '<td class="nowrap"><span class="pill ' + (online ? 'on' : 'off') + '">' +
+                            (online ? '在线' : '离线') + '</span></td>' +
+                        '<td class="nowrap">' + (channels > 0 ? channels : '—') + '</td>' +
+                        '<td class="nowrap">' + GB.esc(hb || '—') + '</td>' +
+                        '<td class="nowrap">' + GB.esc(reg || '—') + '</td>' +
+                        '<td class="mono nowrap">' + GB.esc(ep || '—') + '</td>' +
+                        '<td class="nowrap">' + logs + '</td>' +
+                        '<td class="actions">' +
+                            '<button class="btn btn-primary" data-act="enter" data-id="' + GB.esc(id) + '">进入</button>' +
+                        '</td></tr>';
+                });
+                $tb.html(html);
+            }
+
+            var online = rows.filter(function (x) {
+                return GB.Api.field(x, ['online'], false) === true;
+            }).length;
+            $('#statTotal').text(rows.length);
+            $('#statOnline').text(online);
+            $('#statOffline').text(rows.length - online);
+            $('#statTime').text(new Date().toLocaleTimeString());
+            $('#listHint').text(rows.length ? ('共 ' + rows.length + ' 台') : '暂无设备');
+        }
+
+        function load(silent) {
+            if (loading) { return; }
+            loading = true;
+            $.getJSON('/admin/api/devices').done(function (rep) {
+                rows = (rep && rep.devices) || [];
+                render();
+                if (!silent) {
+                    GB.log('#logBox', '已刷新：' + rows.length + ' 台设备', 'ok');
+                }
+            }).fail(function (xhr) {
+                if (!silent) {
+                    GB.log('#logBox', GB.Api.errText(xhr, '读取设备列表失败'), 'err');
+                }
+            }).always(function () {
+                loading = false;
+            });
+        }
+
+        function setupTimer() {
+            if (timer) { clearInterval(timer); timer = null; }
+            if ($('#autoRefresh').is(':checked')) {
+                timer = setInterval(function () { load(true); }, 3000);
+            }
+        }
+
+        $('#tbody').on('click', 'button[data-act="enter"]', function (e) {
+            e.stopPropagation();
+            openDevice($(this).data('id'));
+        });
+        $('#tbody').on('click', 'tr[data-id]', function () {
+            openDevice($(this).data('id'));
+        });
+
+        $('#btnRefresh').on('click', function () { load(false); });
+        $('#autoRefresh').on('change', setupTimer);
+
+        function jump() {
+            var id = $.trim($('#jumpId').val());
+            if (!id) { GB.toast('请输入设备编码'); $('#jumpId').focus(); return; }
+            openDevice(id);
+        }
+        $('#btnJump').on('click', jump);
+        $('#jumpId').on('keydown', function (e) { if (e.keyCode === 13) { jump(); } });
+
+        GB.log('#logBox', '读取已注册设备列表…');
+        load(true);
+        setupTimer();
+    });
+</script>
+</body>
+</html>
