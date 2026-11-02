@@ -349,8 +349,18 @@ namespace GB28181.BuiltInMedia
             return _streams.TryGetValue(streamName.Trim(), out stream) ? stream : null;
         }
 
-        /// <summary>清理 60 秒没有 RTP 的流（设备停止推流后会从列表消失）。</summary>
+        /// <summary>清理 60 秒没有 RTP 的流（设备停止推流后从列表消失）。</summary>
         public List<BuiltInStream> Snapshot()
+        {
+            Sweep();
+            return _streams.Values.OrderByDescending(x => x.CreateStamp).ToList();
+        }
+
+        /// <summary>
+        /// 回收空闲流：60 秒没有 RTP 就摘除并关闭会话/录像文件。
+        /// 由服务定时调用（不能只依赖 getMediaList 被轮询，否则停止推流后录像文件永远不封）。
+        /// </summary>
+        public void Sweep()
         {
             long now = Environment.TickCount64;
             foreach (var kv in _streams.ToArray())
@@ -360,7 +370,6 @@ namespace GB28181.BuiltInMedia
                     removed.CloseSessions();
                 }
             }
-            return _streams.Values.OrderByDescending(x => x.CreateStamp).ToList();
         }
 
         public void Clear()

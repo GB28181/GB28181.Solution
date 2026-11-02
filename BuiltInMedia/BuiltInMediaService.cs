@@ -38,6 +38,8 @@ namespace GB28181.BuiltInMedia
                 try
                 {
                     Apply(ReadActiveBuiltIn());
+                    // 定时回收空闲流：停止推流 60 秒后关闭会话并封录像文件
+                    Registry.Sweep();
                 }
                 catch (Exception ex)
                 {

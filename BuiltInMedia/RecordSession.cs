@@ -30,7 +30,6 @@ namespace GB28181.BuiltInMedia
         private int _disposed;
         private long _videoTicksBase = -1;
         private long _audioTicksBase = -1;
-        private byte _audioFormat;
         private bool _started;
 
         public RecordSession(BuiltInStream stream, ILog log, Func<string> dirResolver)
@@ -95,10 +94,6 @@ namespace GB28181.BuiltInMedia
                         if (!_started)
                         {
                             // 未到首关键帧：先缓冲（含音频与视频），首关键帧到达后再一起落盘
-                            if (!frame.IsVideo && _audioFormat == 0)
-                            {
-                                _audioFormat = frame.Codec;
-                            }
                             if (frame.IsVideo && IsKeyFrame(frame.Data))
                             {
                                 _started = true;
@@ -108,7 +103,9 @@ namespace GB28181.BuiltInMedia
                                     _pending.Clear();
                                     break;
                                 }
-                                muxer = new MpegTsMuxer(_audioFormat != 0 ? _audioFormat : (byte?)null);
+                                // 先按纯视频写 PAT/PMT；若音频晚于首关键帧到达，
+                                // MpegTsMuxer 会在首个音频 PES 前补写带音频的 PMT
+                                muxer = new MpegTsMuxer();
                                 muxer.WritePatPmt(file);
                                 WriteBuffered(muxer, file);
                                 WriteOne(muxer, file, frame, true);
@@ -122,7 +119,9 @@ namespace GB28181.BuiltInMedia
                         }
                     }
 
-                    WriteOne(muxer, file, frame, false);
+                    // 注意：必须按帧类型区分，否则视频帧会被当成音频写进音频 PID，
+                    // 结果是录像里视频轨只剩首关键帧
+                    WriteOne(muxer, file, frame, frame.IsVideo);
                 }
             }
             catch (ChannelClosedException)
@@ -174,7 +173,7 @@ namespace GB28181.BuiltInMedia
                 {
                     _audioTicksBase = ticks;
                 }
-                muxer.WriteAudioFrame(file, frame.Data, (ticks - _audioTicksBase) * 90);
+                muxer.WriteAudioFrame(file, frame.Data, (ticks - _audioTicksBase) * 90, frame.Codec);
             }
             // 实时落盘：不等 64KB 缓冲（长时间低码率流会一直停在缓冲里，文件看不到增长）
             try { file.Flush(); } catch { }
@@ -214,8 +213,7 @@ namespace GB28181.BuiltInMedia
                 var path = Path.Combine(dir, name);
                 var fs = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.Read,
                     bufferSize: 64 * 1024, useAsync: true);
-                _log.Info("内置流媒体：录像开始 " + path + "，stream=" + _stream.Name
-                          + (_audioFormat != 0 ? "（含音频）" : "（纯视频）"));
+                _log.Info("内置流媒体：录像开始 " + path + "，stream=" + _stream.Name);
                 return fs;
             }
             catch (Exception ex)

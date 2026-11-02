@@ -17,7 +17,9 @@ namespace GB28181.BuiltInMedia
         internal const byte CodecG711U = 8;
 
         private readonly List<byte> _buf = new List<byte>(16 * 1024);
+        private readonly List<byte> _audioCarry = new List<byte>(8 * 1024);
         private byte _audioFormat = CodecNone;
+        private bool _audioFromPsm;
 
         public void Feed(byte[] payload, Action<byte[]> onEs, Action<byte[], long, byte> onAudio)
         {
@@ -168,15 +170,19 @@ namespace GB28181.BuiltInMedia
                             int sync = FindMpegAudioSync(off, total);
                             if (sync >= 0)
                             {
+                                if (_audioFormat != CodecMp2)
+                                {
+                                    _audioCarry.Clear();
+                                }
                                 _audioFormat = CodecMp2;
+                                _audioFromPsm = false;
                                 off = sync;
                             }
                         }
-                        if (total > off)
+                        // codec 未知（既无 PSM 也识别不出同步字）时丢弃：按未知格式下发只会变成噪声
+                        if (_audioFormat != CodecNone && total > off)
                         {
-                            var es = new byte[total - off];
-                            _buf.CopyTo(off, es, 0, es.Length);
-                            onAudio(es, pts, _audioFormat);
+                            EmitAudio(off, total, pts, onAudio);
                         }
                     }
 
@@ -194,6 +200,134 @@ namespace GB28181.BuiltInMedia
         {
             format = _audioFormat;
             return format != CodecNone;
+        }
+
+        /// <summary>设置音频格式（PSM 解析结果，权威）；格式变化时清掉帧对齐残留。</summary>
+        private void SetAudioFormat(byte format)
+        {
+            if (_audioFormat != format)
+            {
+                _audioCarry.Clear();
+            }
+            _audioFormat = format;
+            _audioFromPsm = true;
+        }
+
+        /// <summary>输出音频 ES。G.711 是无帧结构的字节流，直接透传；
+        /// MP2/MP3 的 PES 载荷可能从帧中间开始（ffmpeg 的 PS 复用器按固定字节数切片），
+        /// 这里按帧边界切分后再下发，否则下游 FLV tag / TS PES 都从半帧开始，
+        /// 解码器每个包都要丢数据重同步，实测几乎解不出声音。
+        /// </summary>
+        private void EmitAudio(int off, int total, long pts, Action<byte[], long, byte> onAudio)
+        {
+            if (_audioFormat != CodecMp2)
+            {
+                var raw = new byte[total - off];
+                _buf.CopyTo(off, raw, 0, raw.Length);
+                onAudio(raw, pts, _audioFormat);
+                return;
+            }
+
+            for (int i = off; i < total; i++)
+            {
+                _audioCarry.Add(_buf[i]);
+            }
+
+            // 先丢弃帧头之前的残片
+            int first = 0;
+            while (first + 4 <= _audioCarry.Count && MpegAudioFrameLength(_audioCarry, first) == 0)
+            {
+                first++;
+            }
+            if (first >= _audioCarry.Count)
+            {
+                if (_audioCarry.Count > 256 * 1024)
+                {
+                    _audioCarry.Clear();
+                }
+                return;
+            }
+            if (first > 0)
+            {
+                _audioCarry.RemoveRange(0, first);
+            }
+
+            // 逐帧累加，只下发完整帧
+            int pos = 0;
+            while (true)
+            {
+                int len = MpegAudioFrameLength(_audioCarry, pos);
+                if (len <= 0 || pos + len > _audioCarry.Count)
+                {
+                    break;
+                }
+                pos += len;
+            }
+            if (pos > 0)
+            {
+                var es = new byte[pos];
+                _audioCarry.CopyTo(0, es, 0, pos);
+                _audioCarry.RemoveRange(0, pos);
+                onAudio(es, pts, _audioFormat);
+            }
+            if (_audioCarry.Count > 256 * 1024)
+            {
+                _audioCarry.RemoveRange(0, _audioCarry.Count - 4096);
+            }
+        }
+
+        private static readonly int[] BitrateMpeg1Layer1 = { 0, 32, 64, 96, 128, 160, 192, 224, 256, 288, 320, 352, 384, 416, 448 };
+        private static readonly int[] BitrateMpeg1Layer2 = { 0, 32, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384 };
+        private static readonly int[] BitrateMpeg1Layer3 = { 0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320 };
+        private static readonly int[] BitrateMpeg2Layer1 = { 0, 32, 48, 56, 64, 80, 96, 112, 128, 144, 160, 176, 192, 224, 256 };
+        private static readonly int[] BitrateMpeg2Layer23 = { 0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160 };
+
+        /// <summary>按 MPEG 音频帧头算帧长；不是合法帧头返回 0。</summary>
+        private static int MpegAudioFrameLength(List<byte> data, int i)
+        {
+            if (i + 4 > data.Count)
+            {
+                return 0;
+            }
+            if (data[i] != 0xFF || (data[i + 1] & 0xE0) != 0xE0)
+            {
+                return 0;
+            }
+
+            int version = (data[i + 1] >> 3) & 0x03;   // 3=MPEG1，2=MPEG2，0=MPEG2.5，1=保留
+            int layer = (data[i + 1] >> 1) & 0x03;     // 3=LayerI，2=LayerII，1=LayerIII
+            int bitrateIdx = (data[i + 2] >> 4) & 0x0F;
+            int sampleRateIdx = (data[i + 2] >> 2) & 0x03;
+            int padding = (data[i + 2] >> 1) & 0x01;
+            if (version == 1 || layer == 0 || bitrateIdx == 0 || bitrateIdx == 0x0F || sampleRateIdx == 3)
+            {
+                return 0;
+            }
+
+            int[] table = version == 3
+                ? (layer == 3 ? BitrateMpeg1Layer1 : layer == 2 ? BitrateMpeg1Layer2 : BitrateMpeg1Layer3)
+                : (layer == 3 ? BitrateMpeg2Layer1 : BitrateMpeg2Layer23);
+            int bitrate = table[bitrateIdx] * 1000;
+
+            int sampleRate = sampleRateIdx == 0 ? 44100 : sampleRateIdx == 1 ? 48000 : 32000;
+            if (version == 2)
+            {
+                sampleRate /= 2;
+            }
+            else if (version == 0)
+            {
+                sampleRate /= 4;
+            }
+
+            if (layer == 3)
+            {
+                return (12 * bitrate / sampleRate + padding) * 4;
+            }
+            if (layer == 2)
+            {
+                return 144 * bitrate / sampleRate + padding;
+            }
+            return (version == 3 ? 144 : 72) * bitrate / sampleRate + padding;
         }
 
         /// <summary>
@@ -225,20 +359,21 @@ namespace GB28181.BuiltInMedia
                 int streamType = _buf[pos];
                 int streamId = _buf[pos + 1];
                 int esInfoLen = (_buf[pos + 2] << 8) | _buf[pos + 3];
-                if (streamId >= 0xC0 && streamId <= 0xDF && _audioFormat == CodecNone)
+                // PSM 是权威声明：即使之前已按同步字猜成 MPEG 音频，也以 PSM 为准纠正一次
+                if (streamId >= 0xC0 && streamId <= 0xDF && !_audioFromPsm)
                 {
                     // 常见音频流映射：0x90=G711A，0x91=G711U，0x03=MPEG 音频（MP2/MP3）
                     if (streamType == 0x90)
                     {
-                        _audioFormat = CodecG711A;
+                        SetAudioFormat(CodecG711A);
                     }
                     else if (streamType == 0x91)
                     {
-                        _audioFormat = CodecG711U;
+                        SetAudioFormat(CodecG711U);
                     }
                     else if (streamType == 0x03)
                     {
-                        _audioFormat = CodecMp2;
+                        SetAudioFormat(CodecMp2);
                     }
                 }
                 pos += 4 + esInfoLen;
@@ -282,15 +417,18 @@ namespace GB28181.BuiltInMedia
                 return pos + headerLen;
             }
 
-            // MPEG-1：时间戳类型在字节 6 的高 4 位（0x02=PTS，0x03=PTS+DTS，0x0F=无）
+            // MPEG-1 风格（ffmpeg 的 PS 复用器即如此）：字节 6 的高 4 位是时间戳类型，
+            // 且这 5 字节 PTS 是「前缀位 + 33 位时间戳」整体，从字节 6 开始算：
+            //   0x02 = 仅 PTS：字节 6..10，ES 从 pos+5 开始
+            //   0x03 = PTS+DTS：PTS 6..10，DTS 11..15，ES 从 pos+10 开始
+            //   0x0F = 无时间戳：类型字节之后就是 ES
             int type = (c >> 4) & 0x0F;
             if (type == 0x02 || type == 0x03)
             {
-                pts = ParseTimestamp(pos + 1);
+                pts = ParseTimestamp(pos);
                 pos += 5;
                 if (type == 0x03)
                 {
-                    // 带 DTS：跳过 5 字节
                     pos += 5;
                 }
                 return Math.Min(pos, total);
@@ -521,12 +659,17 @@ namespace GB28181.BuiltInMedia
 
             if (type >= 1 && type <= 5)
             {
-                if (_hasVcl)
+                // 一帧可以包含多个 slice（libx264 默认按线程切 slice），
+                // 只有 first_mb_in_slice == 0 才是新图像的开始；
+                // 否则会把一帧拆成多帧，解码器报 “left block unavailable” 并花屏。
+                // 解析失败（-1）按新图像处理，保持与旧行为一致的兜底。
+                bool newPicture = ReadFirstMbInSlice(nal) <= 0;
+                if (_hasVcl && newPicture)
                 {
                     Flush(onFrame);
                 }
 
-                if (type == 5)
+                if (type == 5 && newPicture)
                 {
                     // 关键帧：确保帧首带上 SPS/PPS
                     if (!_frameHasSps && _sps != null)
@@ -545,6 +688,46 @@ namespace GB28181.BuiltInMedia
                 _nals.Add(Prefix(nal));
                 _hasVcl = true;
             }
+        }
+
+        /// <summary>读取 slice 头部的 first_mb_in_slice（ue(v)）；解析失败返回 -1。</summary>
+        private static int ReadFirstMbInSlice(byte[] nal)
+        {
+            if (nal == null || nal.Length < 2)
+            {
+                return -1;
+            }
+
+            int bitPos = 8;                     // 跳过 1 字节 NAL 头
+            int totalBits = nal.Length * 8;
+            int leadingZeros = 0;
+            while (bitPos < totalBits)
+            {
+                int bit = (nal[bitPos >> 3] >> (7 - (bitPos & 7))) & 1;
+                bitPos++;
+                if (bit != 0)
+                {
+                    break;
+                }
+                leadingZeros++;
+                if (leadingZeros > 31)
+                {
+                    return -1;
+                }
+            }
+
+            long value = 1;
+            for (int i = 0; i < leadingZeros; i++)
+            {
+                if (bitPos >= totalBits)
+                {
+                    return -1;
+                }
+                int bit = (nal[bitPos >> 3] >> (7 - (bitPos & 7))) & 1;
+                bitPos++;
+                value = (value << 1) | (uint)bit;
+            }
+            return (int)(value - 1);
         }
 
         private void Flush(Action<byte[], bool> onFrame)

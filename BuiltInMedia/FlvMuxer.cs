@@ -183,6 +183,13 @@ namespace GB28181.BuiltInMedia
             {
                 return null;
             }
+            if (codec != PsVideoDemuxer.CodecMp2
+                && codec != PsVideoDemuxer.CodecG711A
+                && codec != PsVideoDemuxer.CodecG711U)
+            {
+                // codec 未知时不能猜：按其它 SoundFormat 打包会让播放器解码成噪声
+                return null;
+            }
 
             uint timestamp = (uint)(Environment.TickCount64 - _startTicks);
             if (timestamp <= _lastTimestamp)
@@ -191,19 +198,23 @@ namespace GB28181.BuiltInMedia
             }
             _lastTimestamp = timestamp;
 
-            var body = new byte[(codec == PsVideoDemuxer.CodecMp2 ? 2 : 1) + pcm.Length];
+            // 音频 tag 体只有 1 字节头 + 原始码流。只有 AAC 才在头后多一个 AACPacketType 字节，
+            // MP3/MP2 与 G.711 都直接跟码流数据（多插一个字节会让每帧起始偏移 1 字节，
+            // 播放器只能靠重同步容错，实测 ffmpeg 生成的 FLV 也没有这个字节）。
+            var body = new byte[1 + pcm.Length];
             if (codec == PsVideoDemuxer.CodecMp2)
             {
-                // MP2/MP3：SoundFormat=2(MP3)，SoundRate=3(44kHz)，SoundSize=1(16bit)，SoundType=1(立体声) = 0x2F
+                // SoundFormat=2(MP3)，SoundRate=3(44kHz)，SoundSize=1(16bit)，SoundType=1
+                // MP3 的采样率/声道以帧头为准，这里沿用业界惯例的固定标志位
                 body[0] = 0x2F;
-                body[1] = 0x00;                  // AAC 才需要扩展标志，MP3 填 0
             }
             else
             {
-                // G.711：FLV 无 8kHz 档位，SoundRate 用 44kHz 是业界惯例；8bit 单声道
-                body[0] = (byte)(((codec & 0x0F) << 4) | 0x30);
+                // G.711：SoundFormat 7=A-law / 8=mu-law，SoundRate=0(只占位)，SoundSize=1(16bit)，
+                // SoundType=0(mono)；与 ffmpeg 生成的值一致（A-law=0x72，mu-law=0x82）。
+                body[0] = (byte)((codec << 4) | 0x02);
             }
-            Buffer.BlockCopy(pcm, 0, body, body.Length - pcm.Length, pcm.Length);
+            Buffer.BlockCopy(pcm, 0, body, 1, pcm.Length);
             return BuildAudioTagCore(body, timestamp);
         }
 

@@ -344,8 +344,8 @@ namespace GB28181.BuiltInMedia
         private const int PidVideo = 0x0100;
         private const int PidAudio = 0x0101;
 
-        private readonly byte _audioFormat;
-        private readonly bool _hasAudio;
+        private byte _audioFormat;
+        private bool _hasAudio;
 
         private int _ccPmtPid;
         private int _ccPmt;
@@ -357,9 +357,14 @@ namespace GB28181.BuiltInMedia
         public MpegTsMuxer(byte? audioFormat = null)
         {
             _audioFormat = audioFormat ?? 0;
-            _hasAudio = _audioFormat == PsVideoDemuxer.CodecG711A
-                        || _audioFormat == PsVideoDemuxer.CodecG711U
-                        || _audioFormat == PsVideoDemuxer.CodecMp2;
+            _hasAudio = IsAudioFormat(_audioFormat);
+        }
+
+        private static bool IsAudioFormat(byte format)
+        {
+            return format == PsVideoDemuxer.CodecG711A
+                   || format == PsVideoDemuxer.CodecG711U
+                   || format == PsVideoDemuxer.CodecMp2;
         }
 
         public void WritePatPmt(Stream output)
@@ -406,11 +411,27 @@ namespace GB28181.BuiltInMedia
             }
         }
 
-        public void WriteAudioFrame(Stream output, byte[] pcm, long pts90)
+        /// <summary>
+        /// 写一个音频 PES。codec 为刚解析出的音频格式：首块音频可能晚于首关键帧到达，
+        /// 此时补写一份带音频的 PAT/PMT 再继续写音频（录像不再因为音频晚到而永久丢音轨）。
+        /// </summary>
+        public void WriteAudioFrame(Stream output, byte[] pcm, long pts90, byte codec = 0)
         {
-            if (!_hasAudio || pcm == null || pcm.Length == 0)
+            if (pcm == null || pcm.Length == 0)
             {
                 return;
+            }
+            if (!_hasAudio)
+            {
+                byte format = codec != 0 ? codec : _audioFormat;
+                if (!IsAudioFormat(format))
+                {
+                    // 格式未知：宁可先不写音频，也不要在 PMT 里声明错误的 codec
+                    return;
+                }
+                _audioFormat = format;
+                _hasAudio = true;
+                WritePatPmt(output);
             }
             if (pts90 - _lastAudioPts90 < 1800)
             {
@@ -476,9 +497,10 @@ namespace GB28181.BuiltInMedia
             section[i++] = 0x00;
             if (_hasAudio)
             {
-                // 音频流：0x03=MP2/MP3，0x81=G711A，0x83=G711U
+                // 音频流：0x03=MP2/MP3，0x90=G711A，0x91=G711U（与 ZLMediaKit 及 PS 侧 PSM 约定一致）。
+                // 不能用 0x81/0x83：0x81 在 MPEG-TS 里是 ATSC AC-3，ffprobe/播放器会按 AC-3 解码。
                 byte streamType = _audioFormat == PsVideoDemuxer.CodecMp2 ? (byte)0x03
-                    : _audioFormat == PsVideoDemuxer.CodecG711A ? (byte)0x81 : (byte)0x83;
+                    : _audioFormat == PsVideoDemuxer.CodecG711A ? (byte)0x90 : (byte)0x91;
                 section[i++] = streamType;
                 section[i++] = 0xE0 | (PidAudio >> 8);
                 section[i++] = (byte)(PidAudio & 0xFF);
