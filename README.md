@@ -242,15 +242,15 @@ curl -X POST http://localhost:60501/v1/PtzControl/PtzDirect \
 
 ## 已知问题与风险
 
+> 以下为核对（2026-11-02）后的剩余项；此前列出的「4 个回调直接抛异常」「gRPC 层无界轮询」
+> 「状态巡检无法退出」「注册算法是简化版」「返回码不可靠」「全内存态（重启即丢）」均已修复并消项：
+> 回调已改为记日志并由 `SIPServiceDirector` 缓存供 REST 查询；目录/录像检索已加超时与可取消等待；
+> 状态巡检已接入 `CancellationToken` 可随 `Stop()` 退出；注册鉴权已实现 Digest + nonce 挑战（绑定来源 IP、防重放）；
+> 回放控制返回码统一；设备/通道/注册/信令/点播会话已落 SQLite，重启后回填。
+
 | 级别 | 问题 | 影响 |
 | --- | --- | --- |
-| 高 | 4 个回调直接抛异常 | `OnDeviceInfoReceived` / `OnMediaStatusReceived` / `OnPresetQueryReceived` / `OnDeviceConfigDownloadReceived` 在 `MessageHub` 中是 `NotImplementedException`，而 `MainProcess` 全部订阅了 |
-| 高 | gRPC 层无界轮询 | `DeviceCatalogQuery` / `RecordFileQuery` 是 `while(true) + Sleep(500)`，结果不返回会永久占用线程池线程 |
-| 中 | 同步桥只能一个等待者 | `AutoResetEvent` + 队列，`WaitRequestResult` 无超时，并发点播可能拿错结果 |
-| 中 | 单字段会话被覆盖 | `SIPMonitorCore._reqSession` 为所有控制方法共用的单字段，同一设备并发多会话会串 |
-| 中 | 状态巡检无法退出 | `DeviceStatusReport` 的 `while(true)` 无退出条件，`Stop()` 也未取消其令牌 |
-| 中 | 注册算法是简化版 | 绑定表逻辑几乎全被注释，仅适配 `Authentication=false` |
-| 低 | 返回码不可靠 | `BackVideoContinuePlayingControlReq(sessionid)` 成功返回 `false`、异常返回 `true` |
-| 低 | 硬编码残留 | 默认设备号、`D:\audio.g711`、拉框缩放坐标、看守位参数 |
-| 低 | 全内存态 | 设备/目录/会话全在进程字典，重启即丢；`DeviceObjectCache.FindOut` 未实现 |
-| 低 | 静态事件累积订阅 | `SipStorage.RPCGBServerConfigReceived` 是 `static event`，多次启动会累积 |
+| 中 | 同步桥等待语义仍偏单 | `_autoResetEventForRpc` 是每设备单事件，`WaitRequestResult` 已加超时（不再永久阻塞）；同设备并发多会话已被「会话复用」机制拦截，实际影响有限 |
+| 中 | 无参操作仍依赖最后会话字段 | `SIPMonitorCore._reqSession` 仍是单字段，仅无参 BYE / 媒体通知路径使用；带会话标识的停止/回放控制已按 Call-ID 从 `_syncRequestContext` 隔离 |
+| 低 | 音频路径仍有 Windows 硬编码 | `SIPMessageCore` 的音频 INVITE 应答路径仍写死 `D:\audio.g711`（该路径平台未启用，属遗留） |
+| 低 | 静态事件累积订阅 | `SipStorage.RPCGBServerConfigReceived` 仍是 `static event`，多次启动会累积 |
