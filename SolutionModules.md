@@ -8,11 +8,11 @@
 
 + **GB28181.Server** GB28181服务启动和服务承载(HOST)模块,是服务的入口，服务从这里启动.
 + **BuiltInMedia** 内置流媒体模块：RTP 收流、PS 解复用、HTTP-FLV / WebSocket-FLV / HLS / WebRTC 输出，由 Server 按 `mediaServers.json` 决定是否启用.
-+ **GB28181.SIPSorcery** GB28181的业务模块，依赖并在逻辑关系上继承sipsorcery，其中有一部分代码与sipsorcery是重合的，正在除去重合的部分.
++ **GB28181.SIPSorcery** GB28181的业务模块，依赖并在逻辑关系上继承 SIPSorcery（NuGet 包 10.x），其中有一部分代码与旧版内嵌 sipsorcery 是重合的，已随升级清除.
 + **Logger4Net** 兼容Log4net日志接口的日志类库，可以在这里扩展log逻辑将日志输入/输出到需要目标
 + **Common** 通用模块，主要提供泛型，网络，流相关的一些操作，以及一些帮助类
-+ **sipsorcery** SIP媒体协议栈以及相关的实现，支持WebRTC/WebSocket.
-+ **sipsorcery.Unitests** 就是名字的字面意思，sipsorcery的单元测试,目前是直接搬过来了，方便参考代码.
++ **SIPSorcery（NuGet 包）** SIP媒体协议栈以及相关的实现，支持WebRTC/WebSocket；通过 NuGet 引用（10.0.17），不再内嵌源码.
++ **SIPSorcery.UnitTests** 即 NuGet 包 SIPSorcery 的单元测试（官方仓库），内嵌副本已随升级移除，仅作参考.
 + **GB28181.WinTool** Windows 桌面客户端，**保留**作为本地采集 / 推流客户端（本机摄像头采集并推流、桌面本地播放、本机音频采集）；平台侧运维功能已全部 Web 化，主要依赖StreamingKit处理流.
 + **StreamingKit** 一个用于多媒体流处理的库，主要用于处理TS/PS流和mp4包.
 + **Testing** 面向GB28181业务开发装测试用例.
@@ -25,7 +25,7 @@
 | 宿主/接入层 | GB28181.Server | 托管进程；对外 gRPC/REST；对接 DMS、NATS、配置服务；内存态消息汇聚 | 上游：`Protos/`；下游：`ISIPServiceDirector`、`ISipMessageCore` |
 | 内置媒体层 | BuiltInMedia | 内置 RTP 收流、PS→H264、HTTP-FLV / WebSocket-FLV / HLS / WebRTC 输出（`type=builtin` 时启用） | `BuiltInMediaService`（BackgroundService） |
 | 域业务层 | GB28181.SIPSorcery | SIP 信令收发、注册、设备纳管、目录/心跳/告警、点播与回放控制、媒体协商 | 上游：`ISIPTransport`；下游：RTP/RTCP/PS 与 XML 消息体 |
-| 协议层 | sipsorcery | SIP 协议栈实现 | `SIPTransport` 等 |
+| 协议层 | SIPSorcery（NuGet 10.x） | SIP 协议栈实现 | `SIPTransport` 等 |
 | 流处理层 | StreamingKit | TS/PS 流、MP4 打包、H264 SPS/PPS 解析、封装与缩略图 | 媒体处理相关类型 |
 | 支撑层 | Common / Logger4Net / GrpcHttpApi / Testing | 通用能力、日志、REST↔gRPC 转码、测试 | — |
 | 工具 | GB28181.WinTool | Windows 桌面客户端，**保留**：本地采集 / 推流（本机摄像头采集并推流、桌面解码播放、音频采集）；平台侧运维功能已全部 Web 化 | — |
@@ -36,11 +36,11 @@
 ## 依赖方向
 
 ```
-GB28181.Server ──► GB28181.SIPSorcery ──► sipsorcery
+GB28181.Server ──► GB28181.SIPSorcery ──► SIPSorcery (NuGet)
       │                    │                  ▲
       ├──► StreamingKit ────┴──► Common       │
       ├──► Logger4Net                         │
-      ├──► BuiltInMedia ──► sipsorcery / Logger4Net
+      ├──► BuiltInMedia ──► SIPSorcery (NuGet) / Logger4Net
       └──► GrpcHttpApi ◄───────────────────────┘
 GB28181.WinTool ──► StreamingKit / GB28181.SIPSorcery（Windows 专用）
 Testing         ──► GB28181.Server / GB28181.WinTool

@@ -10,11 +10,11 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" Version="10.0.0" />
     <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+    <PackageReference Include="SIPSorcery" Version="10.0.17" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\Logger4Net\Logger4Net.csproj" />
-    <ProjectReference Include="..\sipsorcery\src\SIPSorcery.csproj" />
   </ItemGroup>
 
 </Project>

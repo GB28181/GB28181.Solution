@@ -22,9 +22,9 @@
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.0" />
     <PackageReference Include="System.Configuration.ConfigurationManager" Version="10.0.0" />
     <PackageReference Include="System.Text.Encoding.CodePages" Version="10.0.0" />
+    <PackageReference Include="SIPSorcery" Version="10.0.17" />
   </ItemGroup>
   <ItemGroup>
-    <ProjectReference Include="..\sipsorcery\src\SIPSorcery.csproj" />
     <ProjectReference Include="..\Logger4Net\Logger4Net.csproj" />
   </ItemGroup>
 </Project>

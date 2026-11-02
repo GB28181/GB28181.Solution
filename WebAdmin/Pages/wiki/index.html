@@ -345,7 +345,16 @@ WinTool ──► StreamingKit / GB28181.SIPSorcery（Windows 专用）</code></
 
         <div class="block" id="scope-out">
           <h3 class="block-title">3.2 刻意不做的事</h3>
-          <p>视频流本身、业务逻辑、存储全部外包，这是理解本项目定位的关键。</p>
+          <p>业务逻辑、存储等能力是否外包，随实现演进在变化——本节只列<strong>当前仍刻意不做</strong>的事。</p>
+
+          <div class="callout callout--info">
+            <div class="callout-title">现状更新（2026-11-02）——已不再是"刻意不做"</div>
+            <ul>
+              <li><strong>不接收 / 转发 / 转码视频流</strong>：内置流媒体 <code>BuiltInMedia</code> 已实现 RTP 收流 → PS 解复用 → H.264 → WebRTC / HTTP-FLV / WebSocket-FLV / HLS 输出，默认启用，可替代第三方流媒体（仍可在控制台切换 ZLM/SRS）；</li>
+              <li><strong>没有数据库持久化</strong>：设备 / 通道 / 注册 / 信令追溯 / 点播会话已落 SQLite（<code>Config/gb28181.db</code>），重启后回填；</li>
+              <li><strong>不做鉴权</strong>：设备注册鉴权已实现（Digest + nonce 挑战，绑定来源 IP、防重放，可在「平台配置」开启）；仅<strong>接口侧鉴权</strong>仍未做（控制台与 REST 匿名可访问）。</li>
+            </ul>
+          </div>
 
           <div class="table-wrap">
             <table class="data">
@@ -353,10 +362,6 @@ WinTool ──► StreamingKit / GB28181.SIPSorcery（Windows 专用）</code></
                 <tr><th>不做的事</th><th>依据</th></tr>
               </thead>
               <tbody>
-                <tr>
-                  <th>不接收 / 转发 / 转码视频流</th>
-                  <td>服务端只把 SDP 协商出的 ip/port 交给外部流媒体服务器；<code>SIPMonitorCore</code> 中 RTP 接收与 <code>OnStreamReady</code> 已注释</td>
-                </tr>
                 <tr>
                   <th>不做录像存储与检索服务</th>
                   <td>仅下发 <code>RecordQuery</code> XML 并解析设备返回的录像列表，不落地文件</td>
@@ -367,15 +372,7 @@ WinTool ──► StreamingKit / GB28181.SIPSorcery（Windows 专用）</code></
                 </tr>
                 <tr>
                   <th>不做服务端录像落盘</th>
-                  <td>下载 / 回放 / 预览都只下发信令并返回媒体接收地址；收流与落盘由流媒体服务器负责（默认 ZLMediaKit，可在控制台维护），平台侧只维护其配置与连通性</td>
-                </tr>
-                <tr>
-                  <th>没有数据库持久化</th>
-                  <td>默认 XML 存储，设备/目录/会话全在进程内存字典</td>
-                </tr>
-                <tr>
-                  <th>不做鉴权</th>
-                  <td><code>Authentication</code> 默认 <code>false</code>；鉴权分支的账号是临时构造的，实际不可用</td>
+                  <td>下载 / 回放 / 预览都只下发信令并返回媒体接收地址；收流与落盘由流媒体服务器负责（内置流媒体只转发不落盘；第三方 ZLMediaKit 可配置录制），平台侧只维护其配置与连通性</td>
                 </tr>
                 <tr>
                   <th>不做上下级平台级联</th>

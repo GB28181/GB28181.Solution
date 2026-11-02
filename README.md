@@ -201,9 +201,7 @@ curl -X POST http://localhost:60501/v1/PtzControl/PtzDirect \
 | --- | --- | --- |
 | GB28181.Server | net6.0 | net10.0 |
 | GB28181.SIPSorcery | netstandard2.1 | net10.0 |
-| sipsorcery / src / SIPSorcery | netstandard2.1 | net10.0 |
-| sipsorcery / test / unit | netcoreapp3.1;net461;net5.0;net6.0 | net10.0 |
-| sipsorcery / test / integration | netcoreapp3.1;net461;net5.0;net6.0 | net10.0 |
+| SIPSorcery（NuGet 包，内嵌源码已移除） | netstandard2.1（6.0.9 内嵌） | net10.0（10.0.17 包） |
 | Common | netstandard2.1 | net10.0 |
 | Logger4Net | netstandard2.1 | net10.0 |
 | StreamingKit | netstandard2.1 | net10.0 |
