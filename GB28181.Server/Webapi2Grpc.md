@@ -17,7 +17,7 @@
  ```js
     rpc PtzDirect (PtzDirectRequest) returns (PtzDirectReply) {
             option (google.api.http) = {
-              post: "/v1/PtzControl/PtzDirect"
+              post: "/open/v1/PtzControl/PtzDirect"
               body: "*"
             };+
           }

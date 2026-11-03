@@ -1,5 +1,5 @@
 syntax = "proto3";
-import "Protos/google/api/annotations.proto";
+import "google/api/annotations.proto";
 option csharp_namespace = "GB28181.Service.Protos.Video";
 
 option objc_class_prefix = "ms";
@@ -18,7 +18,7 @@ service VideoSession {
   // 返回：StartLiveReply —— status.code=200 成功并返回 ipaddr/port/hdr；失败由 status.msg 说明原因（404 设备未注册/请求未发出、408 等待设备响应超时、异常时 code=0）。
   rpc StartLive (StartLiveRequest) returns (StartLiveReply) {
     option (google.api.http) = {
-      post: "/v1/VideoSession/StartLive"
+      post: "/open/v1/VideoSession/StartLive"
       body: "*"
     };
   }
@@ -29,7 +29,7 @@ service VideoSession {
   // 返回：StartPlaybackReply —— status.code=200 成功并返回 ipaddr/port/hdr；失败由 status.msg 说明原因（400 时间参数不合法、404 设备未注册/请求未发出、408 等待超时、异常时 code=0）。
   rpc StartPlayback (StartPlaybackRequest) returns (StartPlaybackReply) {
     option (google.api.http) = {
-      post: "/v1/VideoSession/StartPlayback"
+      post: "/open/v1/VideoSession/StartPlayback"
       body: "*"
     };
   }
@@ -40,7 +40,7 @@ service VideoSession {
   // 返回：StartDownloadReply —— status.code=200 成功并返回 ipaddr/port/hdr；失败由 status.msg 说明原因（400 时间参数不合法、404 设备未注册/请求未发出、408 等待超时、异常时 code=0）。
   rpc StartDownload (StartDownloadRequest) returns (StartDownloadReply) {
     option (google.api.http) = {
-      post: "/v1/VideoSession/StartDownload"
+      post: "/open/v1/VideoSession/StartDownload"
       body: "*"
     };
   }
@@ -51,7 +51,7 @@ service VideoSession {
   // 返回：StopReply —— status.code=200 成功、404 停止失败；缺少 gbid 或 sessionid 返回 400，异常返回 400 且 msg=异常信息。
   rpc Stop (StopRequest) returns (StopReply) {
     option (google.api.http) = {
-      post: "/v1/VideoSession/Stop"
+      post: "/open/v1/VideoSession/Stop"
       body: "*"
     };
   }
@@ -62,7 +62,7 @@ service VideoSession {
   // 返回：PlaybackControlReply —— status.code=200 成功、404 控制失败；缺少 gbid 或 sessionid 返回 400，异常返回 400 且 msg=异常信息。
   rpc PlaybackControl (PlaybackControlRequest) returns (PlaybackControlReply) {
     option (google.api.http) = {
-      post: "/v1/VideoSession/PlaybackControl"
+      post: "/open/v1/VideoSession/PlaybackControl"
       body: "*"
     };
   }
@@ -74,7 +74,7 @@ service VideoSession {
   // 返回：KeepAliveReply —— status.code=200 成功，msg=KeepAlive Successful!。
   rpc KeepAlive (KeepAliveRequest) returns (KeepAliveReply) {
     option (google.api.http) = {
-      post: "/v1/VideoSession/KeepAlive"
+      post: "/open/v1/VideoSession/KeepAlive"
       body: "*"
     };
   }

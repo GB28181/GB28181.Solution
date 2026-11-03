@@ -1,6 +1,6 @@
 syntax = "proto3";
 
-import "Protos/google/api/annotations.proto";
+import "google/api/annotations.proto";
 
 option csharp_namespace = "GB28181.Service.Protos.PlatformConfig";
 
@@ -25,7 +25,7 @@ service PlatformConfig {
   // 读取当前配置文件里的接入配置
   rpc GetPlatformConfig (PlatformConfigEmpty) returns (PlatformConfigReply) {
     option (google.api.http) = {
-      post: "/v1/PlatformConfig/GetPlatformConfig"
+      post: "/open/v1/PlatformConfig/GetPlatformConfig"
       body: "*"
     };
   }
@@ -37,7 +37,7 @@ service PlatformConfig {
   // 保存接入配置（写回 Config/gb28181.xml，写前自动备份）
   rpc SavePlatformConfig (PlatformConfigSaveRequest) returns (PlatformConfigOpReply) {
     option (google.api.http) = {
-      post: "/v1/PlatformConfig/SavePlatformConfig"
+      post: "/open/v1/PlatformConfig/SavePlatformConfig"
       body: "*"
     };
   }

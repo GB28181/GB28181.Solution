@@ -1,6 +1,6 @@
 syntax = "proto3";
 
-import "Protos/google/api/annotations.proto";
+import "google/api/annotations.proto";
 
 option csharp_namespace = "GB28181.Service.Protos.MediaServer";
 
@@ -19,7 +19,7 @@ service MediaServer {
   // 返回：MediaServerListReply —— servers 全部服务器，active 当前使用的一台（无则空）。
   rpc ListMediaServers (MediaServerEmpty) returns (MediaServerListReply) {
     option (google.api.http) = {
-      post: "/v1/MediaServer/ListMediaServers"
+      post: "/open/v1/MediaServer/ListMediaServers"
       body: "*"
     };
   }
@@ -31,7 +31,7 @@ service MediaServer {
   // 返回：MediaServerItem —— 配置项（未探测）。
   rpc GetActiveMediaServer (MediaServerEmpty) returns (MediaServerItem) {
     option (google.api.http) = {
-      post: "/v1/MediaServer/GetActiveMediaServer"
+      post: "/open/v1/MediaServer/GetActiveMediaServer"
       body: "*"
     };
   }
@@ -43,7 +43,7 @@ service MediaServer {
   // 返回：MediaServerItem —— online/version/streams/clients/latency_ms/message；服务器不存在时 online=false。
   rpc ProbeMediaServer (MediaServerIdRequest) returns (MediaServerItem) {
     option (google.api.http) = {
-      post: "/v1/MediaServer/ProbeMediaServer"
+      post: "/open/v1/MediaServer/ProbeMediaServer"
       body: "*"
     };
   }
@@ -55,7 +55,7 @@ service MediaServer {
   // 返回：MediaServerListReply —— servers 为各服务器探测结果，active 为当前使用项。
   rpc ProbeAllMediaServers (MediaServerEmpty) returns (MediaServerListReply) {
     option (google.api.http) = {
-      post: "/v1/MediaServer/ProbeAllMediaServers"
+      post: "/open/v1/MediaServer/ProbeAllMediaServers"
       body: "*"
     };
   }
@@ -67,7 +67,7 @@ service MediaServer {
   // 返回：MediaServerOpReply —— success/message（新增“已新增”，更新“已保存”）。
   rpc SaveMediaServer (MediaServerItem) returns (MediaServerOpReply) {
     option (google.api.http) = {
-      post: "/v1/MediaServer/SaveMediaServer"
+      post: "/open/v1/MediaServer/SaveMediaServer"
       body: "*"
     };
   }
@@ -79,7 +79,7 @@ service MediaServer {
   // 返回：MediaServerOpReply —— success/message；服务器不存在返回 success=false。
   rpc DeleteMediaServer (MediaServerIdRequest) returns (MediaServerOpReply) {
     option (google.api.http) = {
-      post: "/v1/MediaServer/DeleteMediaServer"
+      post: "/open/v1/MediaServer/DeleteMediaServer"
       body: "*"
     };
   }
@@ -91,7 +91,7 @@ service MediaServer {
   // 返回：MediaServerOpReply —— success/message；服务器不存在返回 success=false。
   rpc SetActiveMediaServer (MediaServerIdRequest) returns (MediaServerOpReply) {
     option (google.api.http) = {
-      post: "/v1/MediaServer/SetActiveMediaServer"
+      post: "/open/v1/MediaServer/SetActiveMediaServer"
       body: "*"
     };
   }
@@ -104,7 +104,7 @@ service MediaServer {
   // 返回：MediaStreamListReply —— type/success/message + streams（按创建时间倒序）。
   rpc ListStreams (MediaServerEmpty) returns (MediaStreamListReply) {
     option (google.api.http) = {
-      post: "/v1/MediaServer/ListStreams"
+      post: "/open/v1/MediaServer/ListStreams"
       body: "*"
     };
   }

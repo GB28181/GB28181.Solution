@@ -84,7 +84,7 @@ Program.Main
 ## 监控后台接口（WebAdmin）
 
 `GB28181.WebAdmin` 只做前端宿主：页面在 `Pages/`（由 `Controllers/` 输出），静态资源在 `web/`，接口转发在 `Services/`，自身没有业务后端、也不保存数据。
-后台专用接口放在 `GB28181.Server/WebAdmin/`，统一挂在 `/admin/api` 下，和对外公开的 `/v1/{Service}/{Method}` 分开：
+后台专用接口放在 `GB28181.Server/WebAdmin/`，统一挂在 `/admin/api` 下，和对外公开的 `/open/v1/{Service}/{Method}` 分开：
 
 | 接口 | 说明 | 实现 |
 | --- | --- | --- |
@@ -92,7 +92,7 @@ Program.Main
 | `GET /admin/api/channels` | 通道列表（直接读 `gb_channel`，不发 SIP 指令） | `WebAdminApi` |
 | `POST /admin/api/channels/refresh` | 向在线设备下发目录查询，等待目录落库 | `WebAdminChannelRefreshService` |
 
-约定：`/admin/api` 只服务控制台页面，可以随前端一起调整；需要给外部对接的能力才放进 proto 的 `/v1`。
+约定：`/admin/api` 只服务控制台页面，可以随前端一起调整；需要给外部对接的能力才放进 proto 的 `/open/v1`。
 
 ## gRPC 接口实现模式
 
@@ -275,8 +275,8 @@ dotnet run --project GB28181.WebAdmin/GB28181.WebAdmin.csproj
 | 用途 | 本地地址 | 说明 |
 | --- | --- | --- |
 | **监控后台（后台首页）** | `http://localhost:60501/` | 由 `GB28181.WebAdmin` 托管；入口 `index.html` 会自动跳转 |
-| 平台 REST 接口 | `http://localhost:60501/v1/{Service}/{Method}` | 由监控后台同源反代到服务端 |
-| 后台专用接口 | `http://localhost:60501/admin/api/*` | 实现在 `GB28181.Server/WebAdmin/`，与 `/v1` 分开 |
+| 平台 REST 接口 | `http://localhost:60501/open/v1/{Service}/{Method}` | 由监控后台同源反代到服务端 |
+| 后台专用接口 | `http://localhost:60501/admin/api/*` | 实现在 `GB28181.Server/WebAdmin/`，与 `/open/v1` 分开 |
 | 接口文档（Swagger） | `http://localhost:60501/swagger` | 可在线试调全部接口 |
 | 接口接入说明页 | `http://localhost:60501/index.grpc-api.html` | 页面内链到 Swagger |
 | 系统说明 / 使用手册 | `http://localhost:60501/wiki/index.html`、`http://localhost:60501/wiki/manual.html` | 控制台「帮助文档」菜单 |
@@ -316,7 +316,7 @@ dotnet run --project GB28181.WebAdmin/GB28181.WebAdmin.csproj
 REST 调用（gRPC-HTTP 转码，Swagger 位于 `/swagger`）：
 
 ```bash
-curl -X POST http://localhost:60501/v1/PtzControl/PtzDirect \
+curl -X POST http://localhost:60501/open/v1/PtzControl/PtzDirect \
   -H "Content-Type: application/json" \
   -d '{"xyz":{"X":0,"Y":4,"Z":0},"speed":3,"deviceid":"789782010013200025"}'
 ```

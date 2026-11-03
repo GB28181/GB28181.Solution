@@ -15,7 +15,7 @@ echo "=== wait for registration (device must be online first) ==="
 READY=no
 for i in 1 2 3 4 5; do
   resp=$(curl -s -m 15 -X POST -H 'Content-Type: application/json' \
-    -d "{\"deviceid\":\"${DEVICE_ID}\"}" "${API_BASE}/v1/DeviceFeature/DeviceStateQuery")
+    -d "{\"deviceid\":\"${DEVICE_ID}\"}" "${API_BASE}/open/v1/DeviceFeature/DeviceStateQuery")
   case "$resp" in
     *ONLINE*) echo "  device ONLINE (attempt $i)"; READY=yes; break;;
     *) echo "  not registered yet (attempt $i)"; sleep 8;;
@@ -26,7 +26,7 @@ done
 echo
 echo "=== catalog (simulator should answer) ==="
 curl -s -m 45 -X POST -H 'Content-Type: application/json' \
-  -d "{\"deviceid\":\"${DEVICE_ID}\"}" "${API_BASE}/v1/DeviceCatalog/DeviceCatalogQuery"
+  -d "{\"deviceid\":\"${DEVICE_ID}\"}" "${API_BASE}/open/v1/DeviceCatalog/DeviceCatalogQuery"
 echo
 
 echo

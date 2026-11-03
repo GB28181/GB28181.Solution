@@ -25,4 +25,7 @@ public sealed class WikiController : ControllerBase
 
     [HttpGet("/wiki/api.html")]
     public IActionResult Api() => _pages.Get("wiki/api.html");
+
+    [HttpGet("/wiki/api-doc.html")]
+    public IActionResult ApiDoc() => _pages.Get("wiki/api-doc.html");
 }

@@ -16,7 +16,7 @@
      * 键名带版本号：避免沿用早期代理模式（/api/gb）的旧值导致接口 404。 */
     var override = null;
     try { override = global.localStorage ? localStorage.getItem('gb_api_prefix_v1') : null; } catch (e) { }
-    var prefix = (override || cfg.apiPrefix || '/v1').replace(/\/+$/, '');
+    var prefix = (override || cfg.apiPrefix || '/open/v1').replace(/\/+$/, '');
 
     /* ------------------------------------------------------------------
      * 工具函数

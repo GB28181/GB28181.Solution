@@ -1,6 +1,6 @@
 syntax = "proto3";
 
-import "Protos/google/api/annotations.proto";
+import "google/api/annotations.proto";
 
 option csharp_namespace = "GB28181.Service.Protos.DeviceFeature";
 
@@ -18,7 +18,7 @@ service DeviceFeature {
 // DeviceStateQuery
   rpc DeviceStateQuery (DeviceStateQueryRequest) returns (DeviceStateQueryReply) {
     option (google.api.http) = {
-      post: "/v1/DeviceFeature/DeviceStateQuery"
+      post: "/open/v1/DeviceFeature/DeviceStateQuery"
       body: "*"
     };
   }
@@ -30,7 +30,7 @@ service DeviceFeature {
 // 设备信息查询（设备异步上报，接口内等待结果）
   rpc DeviceInfoQuery (DeviceInfoQueryRequest) returns (DeviceInfoQueryReply) {
     option (google.api.http) = {
-      post: "/v1/DeviceFeature/DeviceInfoQuery"
+      post: "/open/v1/DeviceFeature/DeviceInfoQuery"
       body: "*"
     };
   }
@@ -42,7 +42,7 @@ service DeviceFeature {
 // 设备重启
   rpc DeviceReboot (DeviceOpRequest) returns (DeviceOpReply) {
     option (google.api.http) = {
-      post: "/v1/DeviceFeature/DeviceReboot"
+      post: "/open/v1/DeviceFeature/DeviceReboot"
       body: "*"
     };
   }
@@ -54,7 +54,7 @@ service DeviceFeature {
 // 设备配置查询（设备异步上报，接口内等待结果）
   rpc DeviceConfigQuery (DeviceConfigQueryRequest) returns (DeviceConfigQueryReply) {
     option (google.api.http) = {
-      post: "/v1/DeviceFeature/DeviceConfigQuery"
+      post: "/open/v1/DeviceFeature/DeviceConfigQuery"
       body: "*"
     };
   }
@@ -66,7 +66,7 @@ service DeviceFeature {
 // 设备配置下发（基本参数：名称/注册有效期/心跳周期/心跳次数）
   rpc DeviceConfigSet (DeviceConfigSetRequest) returns (DeviceOpReply) {
     option (google.api.http) = {
-      post: "/v1/DeviceFeature/DeviceConfigSet"
+      post: "/open/v1/DeviceFeature/DeviceConfigSet"
       body: "*"
     };
   }
@@ -78,7 +78,7 @@ service DeviceFeature {
 // 布防
   rpc GuardSet (DeviceOpRequest) returns (DeviceOpReply) {
     option (google.api.http) = {
-      post: "/v1/DeviceFeature/GuardSet"
+      post: "/open/v1/DeviceFeature/GuardSet"
       body: "*"
     };
   }
@@ -90,7 +90,7 @@ service DeviceFeature {
 // 撤防
   rpc GuardReset (DeviceOpRequest) returns (DeviceOpReply) {
     option (google.api.http) = {
-      post: "/v1/DeviceFeature/GuardReset"
+      post: "/open/v1/DeviceFeature/GuardReset"
       body: "*"
     };
   }
@@ -102,7 +102,7 @@ service DeviceFeature {
 // 报警复位
   rpc AlarmReset (DeviceOpRequest) returns (DeviceOpReply) {
     option (google.api.http) = {
-      post: "/v1/DeviceFeature/AlarmReset"
+      post: "/open/v1/DeviceFeature/AlarmReset"
       body: "*"
     };
   }
@@ -113,7 +113,7 @@ service DeviceFeature {
 // 已注册设备列表
   rpc GetRegisteredDevices (RegisteredDevicesRequest) returns (RegisteredDevicesReply) {
     option (google.api.http) = {
-      post: "/v1/DeviceFeature/GetRegisteredDevices"
+      post: "/open/v1/DeviceFeature/GetRegisteredDevices"
       body: "*"
     };
   }
@@ -124,7 +124,7 @@ service DeviceFeature {
 // 设备通讯日志
   rpc DeviceCommLog (DeviceCommLogRequest) returns (DeviceCommLogReply) {
     option (google.api.http) = {
-      post: "/v1/DeviceFeature/DeviceCommLog"
+      post: "/open/v1/DeviceFeature/DeviceCommLog"
       body: "*"
     };
   }

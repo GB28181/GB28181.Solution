@@ -121,7 +121,7 @@ dotnet run --project GB28181.WebAdmin/GB28181.WebAdmin.csproj
 | 用途 | 本地地址 |
 | --- | --- |
 | **监控后台（后台首页）** | `http://localhost:60501/`（等价于 `/main.html`） |
-| 平台 REST 接口 | `http://localhost:60501/v1/{Service}/{Method}`（由监控后台**同源反代**） |
+| 平台 REST 接口 | `http://localhost:60501/open/v1/{Service}/{Method}`（由监控后台**同源反代**） |
 | 后台专用接口 | `http://localhost:60501/admin/api/*`（设备列表 / 通道列表 / 刷新目录） |
 | 接口文档（Swagger） | `http://localhost:60501/swagger` |
 | 接口接入说明页 | `http://localhost:60501/index.grpc-api.html` |
@@ -131,7 +131,7 @@ dotnet run --project GB28181.WebAdmin/GB28181.WebAdmin.csproj
 
 > - 局域网内访问把 `localhost` 换成本机 IP（例如 `http://192.168.1.10:60501/`）；**设备注册时填的 SIP 服务器地址必须是设备可达的 IP，不能填 `localhost`**。
 > - 监控后台与接口在同一个端口（60501）上，由 `GB28181.WebAdmin` 反向代理；服务端 82 仅需本机可达。
-> - `GB28181.WebAdmin` **只做前端宿主**：页面在 `GB28181.WebAdmin/Pages/`（由 `Controllers/` 输出），静态资源在 `web/`，接口转发在 `Services/`；没有业务后端。后台接口实现在 `GB28181.Server/WebAdmin/`，统一挂在 `/admin/api` 下，与对外的 `/v1` 公开接口分开。
+> - `GB28181.WebAdmin` **只做前端宿主**：页面在 `GB28181.WebAdmin/Pages/`（由 `Controllers/` 输出），静态资源在 `web/`，接口转发在 `Services/`；没有业务后端。后台接口实现在 `GB28181.Server/WebAdmin/`，统一挂在 `/admin/api` 下，与对外的 `/open/v1` 公开接口分开。
 > - 日志出现 `SIPUDPChannel Initialise ... 每个套接字地址只允许使用一次` → 5061 被占用（已有实例或其它程序），先停掉再启动。
 
 ## 实现范围与外部依赖
@@ -188,7 +188,7 @@ flowchart LR
 REST 调用示例（gRPC-HTTP 转码，Swagger 位于 `/swagger`）：
 
 ```bash
-curl -X POST http://localhost:60501/v1/PtzControl/PtzDirect \
+curl -X POST http://localhost:60501/open/v1/PtzControl/PtzDirect \
   -H "Content-Type: application/json" \
   -d '{"xyz":{"X":0,"Y":4,"Z":0},"speed":3,"deviceid":"789782010013200025"}'
 ```

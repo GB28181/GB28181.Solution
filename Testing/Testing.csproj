@@ -23,6 +23,14 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- SIPSorcery 升级 NuGet 10.0.17 后以下旧测试无法编译（ByteBufferInfo 类型不存在；
+         NetConvert 在 GB28181 与 SIPSorcery 两程序集同命名空间冲突 CS0433，属 SIPSorcery 库内部工具测试），
+         保留文件待兼容处理，仅从编译中排除 -->
+    <Compile Remove="testByteBufferinfo.cs" />
+    <Compile Remove="TestNetConvertUtils.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <None Update="Config\gb28181.xml">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>

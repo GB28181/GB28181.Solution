@@ -1,0 +1,831 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GB28181 视频监控平台 · 接口文档 · 一键连通性测试</title>
+<meta name="description" content="/open/api RESTful 接口（8 个 Controller、44 个接口）的完整清单、请求用例与一键连通性测试">
+<link rel="stylesheet" href="assets/css/base.css">
+<link rel="stylesheet" href="assets/css/app.css">
+<style>
+/* ==================== 本页工具样式（一键连通性测试） ==================== */
+.test-panel {
+  margin-top: var(--sp-16);
+  padding: var(--sp-20);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+}
+.test-panel-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-12);
+  align-items: center;
+}
+.btn-test {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 20px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--brand);
+  color: #fff;
+  font: var(--weight-medium) 14px/1 var(--font-sans);
+  cursor: pointer;
+}
+.btn-test:hover { background: var(--brand-700); }
+.btn-test:disabled { opacity: .55; cursor: not-allowed; }
+.btn-test--sm { padding: 4px 12px; font-size: 12.5px; }
+.summary {
+  margin-top: var(--sp-12);
+  font: var(--weight-medium) 16px/26px var(--font-sans);
+  color: var(--text);
+}
+.summary .ok-num { color: var(--brand-700); }
+.summary .bad-num { color: var(--danger); }
+.summary .state { margin-left: var(--sp-8); color: var(--text-faint); font-size: 12.5px; font-weight: var(--weight-regular); }
+.summary .hint { display: block; margin-top: 2px; color: var(--text-faint); font-size: 12px; font-weight: var(--weight-regular); }
+
+table.data td.gp-cell {
+  background: var(--surface-muted);
+  font: var(--weight-strong) 12.5px/1 var(--font-sans);
+  letter-spacing: .04em;
+  color: var(--text-muted);
+}
+.method-tag {
+  display: inline-block;
+  min-width: 42px;
+  margin-bottom: 4px;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  font: var(--weight-medium) 10.5px/1 var(--font-mono);
+  text-align: center;
+}
+.method-tag.get { background: var(--info-soft); color: var(--info); border: 1px solid var(--info); }
+.method-tag.post { background: var(--brand-soft); color: var(--brand-text); border: 1px solid var(--brand); }
+.route { font-family: var(--font-mono); font-size: 12.5px; white-space: nowrap; }
+.api-name { font-weight: var(--weight-strong); }
+.api-desc { margin-top: 4px; color: var(--text-muted); font-size: 12.5px; line-height: 20px; }
+.api-desc p { margin-top: 2px; }
+.warn-tag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  background: var(--warning-soft);
+  color: var(--warning);
+  border: 1px solid var(--warning);
+  font: var(--weight-medium) 10.5px/1 var(--font-sans);
+  white-space: nowrap;
+}
+pre.req-json {
+  margin: 0;
+  padding: 8px 10px;
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font: var(--weight-regular) 11.5px/18px var(--font-mono);
+  color: var(--text);
+  white-space: pre;
+  overflow-x: auto;
+}
+.no-body { color: var(--text-faint); font-size: 12px; }
+.res { margin-top: 6px; font-size: 12px; line-height: 19px; color: var(--text-muted); }
+.res .l1 { font-family: var(--font-mono); font-size: 11.5px; white-space: nowrap; }
+.res.ok .l1 { color: var(--brand-700); }
+.res.bad .l1 { color: var(--danger); }
+.res .msg { display: block; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <button class="nav-toggle" type="button" data-nav-toggle aria-expanded="false" aria-label="打开目录">
+      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M2 4h12M2 8h12M2 12h12" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" fill="none"/>
+      </svg>
+    </button>
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">GB</span>
+      <span class="brand-text">
+        <span class="brand-name">GB28181 视频监控平台</span>
+        <span class="brand-sub">接口文档 · 一键连通性测试</span>
+      </span>
+    </div>
+    <div class="topbar-meta">
+      <span class="chip">v2.0.0</span>
+      <span class="chip">/open/api · 44 个接口</span>
+      <a class="chip chip--brand" href="index.html">系统说明</a>
+      <a class="chip chip--brand" href="manual.html">使用手册</a>
+      <a class="chip chip--brand" href="quickstart.html">新手上路</a>
+      <a class="chip chip--brand" href="api.html">接口接入说明</a>
+    </div>
+  </div>
+</header>
+
+<button class="scrim" type="button" data-scrim aria-label="关闭目录"></button>
+
+<div class="layout">
+
+  <!-- ================= 目录 ================= -->
+  <aside class="sidebar" data-sidebar>
+    <nav class="sidebar-inner" aria-label="文档目录">
+      <div class="toc-title">目录</div>
+      <ul class="toc-list">
+        <li class="toc-item"><a class="toc-link" href="#overview">1. 接口总览</a></li>
+        <li class="toc-item"><a class="toc-link" href="#response">2. 返回体约定</a></li>
+        <li class="toc-item"><a class="toc-link" href="#test">3. 一键连通性测试</a></li>
+        <li class="toc-item"><a class="toc-link" href="#list">4. 接口清单（44 个）</a></li>
+        <li class="toc-item"><a class="toc-link" href="#notes">5. 注意事项</a></li>
+      </ul>
+    </nav>
+  </aside>
+
+  <!-- ================= 正文 ================= -->
+  <main class="main">
+    <div class="content">
+
+      <section class="hero">
+        <h1 class="hero-title">接口文档 · 一键连通性测试</h1>
+        <p class="hero-lead">
+          平台对外提供一套 <span class="hero-key">RESTful 接口</span>，路由前缀
+          <span class="hero-key">/open/api</span>，由 <code>GB28181.Server/OpenApi/Controllers/</code> 下
+          <strong>8 个 Controller</strong> 实现，共 <strong>44 个接口</strong>；
+          所有接口统一返回 <span class="hero-key">{ respCode, respMsg, data }</span>。
+          本页给出完整接口清单、请求用例，并可<strong>一键测试全部接口的连通性</strong>。
+        </p>
+        <div class="hero-meta">
+          <span class="pill pill--brand">POST / GET /open/api/*</span>
+          <span class="pill">8 组 44 个接口</span>
+          <span class="pill">统一返回体 respCode / respMsg / data</span>
+          <span class="pill">一键连通性测试</span>
+        </div>
+      </section>
+
+      <!-- ========== 1. 接口总览 ========== -->
+      <section class="section" id="overview">
+        <div class="section-head">
+          <span class="section-no">01</span>
+          <h2 class="section-title">接口总览</h2>
+        </div>
+        <p class="section-lead">
+          平台接口分两套：<code>/open/v1</code>（gRPC-HTTP 转码，对应 <code>Protos/*.proto</code>，Swagger 在线试调）与
+          <code>/open/api</code>（MVC Controller 实现，本文档描述）。两套接口均与 Web 控制台同源、同端口，
+          由 <code>GB28181.WebAdmin</code> 反代到服务端，页面可直接相对地址调用。
+        </p>
+
+        <div class="table-wrap">
+          <table class="data">
+            <thead>
+              <tr><th>接口体系</th><th>路由</th><th>实现</th><th>返回体</th></tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th>gRPC-HTTP 转码接口</th>
+                <td class="mono">/open/v1/{Service}/{Method}</td>
+                <td><code>Protos/*.proto</code> + <code>Services/*Impl.cs</code></td>
+                <td>各 proto 自定义（<code>status.code</code> / <code>success</code> 等），见 <a href="api.html">接口接入说明</a></td>
+              </tr>
+              <tr>
+                <th>RESTful 接口（本文档）</th>
+                <td class="mono">/open/api/{group}/{action}</td>
+                <td><code>OpenApi/Controllers/*</code>（8 个 Controller、44 个接口）</td>
+                <td>统一 <span class="mono">{ respCode, respMsg, data }</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="callout callout--info">
+          <div class="callout-title">接口前缀</div>
+          <p>
+            默认前缀是 <code>/open/api</code>。<code>GB28181.WebAdmin</code> 的代理层会把
+            <code>/open/api</code> 原样反代到服务端，因此控制台页面（含本页）可直接发起同源相对请求。
+            若通过反向代理访问，可在控制台「接口设置」里填写代理前缀（存浏览器 <code>localStorage</code>），
+            本页的一键测试会自动沿用该前缀。
+          </p>
+        </div>
+      </section>
+
+      <!-- ========== 2. 返回体约定 ========== -->
+      <section class="section" id="response">
+        <div class="section-head">
+          <span class="section-no">02</span>
+          <h2 class="section-title">返回体约定</h2>
+        </div>
+        <p class="section-lead">
+          所有 <code>/open/api</code> 接口统一返回 JSON：
+          <span class="mono">{ "respCode": "200", "respMsg": "操作成功", "data": { ... } }</span>。
+          <code>respCode</code> 与 HTTP 状态码同名，含义见下表。
+        </p>
+
+        <div class="table-wrap">
+          <table class="data">
+            <thead>
+              <tr><th>respCode</th><th>含义</th><th>典型场景</th></tr>
+            </thead>
+            <tbody>
+              <tr><td class="mono">200</td><th>操作成功</th><td><code>data</code> 为业务数据；<code>respMsg</code> 固定「操作成功」</td></tr>
+              <tr><td class="mono">400</td><th>请求参数有误</th><td>缺少必填字段（如 <code>gbid</code> / <code>deviceid</code>）、字段格式不符</td></tr>
+              <tr><td class="mono">404</td><th>资源不存在 / 设备未注册</th><td>设备编码未注册或不可寻址、流媒体服务器不存在等</td></tr>
+              <tr><td class="mono">408</td><th>设备应答超时</th><td>目录 / 状态 / 预置位 / 录像等异步查询，服务端等待上限 10 秒（点播类 25 秒）后返回</td></tr>
+              <tr><td class="mono">409</td><th>数据重复</th><td>业务码已定义，当前接口实现中暂未使用（保留）</td></tr>
+              <tr><td class="mono">500</td><th>服务器内部错误</th><td>未捕获异常兜底，<code>respMsg</code> 为异常信息</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="callout callout--warn">
+          <div class="callout-title">HTTP 状态与 respCode 是两回事</div>
+          <p>
+            绝大多数接口即使业务失败（<code>respCode</code> 为 400 / 404 / 408 / 500）也以
+            <strong>HTTP 200</strong> 返回，业务成败以 <code>respCode</code> 为准；
+            仅当路由不存在、服务端不可达或请求体无法反序列化时才出现 HTTP 4xx / 5xx / 502。
+          </p>
+        </div>
+      </section>
+
+      <!-- ========== 3. 一键连通性测试 ========== -->
+      <section class="section" id="test">
+        <div class="section-head">
+          <span class="section-no">03</span>
+          <h2 class="section-title">一键连通性测试</h2>
+        </div>
+        <p class="section-lead">
+          点击下方按钮，将<strong>依次（串行）调用全部 44 个接口</strong>（POST 携带请求用例 JSON，
+          Content-Type <code>application/json</code>，GET 无请求体），每行结果展示
+          HTTP 状态、respCode、respMsg 与耗时（毫秒）。整体汇总「成功 / 失败 / 共 44」。
+        </p>
+
+        <div class="test-panel">
+          <div class="test-panel-head">
+            <button class="btn-test" id="btnTestAll" type="button">▶ 一键测试全部接口</button>
+          </div>
+          <div class="summary" id="summary">
+            成功 <b class="ok-num" id="okNum">0</b> / 失败 <b class="bad-num" id="failNum">0</b> / 共 <b id="totalNum">44</b>
+            <span class="state" id="testState">（未开始，也可逐行点「测试」）</span>
+            <span class="hint">成功 = HTTP 200 且 respCode = 200；设备未注册（404）与应答超时（408）属业务性结果，接口本身已连通。</span>
+          </div>
+        </div>
+
+        <div class="callout callout--info">
+          <div class="callout-title">请求地址与超时</div>
+          <p>
+            请求地址 = <code>apiPrefix + 路由</code>，其中 <code>apiPrefix</code> 默认
+            <code>/open/api</code>；若曾在控制台「接口设置」保存过前缀（localStorage 键
+            <code>gb_api_prefix_v1</code>，适配反向代理场景），本页自动沿用。单个请求超时上限
+            <strong>30 秒</strong>（服务端设备异步查询本身最多等 10~25 秒）。
+          </p>
+        </div>
+
+        <div class="callout callout--danger">
+          <div class="callout-title">注意：一键测试会真实调用接口，含写操作</div>
+          <p>
+            表内标 <span class="warn-tag">写操作</span> 的接口（<code>media-server/save</code>、
+            <code>platform-config/save</code> 等）会被真实调用并产生副作用（新增 / 改写
+            <code>Config/mediaServers.json</code>、<code>Config/gb28181.xml</code>，均带备份）；
+            <code>device/reboot</code>、<code>device/config-set</code>、云台类接口在设备在线时会真实下发指令。
+            请在<strong>测试环境</strong>执行一键测试，生产环境建议只对只读接口逐行点测。
+          </p>
+        </div>
+      </section>
+
+      <!-- ========== 4. 接口清单 ========== -->
+      <section class="section" id="list">
+        <div class="section-head">
+          <span class="section-no">04</span>
+          <h2 class="section-title">接口清单（44 个）</h2>
+        </div>
+        <p class="section-lead">
+          共 <strong>8 组 44 个接口</strong>，按服务分组，路径规律为 <code>open/api/{组}/{动作}</code>。
+          路由与请求字段均提取自 <code>GB28181.Server/OpenApi/Controllers/</code> 下各 Controller 的
+          路由特性与请求 DTO；请求用例中的设备编码统一为 <code>34020000001320000001</code>。
+        </p>
+
+        <div class="table-wrap">
+          <table class="data">
+            <thead>
+              <tr>
+                <th>接口（方法 + 路由）</th>
+                <th>说明</th>
+                <th>请求参数说明</th>
+                <th>请求用例（JSON）</th>
+                <th>测试 / 结果</th>
+              </tr>
+            </thead>
+            <tbody id="apiTbody"></tbody>
+          </table>
+        </div>
+
+        <div class="callout callout--info">
+          <div class="callout-title">「拉取式」接口</div>
+          <p>
+            报警（<code>event/alarm-notify</code>）、语音广播通知（<code>event/voice-broadcast-notify</code>）、
+            移动位置（<code>event/mobile-position-notify</code>）、目录变更（<code>catalog/notify</code>）
+            是设备异步上报后的<strong>队列拉取</strong>接口：先订阅 → 设备上报 → 再拉取，
+            队列为空时返回空数据（<code>hasAlarm:false</code> / <code>hasItem:false</code> / <code>data:null</code>）。
+          </p>
+        </div>
+      </section>
+
+      <!-- ========== 5. 注意事项 ========== -->
+      <section class="section" id="notes">
+        <div class="section-head">
+          <span class="section-no">05</span>
+          <h2 class="section-title">注意事项</h2>
+        </div>
+
+        <div class="callout callout--warn">
+          <div class="callout-title">当前没有鉴权</div>
+          <p>
+            <code>/open/api</code> 与 <code>/open/v1</code>、Swagger 一样，服务端 <code>Authentication</code>
+            默认关闭，可<strong>匿名访问</strong>。不要直接暴露到公网，只在受控内网或经反向代理 + 访问控制的前提下使用。
+          </p>
+        </div>
+
+        <div class="callout callout--info">
+          <div class="callout-title">字段命名与枚举</div>
+          <p>
+            <code>/open/api</code> 请求字段统一为 <strong>camelCase</strong>（如 <code>gbid</code>、
+            <code>deviceid</code>、<code>sessionid</code>、<code>businessType</code>），
+            枚举类字段传数字（如 <code>transProto</code>：0=TCP / 1=UDP；
+            <code>businessType</code>：0=实时 / 1=回放 / 2=下载；
+            <code>playbackType</code>：0=暂停 / 1=继续 / 2=定位 / 3=倍速）。时间字段
+            （<code>beginTime</code> / <code>endTime</code> / <code>startTime</code>）既接受
+            Unix 秒也接受日期时间字符串。
+          </p>
+        </div>
+
+        <div class="card-grid">
+          <div class="card card--focus">
+            <h3 class="card-title">接口接入说明</h3>
+            <p class="card-text">
+              <code>/open/v1</code> 转码接口的调用约定、快速开始与错误码。<a href="api.html">打开接口接入说明</a>
+            </p>
+          </div>
+          <div class="card">
+            <h3 class="card-title">使用手册</h3>
+            <p class="card-text">
+              部署启动、控制台使用与排障。<a href="manual.html">打开使用手册</a>
+            </p>
+          </div>
+          <div class="card">
+            <h3 class="card-title">新手上手指南</h3>
+            <p class="card-text">
+              第一次接入：选设备、部署、流媒体选型到出图。<a href="quickstart.html">打开新手上手指南</a>
+            </p>
+          </div>
+          <div class="card">
+            <h3 class="card-title">系统说明</h3>
+            <p class="card-text">
+              架构、实现范围与已知问题。<a href="index.html">打开系统说明</a>
+            </p>
+          </div>
+        </div>
+      </section>
+
+    </div>
+  </main>
+</div>
+
+<footer class="footer">
+  <div class="footer-inner">
+    <span>GB28181 视频监控平台 · 接口文档 · 一键连通性测试</span>
+    <span>v2.0.0（2026-11-03）　·　配套：<a href="api.html">接口接入说明</a>　·　<a href="manual.html">使用手册</a></span>
+    <span>开源地址：<a href="https://gitee.com/GB28181/GB28181.Solution" target="_blank" rel="noopener">gitee.com/GB28181/GB28181.Solution</a></span>
+  </div>
+</footer>
+
+<script src="assets/js/app.js"></script>
+<script>
+(function () {
+  'use strict';
+
+  /* ======================================================================
+   * 接口清单（从 GB28181.Server/OpenApi/Controllers/ 下 8 个 Controller 提取）
+   *   suffix : 路由后缀，请求地址 = apiPrefix + '/' + suffix（默认 apiPrefix = /open/api）
+   *   body   : POST 请求用例（camelCase，与请求 DTO 对应）；GET 为 null
+   * ====================================================================== */
+  var API_LIST = [
+    /* ---------- 视频会话（VideoController · open/api/video） ---------- */
+    { group: '视频会话', method: 'POST', suffix: 'video/live', name: '实时点播',
+      desc: '向设备下发 INVITE 并协商媒体通道，返回媒体接收 ip/port 与 sessionid；同一通道已有存活会话时直接复用。',
+      params: 'gbid*（设备编码）、ipaddr（流媒体收流地址）、port（收流端口）、transProto（0=TCP/1=UDP）',
+      body: { gbid: '34020000001320000001', ipaddr: '192.168.197.31', port: 9010, transProto: 1 } },
+    { group: '视频会话', method: 'POST', suffix: 'video/playback', name: '录像回放',
+      desc: '按时间段向设备下发回放 INVITE，返回媒体接收地址与会话信息。',
+      params: 'gbid*、ipaddr、port、beginTime*（Unix 秒或日期字符串）、endTime*、transProto',
+      body: { gbid: '34020000001320000001', ipaddr: '192.168.197.31', port: 9010, beginTime: '1700000000', endTime: '1700003600', transProto: 1 } },
+    { group: '视频会话', method: 'POST', suffix: 'video/download', name: '录像下载',
+      desc: '按时间段向设备下发下载 INVITE，媒体流由流媒体服务器接收落盘。',
+      params: 'gbid*、ipaddr、port、beginTime*、endTime*、transProto',
+      body: { gbid: '34020000001320000001', ipaddr: '192.168.197.31', port: 9010, beginTime: '1700000000', endTime: '1700003600', transProto: 1 } },
+    { group: '视频会话', method: 'POST', suffix: 'video/stop', name: '停止会话',
+      desc: '按业务类型终止会话（businessType：0=实时、1=回放、2=下载）。',
+      params: 'gbid*、sessionid*、businessType（默认 0=实时）',
+      body: { gbid: '34020000001320000001', sessionid: 'test-session', businessType: 0 } },
+    { group: '视频会话', method: 'POST', suffix: 'video/playback-control', name: '回放控制',
+      desc: '回放暂停/继续/定位/倍速（playbackType：0=暂停、1=继续、2=定位、3=倍速）。',
+      params: 'gbid*、sessionid*、playbackType、scale（倍速值）、startTime（定位目标时间）',
+      body: { gbid: '34020000001320000001', sessionid: 'test-session', playbackType: 3, scale: 2, startTime: 1700000000 } },
+    { group: '视频会话', method: 'POST', suffix: 'video/keepalive', name: '会话保活',
+      desc: '刷新指定会话在保活列表中的心跳时间，避免会话被判定超时。',
+      params: 'gbid*、sessionid*',
+      body: { gbid: '34020000001320000001', sessionid: 'test-session' } },
+
+    /* ---------- 云台控制（PtzController · open/api/ptz） ---------- */
+    { group: '云台控制', method: 'POST', suffix: 'ptz/direct', name: '方向/变倍控制',
+      desc: 'xyz 分量控制：y=+4 上、y=-4 下、x=+4 左、x=-4 右、z=+4 放大、z=-4 缩小，其余组合按停止。',
+      params: 'deviceid*、speed（速度，默认 3）、xyz{x,y,z}*',
+      body: { deviceid: '34020000001320000001', speed: 3, xyz: { x: 0, y: 4, z: 0 } } },
+    { group: '云台控制', method: 'POST', suffix: 'ptz/command', name: '云台命令',
+      desc: '字符串命令：方向/变倍/聚焦/光圈/预置位设置·调用·删除/停止；大小写不敏感、可省略 Ptz 前缀（如 PtzUp/Up）。',
+      params: 'deviceid*、command*（如 PtzUp/ZoomIn/SetPreset）、speed、preset（预置位编号，预置位类命令必填）',
+      body: { deviceid: '34020000001320000001', command: 'PtzUp', speed: 3, preset: 0 } },
+    { group: '云台控制', method: 'POST', suffix: 'ptz/preset-query', name: '预置位查询',
+      desc: '下发查询并等待设备异步上报（最多 10 秒），返回预置位列表。',
+      params: 'deviceid*',
+      body: { deviceid: '34020000001320000001' } },
+    { group: '云台控制', method: 'POST', suffix: 'ptz/home-position', name: '看守位开关',
+      desc: 'enabled=true 开启看守位，false 关闭。',
+      params: 'deviceid*、enabled*（true/false）',
+      body: { deviceid: '34020000001320000001', enabled: true } },
+    { group: '云台控制', method: 'POST', suffix: 'ptz/drag-zoom', name: '拉框缩放',
+      desc: '把画面上的矩形框（中心点 + 长宽）下发给设备；zoomIn=true 放大、false 缩小。',
+      params: 'deviceid*、zoomIn*、length、width、midPointX、midPointY、lengthX、lengthY',
+      body: { deviceid: '34020000001320000001', zoomIn: true, length: 100, width: 80, midPointX: 640, midPointY: 360, lengthX: 200, lengthY: 160 } },
+    { group: '云台控制', method: 'POST', suffix: 'ptz/key-frame', name: '关键帧请求',
+      desc: '请求设备立即产生一个关键帧（I 帧）。',
+      params: 'deviceid*',
+      body: { deviceid: '34020000001320000001' } },
+
+    /* ---------- 设备能力（DeviceController · open/api/device） ---------- */
+    { group: '设备能力', method: 'GET', suffix: 'device/devices', name: '已注册设备列表',
+      desc: 'SIP 层记录到的设备（REGISTER/心跳），内存态，重启后清空。GET 无请求体。',
+      params: '无',
+      body: null },
+    { group: '设备能力', method: 'POST', suffix: 'device/state', name: '设备状态查询',
+      desc: '下发查询并等待设备异步应答（最多 10 秒），返回在线/离线等状态。',
+      params: 'deviceid*',
+      body: { deviceid: '34020000001320000001' } },
+    { group: '设备能力', method: 'POST', suffix: 'device/info', name: '设备信息查询',
+      desc: '下发查询并等待设备异步上报（最多 10 秒），返回厂商/型号/固件等。',
+      params: 'deviceid*',
+      body: { deviceid: '34020000001320000001' } },
+    { group: '设备能力', method: 'POST', suffix: 'device/reboot', name: '设备重启',
+      desc: '下发重启指令（仅下发不等待结果）。',
+      params: 'deviceid*',
+      body: { deviceid: '34020000001320000001' } },
+    { group: '设备能力', method: 'POST', suffix: 'device/config-query', name: '设备配置查询',
+      desc: '下发配置查询（configType 留空默认 BasicParam），等待设备回传（最多 10 秒）。',
+      params: 'deviceid*、configType（可选，默认 BasicParam）',
+      body: { deviceid: '34020000001320000001', configType: 'BasicParam' } },
+    { group: '设备能力', method: 'POST', suffix: 'device/config-set', name: '设备配置下发',
+      desc: '下发基本参数配置（名称/注册有效期/心跳周期/心跳次数），仅下发不等待结果。',
+      params: 'deviceid*、devName、expiration、heartBeatInterval、heartBeatCount',
+      body: { deviceid: '34020000001320000001', devName: '测试摄像机', expiration: 3600, heartBeatInterval: 5000, heartBeatCount: 3 } },
+    { group: '设备能力', method: 'POST', suffix: 'device/guard-set', name: '布防',
+      desc: '让设备进入布防状态（报警上报生效）。',
+      params: 'deviceid*',
+      body: { deviceid: '34020000001320000001' } },
+    { group: '设备能力', method: 'POST', suffix: 'device/guard-reset', name: '撤防',
+      desc: '解除布防状态（停止报警上报）。',
+      params: 'deviceid*',
+      body: { deviceid: '34020000001320000001' } },
+    { group: '设备能力', method: 'POST', suffix: 'device/alarm-reset', name: '报警复位',
+      desc: '清除设备当前报警状态。',
+      params: 'deviceid*',
+      body: { deviceid: '34020000001320000001' } },
+    { group: '设备能力', method: 'POST', suffix: 'device/comm-log', name: '设备通讯日志',
+      desc: '返回平台与该设备最近的 SIP 收发记录（新的在前）。',
+      params: 'deviceid*、limit（可选，默认 100，上限 300）',
+      body: { deviceid: '34020000001320000001', limit: 100 } },
+
+    /* ---------- 事件/报警（EventController · open/api/event） ---------- */
+    { group: '事件/报警', method: 'POST', suffix: 'event/alarm-subscribe', name: '报警订阅',
+      desc: '向设备下发报警订阅（SIP SUBSCRIBE，Event=presence）。',
+      params: 'deviceid*',
+      body: { deviceid: '34020000001320000001' } },
+    { group: '事件/报警', method: 'POST', suffix: 'event/event-subscribe', name: '事件订阅',
+      desc: '向设备下发事件订阅（SIP SUBSCRIBE）。',
+      params: 'deviceid*',
+      body: { deviceid: '34020000001320000001' } },
+    { group: '事件/报警', method: 'POST', suffix: 'event/alarm-notify', name: '拉取报警上报',
+      desc: '从服务端内存报警队列取一条；队列为空时 hasAlarm=false。无请求体（可传空 {}）。',
+      params: '无',
+      body: {} },
+    { group: '事件/报警', method: 'POST', suffix: 'event/voice-broadcast-notify', name: '拉取语音广播通知',
+      desc: '从内存语音广播队列取一条。无请求体。',
+      params: '无',
+      body: {} },
+    { group: '事件/报警', method: 'POST', suffix: 'event/mobile-position-subscribe', name: '移动位置订阅',
+      desc: '订阅移动位置上报（interval 秒）；isStop=true 且 interval=0 表示取消订阅。',
+      params: 'deviceid*、interval（上报周期秒）、isStop（true/false）',
+      body: { deviceid: '34020000001320000001', interval: 30, isStop: false } },
+    { group: '事件/报警', method: 'POST', suffix: 'event/mobile-position-notify', name: '拉取移动位置上报',
+      desc: '从内存移动位置队列取一条。无请求体。',
+      params: '无',
+      body: {} },
+    { group: '事件/报警', method: 'POST', suffix: 'event/audio-publish-notify', name: '语音广播下发',
+      desc: '向设备下发语音广播通知信令（CmdType=Broadcast）。',
+      params: 'deviceid*',
+      body: { deviceid: '34020000001320000001' } },
+
+    /* ---------- 设备目录（CatalogController · open/api/catalog + open/api/channels） ---------- */
+    { group: '设备目录', method: 'POST', suffix: 'catalog/query', name: '目录查询',
+      desc: '发起 Catalog 查询并等待设备异步上报目录（最多 10 秒）。',
+      params: 'deviceid*',
+      body: { deviceid: '34020000001320000001' } },
+    { group: '设备目录', method: 'POST', suffix: 'catalog/subscribe', name: '目录订阅',
+      desc: '订阅设备目录，设备变更后推送到通知队列。',
+      params: 'deviceid*',
+      body: { deviceid: '34020000001320000001' } },
+    { group: '设备目录', method: 'POST', suffix: 'catalog/notify', name: '拉取目录变更通知',
+      desc: '从通知队列取一条目录变更项；队列为空返回空数据（data:null）。无请求体。',
+      params: '无',
+      body: {} },
+    { group: '设备目录', method: 'GET', suffix: 'channels', name: '通道列表',
+      desc: '直接查询已落库的 gb_channel 表（不向设备发 SIP 指令），可带 deviceid 过滤。GET 无请求体。',
+      params: '无（可选 Query 参数 deviceid）',
+      body: null },
+
+    /* ---------- 流媒体服务器（MediaServerController · open/api/media-server + open/api/streams） ---------- */
+    { group: '流媒体服务器', method: 'GET', suffix: 'media-server/servers', name: '服务器清单',
+      desc: '列出全部流媒体服务器（不发起网络探测），并标出「当前使用」的一台。GET 无请求体。',
+      params: '无',
+      body: null },
+    { group: '流媒体服务器', method: 'GET', suffix: 'media-server/active', name: '当前使用服务器',
+      desc: '取当前使用的流媒体服务器（ActiveId 指向的项不存在时退化为清单第一台）。GET 无请求体。',
+      params: '无',
+      body: null },
+    { group: '流媒体服务器', method: 'POST', suffix: 'media-server/probe', name: '探测单台',
+      desc: '探测单台服务器（在线/版本/流数/客户端数/耗时）。',
+      params: 'id*（服务器 Id，默认配置含 builtin-local / zlm-local）',
+      body: { id: 'builtin-local' } },
+    { group: '流媒体服务器', method: 'POST', suffix: 'media-server/probe-all', name: '探测全部',
+      desc: '并发探测全部服务器（最多等 12 秒，未完成项标记「探测超时」）。无请求体。',
+      params: '无',
+      body: {} },
+    { group: '流媒体服务器', method: 'POST', suffix: 'media-server/save', name: '新增/保存服务器',
+      desc: 'id 为空视为新增（自动生成 ms-xxxxxxxx）；写操作，测试会新增/改写 Config/mediaServers.json（有备份）。',
+      params: 'id（可选）、name*、type（zlm/srs/builtin/custom）、apiBase*、secret、mediaIp、rtpPort、playBase、app、remark',
+      body: { id: 'ms-test-conn', name: '连通性测试（勿用）', type: 'zlm', apiBase: 'http://192.168.197.31:8037', secret: '', mediaIp: '192.168.197.31', rtpPort: 9010, playBase: 'http://192.168.197.31:8037', app: 'rtp' } },
+    { group: '流媒体服务器', method: 'POST', suffix: 'media-server/delete', name: '删除服务器',
+      desc: '删除指定服务器；删除「当前使用」时自动改指向清单第一台。测试传不存在的 id，无副作用。',
+      params: 'id*（测试可用不存在的值）',
+      body: { id: 'test-nonexist' } },
+    { group: '流媒体服务器', method: 'POST', suffix: 'media-server/set-active', name: '切换当前服务器',
+      desc: '指定「当前使用」的服务器（影响后续点播收流，切换会清空复用会话）。测试传不存在的 id，避免误切换。',
+      params: 'id*（测试可用不存在的值）',
+      body: { id: 'test-nonexist' } },
+    { group: '流媒体服务器', method: 'GET', suffix: 'streams', name: '流列表',
+      desc: '列出当前流媒体服务器上的媒体流（仅 ZLMediaKit / 内置流媒体支持）。GET 无请求体。',
+      params: '无',
+      body: null },
+
+    /* ---------- 录像检索（RecordController · open/api/record） ---------- */
+    { group: '录像检索', method: 'POST', suffix: 'record/query', name: '录像文件查询',
+      desc: '按设备与时间段检索设备侧录像文件列表（设备异步上报，最多等 10 秒）。',
+      params: 'deviceid*、startTime*、endTime*（Unix 秒或日期字符串）、type（可选，留空表示全部）',
+      body: { deviceid: '34020000001320000001', startTime: '1700000000', endTime: '1700003600', type: '' } },
+
+    /* ---------- 平台接入配置（PlatformConfigController · open/api/platform-config） ---------- */
+    { group: '平台接入配置', method: 'GET', suffix: 'platform-config', name: '读取平台配置',
+      desc: '读取服务端 Config/gb28181.xml 的平台 SIP 接入配置（本地端口/心跳/鉴权等）。GET 无请求体。',
+      params: '无',
+      body: null },
+    { group: '平台接入配置', method: 'POST', suffix: 'platform-config/save', name: '保存平台配置',
+      desc: '校验后写回 Config/gb28181.xml（写前自动备份），保存后需重启服务端生效；写操作。',
+      params: 'localId*（平台编码，20 位数字）、localIp*、localPort*、remotePort、authentication、sipUsername、sipPassword、msgProtocol、streamProtocol、msgEncode、keepaliveInterval*、keepaliveNumber*、mediaIp、mediaPort',
+      body: { localId: '34020000002000000001', localIp: '192.168.197.31', localPort: 5061, remotePort: 5060, authentication: false, sipUsername: '34020000002000000001', sipPassword: '', msgProtocol: 'UDP', streamProtocol: 'UDP', msgEncode: 'GB2312', keepaliveInterval: 5000, keepaliveNumber: 3, mediaIp: '192.168.197.31', mediaPort: 9010 } }
+  ];
+
+  /* 标「写操作」的路由（测试前提示，避免误操作） */
+  var WRITE_ROUTES = {
+    'device/reboot': true, 'device/config-set': true,
+    'media-server/save': true, 'media-server/delete': true, 'media-server/set-active': true,
+    'platform-config/save': true
+  };
+
+  /* ======================================================================
+   * apiPrefix：默认 /open/api；沿用控制台「接口设置」的 localStorage 覆盖逻辑
+   *（键 gb_api_prefix_v1，反向代理场景下会与 /open/v1 一起生效）
+   * ====================================================================== */
+  function apiPrefix() {
+    var v = null;
+    try { v = localStorage.getItem('gb_api_prefix_v1'); } catch (e) { }
+    return (v || '/open/api').replace(/\/+$/, '');
+  }
+
+  function esc(s) {
+    return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+
+  /* 服务分组 → 对应 Controller（仅用于表格分组行展示） */
+  var GROUP_CONTROLLER = {
+    '视频会话': 'VideoController · open/api/video',
+    '云台控制': 'PtzController · open/api/ptz',
+    '设备能力': 'DeviceController · open/api/device',
+    '事件/报警': 'EventController · open/api/event',
+    '设备目录': 'CatalogController · open/api/catalog + /open/api/channels',
+    '流媒体服务器': 'MediaServerController · open/api/media-server + /open/api/streams',
+    '录像检索': 'RecordController · open/api/record',
+    '平台接入配置': 'PlatformConfigController · open/api/platform-config'
+  };
+
+  /* ====================================================================== 渲染表格 */
+  var ROWS = [];
+
+  function bodyHtml(item) {
+    if (item.method === 'GET') {
+      return '<span class="no-body">— GET 无请求体</span>';
+    }
+    if (item.body && Object.keys(item.body).length) {
+      return '<pre class="req-json">' + esc(JSON.stringify(item.body, null, 2)) + '</pre>';
+    }
+    return '<span class="no-body">{}（无请求参数）</span>';
+  }
+
+  function renderTable() {
+    var tb = document.getElementById('apiTbody');
+    var html = '';
+    var lastGroup = null;
+
+    API_LIST.forEach(function (it, i) {
+      if (it.group !== lastGroup) {
+        html += '<tr class="gp-row"><td class="gp-cell" colspan="5">' + esc(it.group) +
+          '　（' + esc(GROUP_CONTROLLER[it.group] || '') + '）</td></tr>';
+        lastGroup = it.group;
+      }
+      var route = 'open/api/' + it.suffix;
+      var warnTag = WRITE_ROUTES[it.suffix] ? '<span class="warn-tag">写操作</span>' : '';
+      html +=
+        '<tr>' +
+          '<td><span class="method-tag ' + (it.method === 'GET' ? 'get' : 'post') + '">' + it.method + '</span><br>' +
+            '<span class="route">' + esc(route) + '</span></td>' +
+          '<td><div class="api-name">' + esc(it.name) + warnTag + '</div>' +
+            '<div class="api-desc">' + esc(it.desc) + '</div></td>' +
+          '<td><span class="api-desc">' + esc(it.params) + '</span></td>' +
+          '<td>' + bodyHtml(it) + '</td>' +
+          '<td>' +
+            '<button class="btn-test btn-test--sm" type="button" data-idx="' + i + '">测试</button>' +
+            '<div class="res" id="res-' + i + '"><span class="l1">未测试</span></div>' +
+          '</td>' +
+        '</tr>';
+    });
+
+    tb.innerHTML = html;
+
+    var buttons = tb.querySelectorAll('button[data-idx]');
+    buttons.forEach(function (btn) {
+      var idx = parseInt(btn.getAttribute('data-idx'), 10);
+      ROWS[idx] = { btn: btn, res: document.getElementById('res-' + idx), last: null };
+      btn.addEventListener('click', function () {
+        if (running) { return; }
+        runOne(idx).then(function (r) {
+          ROWS[idx].last = r;
+          recount();
+        });
+      });
+    });
+
+    document.getElementById('totalNum').textContent = API_LIST.length;
+  }
+
+  /* ====================================================================== 测试执行 */
+  var running = false;
+  var TIMEOUT_MS = 30000;
+
+  function setAllButtonsDisabled(disabled) {
+    ROWS.forEach(function (row) {
+      if (row) { row.btn.disabled = disabled; }
+    });
+  }
+
+  function updateSummary(ok, fail, stateText) {
+    document.getElementById('okNum').textContent = ok;
+    document.getElementById('failNum').textContent = fail;
+    document.getElementById('testState').textContent = stateText;
+  }
+
+  function recount() {
+    var ok = 0, fail = 0;
+    ROWS.forEach(function (row) {
+      if (row && row.last) {
+        if (row.last.ok) { ok++; } else { fail++; }
+      }
+    });
+    updateSummary(ok, fail, '（已逐行测试 ' + (ok + fail) + ' 个）');
+  }
+
+  function runOne(i) {
+    var it = API_LIST[i];
+    var row = ROWS[i];
+    var url = apiPrefix() + '/' + it.suffix;
+
+    row.btn.disabled = true;
+    row.btn.textContent = '测试中…';
+    row.res.className = 'res';
+    row.res.innerHTML = '<span class="l1">请求中…</span>';
+
+    var started = performance.now();
+    var controller = new AbortController();
+    var timer = setTimeout(function () { controller.abort(); }, TIMEOUT_MS);
+
+    var opts = {
+      method: it.method,
+      headers: { 'Content-Type': 'application/json' },
+      signal: controller.signal
+    };
+    if (it.method === 'POST') {
+      opts.body = it.body && Object.keys(it.body).length ? JSON.stringify(it.body) : '{}';
+    }
+
+    return fetch(url, opts)
+      .then(function (resp) {
+        return resp.text().then(function (text) {
+          var json = null;
+          try { json = JSON.parse(text); } catch (e) { }
+          var code = json && json.respCode ? json.respCode : '-';
+          var msg = json && json.respMsg ? json.respMsg : (text ? text.slice(0, 200) : '');
+          return {
+            http: resp.status,
+            code: code,
+            msg: msg,
+            ms: Math.round(performance.now() - started),
+            ok: resp.status === 200 && code === '200'
+          };
+        });
+      })
+      .catch(function (e) {
+        var aborted = e && (e.name === 'AbortError');
+        return {
+          http: 0,
+          code: '-',
+          msg: aborted ? '请求超时（' + (TIMEOUT_MS / 1000) + 's）' : ('请求失败：' + (e && e.message ? e.message : e)),
+          ms: Math.round(performance.now() - started),
+          ok: false
+        };
+      })
+      .finally(function () {
+        clearTimeout(timer);
+        row.btn.textContent = '测试';
+        /* 整轮测试进行中时保持禁用，由 runAll 结束时统一恢复 */
+        if (!running) { row.btn.disabled = false; }
+      })
+      .then(function (r) {
+        row.res.className = 'res ' + (r.ok ? 'ok' : 'bad');
+        row.res.innerHTML =
+          '<span class="l1">HTTP ' + r.http + ' · respCode ' + r.code + ' · ' + r.ms + 'ms</span>' +
+          (r.msg ? '<span class="msg" title="' + esc(r.msg) + '">' + esc(r.msg) + '</span>' : '');
+        return r;
+      });
+  }
+
+  function runAll() {
+    if (running) { return; }
+    running = true;
+
+    var btnAll = document.getElementById('btnTestAll');
+    btnAll.disabled = true;
+    btnAll.textContent = '测试中…';
+    setAllButtonsDisabled(true);
+
+    var ok = 0, fail = 0;
+    updateSummary(ok, fail, '（开始测试…）');
+
+    var chain = Promise.resolve();
+    API_LIST.forEach(function (_, i) {
+      chain = chain.then(function () {
+        updateSummary(ok, fail, '（测试中 ' + (i + 1) + '/' + API_LIST.length + '…）');
+        return runOne(i);
+      }).then(function (r) {
+        ROWS[i].last = r;
+        if (r.ok) { ok++; } else { fail++; }
+      });
+    });
+
+    chain.then(function () {
+      updateSummary(ok, fail, '（完成）');
+    }).catch(function () {
+      updateSummary(ok, fail, '（中断）');
+    }).finally(function () {
+      running = false;
+      btnAll.disabled = false;
+      btnAll.textContent = '▶ 一键测试全部接口';
+      setAllButtonsDisabled(false);
+    });
+  }
+
+  /* ====================================================================== 初始化 */
+  document.addEventListener('DOMContentLoaded', function () {
+    renderTable();
+    document.getElementById('btnTestAll').addEventListener('click', runAll);
+    document.getElementById('testState').textContent = '（未开始，也可逐行点「测试」）';
+  });
+})();
+</script>
+</body>
+</html>

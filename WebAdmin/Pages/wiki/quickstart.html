@@ -451,7 +451,7 @@
           </div>
 
           <figcaption class="figure-cap">
-            图 2　点播时的两条通道：① 浏览器调用 <code>/v1/VideoSession/StartLive</code>；② 平台向设备发 SIP 邀约，把媒体接收地址写进 SDP；
+            图 2　点播时的两条通道：① 浏览器调用 <code>/open/v1/VideoSession/StartLive</code>；② 平台向设备发 SIP 邀约，把媒体接收地址写进 SDP；
             ③ 设备把 PS/RTP 流发到流媒体服务器；④ 流媒体服务器转出 WebRTC / FLV，浏览器播放。<strong>平台自身不接收视频流。</strong>
           </figcaption>
         </figure>
@@ -588,7 +588,7 @@
                 <tr>
                   <th>④ 媒体服务器收流与转发</th>
                   <td>点播期间查流媒体服务器流列表；必要时从服务器拉一路流验证</td>
-                  <td>ZLM 的 <code class="mono">getMediaList</code> / 日志；SRS 的 <code class="mono">/api/v1/streams/</code>；M7S 的 <code class="mono">/api/stream/list</code></td>
+                  <td>ZLM 的 <code class="mono">getMediaList</code> / 日志；SRS 的 <code class="mono">/api/open/v1/streams/</code>；M7S 的 <code class="mono">/api/stream/list</code></td>
                   <td>出现对应<strong>流名</strong>且编码为 H.264；转发场景下下游能看到 <code class="mono">rtmp_push</code> 来源</td>
                 </tr>
                 <tr>

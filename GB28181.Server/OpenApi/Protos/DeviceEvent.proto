@@ -1,6 +1,6 @@
 syntax = "proto3";
 
-import "Protos/google/api/annotations.proto";
+import "google/api/annotations.proto";
 
 option csharp_namespace = "GB28181.Service.Protos.DeviceEvent";
 
@@ -21,7 +21,7 @@ service DeviceEvent {
   // 报警订阅（让设备把报警上报到平台）
   rpc AlarmSubscribe (DeviceEventRequest) returns (DeviceEventOpReply) {
     option (google.api.http) = {
-      post: "/v1/DeviceEvent/AlarmSubscribe"
+      post: "/open/v1/DeviceEvent/AlarmSubscribe"
       body: "*"
     };
   }
@@ -33,7 +33,7 @@ service DeviceEvent {
   // 事件订阅（设备事件，如移动侦测、视频遮挡等）
   rpc EventSubscribe (DeviceEventRequest) returns (DeviceEventOpReply) {
     option (google.api.http) = {
-      post: "/v1/DeviceEvent/EventSubscribe"
+      post: "/open/v1/DeviceEvent/EventSubscribe"
       body: "*"
     };
   }
@@ -45,7 +45,7 @@ service DeviceEvent {
   // 拉取一条报警上报（队列式：无待处理报警时 has_alarm=false）
   rpc AlarmNotify (AlarmNotifyRequest) returns (AlarmNotifyReply) {
     option (google.api.http) = {
-      post: "/v1/DeviceEvent/AlarmNotify"
+      post: "/open/v1/DeviceEvent/AlarmNotify"
       body: "*"
     };
   }
@@ -57,7 +57,7 @@ service DeviceEvent {
   // 拉取一条语音广播通知（队列式）
   rpc VoiceBroadcastNotify (VoiceBroadcastNotifyRequest) returns (VoiceBroadcastNotifyReply) {
     option (google.api.http) = {
-      post: "/v1/DeviceEvent/VoiceBroadcastNotify"
+      post: "/open/v1/DeviceEvent/VoiceBroadcastNotify"
       body: "*"
     };
   }
@@ -69,7 +69,7 @@ service DeviceEvent {
   // 移动设备位置数据订阅 / 取消订阅
   rpc MobilePositionSubscribe (MobilePositionRequest) returns (DeviceEventOpReply) {
     option (google.api.http) = {
-      post: "/v1/DeviceEvent/MobilePositionSubscribe"
+      post: "/open/v1/DeviceEvent/MobilePositionSubscribe"
       body: "*"
     };
   }
@@ -81,7 +81,7 @@ service DeviceEvent {
   // 拉取一条移动位置上报（队列式，设备按订阅周期上报）
   rpc MobilePositionNotify (MobilePositionNotifyRequest) returns (MobilePositionNotifyReply) {
     option (google.api.http) = {
-      post: "/v1/DeviceEvent/MobilePositionNotify"
+      post: "/open/v1/DeviceEvent/MobilePositionNotify"
       body: "*"
     };
   }
@@ -93,7 +93,7 @@ service DeviceEvent {
   // 语音广播通知下发（平台通知设备做语音输出；真正的音频采集/传输在设备与流媒体侧）
   rpc AudioPublishNotify (DeviceEventRequest) returns (DeviceEventOpReply) {
     option (google.api.http) = {
-      post: "/v1/DeviceEvent/AudioPublishNotify"
+      post: "/open/v1/DeviceEvent/AudioPublishNotify"
       body: "*"
     };
   }

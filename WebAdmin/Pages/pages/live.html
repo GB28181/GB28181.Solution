@@ -489,7 +489,7 @@
          * 设备把 PS/RTP 流发到媒体服务器，这里用浏览器原生 WebRTC 播放，不依赖播放器库。
          *  zlm / builtin / custom：POST 裸 SDP 到 /index/api/webrtc?app=&stream=&type=play
          *                          返回 JSON {"code":0,"id":"...","sdp":"v=0..."}
-         *  srs：POST 裸 SDP 到 /rtc/v1/whep/?app=&stream=，返回裸 SDP
+         *  srs：POST 裸 SDP 到 /rtc/open/v1/whep/?app=&stream=，返回裸 SDP
          *  m7s：POST 裸 SDP 到 /webrtc/play?app=&stream=，返回裸 SDP
          *
          * 注意两个坑（实测踩到）：
@@ -547,7 +547,7 @@
             var name = encodeURIComponent(stream);
             var url;
             if (p.type === 'srs') {
-                url = p.apiBase + '/rtc/v1/whep/?app=' + app + '&stream=' + name;
+                url = p.apiBase + '/rtc/open/v1/whep/?app=' + app + '&stream=' + name;
             } else if (p.type === 'm7s') {
                 url = p.apiBase + '/webrtc/play?app=' + app + '&stream=' + name;
             } else {
@@ -822,7 +822,7 @@
             } else if (type === 'srs') {
                 urls.push({ k: 'HTTP-FLV', v: playBase + '/' + app + '/' + name + '.flv' });
                 urls.push({ k: 'HLS', v: playBase + '/' + app + '/' + name + '.m3u8' });
-                urls.push({ k: 'WebRTC(WHEP)', v: apiBase + '/rtc/v1/whep/?app=' + app + '&stream=' + name });
+                urls.push({ k: 'WebRTC(WHEP)', v: apiBase + '/rtc/open/v1/whep/?app=' + app + '&stream=' + name });
             } else if (type === 'm7s') {
                 urls.push({ k: 'HTTP-FLV', v: playBase + '/flv/' + app + '/' + name + '.flv' });
                 urls.push({ k: 'HLS', v: playBase + '/hls/' + app + '/' + name + '.m3u8' });

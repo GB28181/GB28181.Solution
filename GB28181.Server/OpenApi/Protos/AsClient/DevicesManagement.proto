@@ -1,5 +1,5 @@
 syntax = "proto3";
-import "Protos/google/api/annotations.proto";
+import "google/api/annotations.proto";
 option csharp_namespace = "GB28181.Service.Protos.AsClient.DeviceManagement";
 
 package devices;
@@ -9,84 +9,84 @@ service DevicesManager {
 // AddDevice
     rpc AddDevice(AddDeviceRequest) returns (AddDeviceResponse) {
     option (google.api.http) = {
-      post: "/v1/DevicesManager/AddDevice"
+      post: "/open/v1/DevicesManager/AddDevice"
       body: "*"
     };
   }
   //DeleteDevice
 	rpc DeleteDevice(DeleteDeviceRequest) returns (DeleteDeviceResponse) {
     option (google.api.http) = {
-      post: "/v1/DevicesManager/DeleteDevice"
+      post: "/open/v1/DevicesManager/DeleteDevice"
       body: "*"
     };
   }
   //UpdateDevice
 	rpc UpdateDevice(UpdateDeviceRequest) returns (UpdateDeviceResponse) {
     option (google.api.http) = {
-      post: "/v1/DevicesManager/UpdateDevice"
+      post: "/open/v1/DevicesManager/UpdateDevice"
       body: "*"
     };
   }
   //QueryDevice
     rpc QueryDevice(QueryRequest) returns (QueryDeviceResponse) {
     option (google.api.http) = {
-      post: "/v1/DevicesManager/QueryDevice"
+      post: "/open/v1/DevicesManager/QueryDevice"
       body: "*"
     };
   }
   //QueryDeviceById
     rpc QueryDeviceById(QueryDeviceRequest) returns (QueryDeviceResponse){
     option (google.api.http) = {
-      post: "/v1/DevicesManager/QueryDeviceById"
+      post: "/open/v1/DevicesManager/QueryDeviceById"
       body: "*"
     };
   }
   //CheckDuplicate
     rpc CheckDuplicate(CheckDupRequest) returns (CheckDupResponse){
     option (google.api.http) = {
-      post: "/v1/DevicesManager/CheckDuplicate"
+      post: "/open/v1/DevicesManager/CheckDuplicate"
       body: "*"
     };
   }
   //QueryChannelDevices
     rpc QueryChannelDevices(QueryChannelRequest) returns(QueryChannelResponse){
     option (google.api.http) = {
-      post: "/v1/DevicesManager/QueryChannelDevices"
+      post: "/open/v1/DevicesManager/QueryChannelDevices"
       body: "*"
     };
   }
   //QueryParentDeviceByChildID
     rpc QueryParentDeviceByChildID(QueryParentDeviceRequest) returns (QueryParentDeviceResponse){
     option (google.api.http) = {
-      post: "/v1/DevicesManager/QueryParentDeviceByChildID"
+      post: "/open/v1/DevicesManager/QueryParentDeviceByChildID"
       body: "*"
     };
   }
 
     rpc QueryDeviceProfile(QueryDeviceProfileRequest) returns (QueryDeviceProfileResponse){
     option (google.api.http) = {
-      post: "/v1/DevicesManager/AddDevice"
+      post: "/open/v1/DevicesManager/AddDevice"
       body: "*"
     };
   }
   //RefreshDeviceProfile
     rpc RefreshDeviceProfile(RefreshDeviceProfileRequest) returns(RefreshDeviceProfileResponse){
     option (google.api.http) = {
-      post: "/v1/DevicesManager/RefreshDeviceProfile"
+      post: "/open/v1/DevicesManager/RefreshDeviceProfile"
       body: "*"
     };
   }
   //SearchGlobalDevices
     rpc SearchGlobalDevices(SearchGlobalDevicesRequest) returns(SearchGlobalDevicesResponse){
     option (google.api.http) = {
-      post: "/v1/DevicesManager/SearchGlobalDevices"
+      post: "/open/v1/DevicesManager/SearchGlobalDevices"
       body: "*"
     };
   }
   //QueryGBDeviceByGBIDs
     rpc QueryGBDeviceByGBIDs(QueryGBDeviceByGBIDsRequest) returns(QueryGBDeviceByGBIDsResponse){
     option (google.api.http) = {
-      post: "/v1/DevicesManager/QueryGBDeviceByGBIDs"
+      post: "/open/v1/DevicesManager/QueryGBDeviceByGBIDs"
       body: "*"
     };
   }

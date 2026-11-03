@@ -1,6 +1,6 @@
 syntax = "proto3";
 
-import "Protos/google/api/annotations.proto";
+import "google/api/annotations.proto";
 
 option csharp_namespace = "GB28181.Service.Protos.DeviceCatalog";
 
@@ -15,7 +15,7 @@ service DeviceCatalog {
   // 返回：DeviceCatalogQueryReply —— Catalog 目录实例（含 DeviceList/SumNum/SN 等）；超时或异常时为 null。
   rpc DeviceCatalogQuery (DeviceCatalogQueryRequest) returns (DeviceCatalogQueryReply) {
     option (google.api.http) = {
-      post: "/v1/DeviceCatalog/DeviceCatalogQuery"
+      post: "/open/v1/DeviceCatalog/DeviceCatalogQuery"
       body: "*"
     };
   }
@@ -25,7 +25,7 @@ service DeviceCatalog {
   // 返回：DeviceCatalogSubscribeReply —— message 成功为 "OK"，失败为具体原因。
   rpc DeviceCatalogSubscribe (DeviceCatalogSubscribeRequest) returns (DeviceCatalogSubscribeReply) {
     option (google.api.http) = {
-      post: "/v1/DeviceCatalog/DeviceCatalogSubscribe"
+      post: "/open/v1/DeviceCatalog/DeviceCatalogSubscribe"
       body: "*"
     };
   }
@@ -35,7 +35,7 @@ service DeviceCatalog {
   // 返回：DeviceCatalogNotifyReply —— item 单个目录项；队列为空或异常时为 null。
   rpc DeviceCatalogNotify (DeviceCatalogNotifyRequest) returns (DeviceCatalogNotifyReply) {
     option (google.api.http) = {
-      post: "/v1/DeviceCatalog/DeviceCatalogNotify"
+      post: "/open/v1/DeviceCatalog/DeviceCatalogNotify"
       body: "*"
     };
   }
@@ -45,7 +45,7 @@ service DeviceCatalog {
   // 返回：GetChannelsReply —— 通道列表、总数、最近更新时间。
   rpc GetChannels (GetChannelsRequest) returns (GetChannelsReply) {
     option (google.api.http) = {
-      post: "/v1/DeviceCatalog/GetChannels"
+      post: "/open/v1/DeviceCatalog/GetChannels"
       body: "*"
     };
   }

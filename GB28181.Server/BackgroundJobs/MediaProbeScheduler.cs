@@ -2,6 +2,7 @@ using System;
 using System.Threading;
 using System.Threading.Tasks;
 using GB28181.Logger4Net;
+using GB28181.Server.OpenApi.Core;
 using GB28181.Service.Protos.MediaServer;
 using Microsoft.Extensions.Hosting;
 
@@ -31,7 +32,7 @@ namespace GB28181.Server.BackgroundJobs
             {
                 MediaProbeSchedule.EnsureCreated();
                 // 升级兼容：表里没有的服务器补一行默认计划（已存在的不覆盖）
-                foreach (var id in MediaServerImpl.GetServerIds())
+                foreach (var id in MediaServerStore.GetServerIds())
                 {
                     MediaProbeSchedule.EnsureRow(id, DefaultIntervalSeconds);
                 }
@@ -51,8 +52,8 @@ namespace GB28181.Server.BackgroundJobs
                     {
                         if (stoppingToken.IsCancellationRequested) break;
 
-                        // 探测是同步网络调用（HttpClient 超时 4 秒），放到线程池避免卡住调度循环
-                        var item = await Task.Run(() => MediaServerImpl.ProbeById(id), stoppingToken);
+                        // 探测本身是 async 网络调用（HttpClient 超时 4 秒）
+                        var item = await MediaServerStore.ProbeByIdAsync(id);
                         if (item == null)
                         {
                             // 配置已删除，计划行也清掉

@@ -65,6 +65,9 @@ namespace GB28181.Service
             //添加grpchttpapi的引用
             services.AddGrpcHttpApi();
 
+            // /open/api RESTful 接口（OpenApi/Controllers/*，统一 RespResult 返回体）
+            services.AddControllers();
+
 
             services.AddSingleton<ILog, Logger>()
                             .AddSingleton<ISipStorage, SipStorage>()
@@ -163,6 +166,8 @@ namespace GB28181.Service
                 endpoints.MapGrpcService<VideoOnDemandImpl>();
                 endpoints.MapGrpcService<SSMediaSessionImpl>();
                 //endpoints.MapGrpcService<DeviceManageImpl>(); // 没有加载
+                // /open/api RESTful 接口（OpenApi/Controllers/*）
+                endpoints.MapControllers();
                 // 监控后台接口：/admin/api/*，仅服务控制台页面
                 endpoints.MapWebAdminApi();
                 endpoints.MapGet("/", async context =>

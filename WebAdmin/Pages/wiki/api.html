@@ -66,7 +66,7 @@
           因此<strong>一个服务端口同时提供 gRPC、REST 与 Swagger</strong>，无需另起网关或反向代理。
         </p>
         <div class="hero-meta">
-          <span class="pill pill--brand">POST /v1/{Service}/{Method}</span>
+          <span class="pill pill--brand">POST /open/v1/{Service}/{Method}</span>
           <span class="pill">JSON 请求体</span>
           <span class="pill">8 组 41 个方法</span>
           <span class="pill">Swagger 在线试调</span>
@@ -92,7 +92,7 @@
             </thead>
             <tbody>
               <tr><th>Web 控制台</th><td class="mono">http://localhost:60501/</td><td>由 <code>GB28181.WebAdmin</code> 托管，等价于 <code>/main.html</code></td></tr>
-              <tr><th>REST 接口</th><td class="mono">http://localhost:60501/v1/{Service}/{Method}</td><td>控制台同源反代到服务端，本文档描述的调用入口</td></tr>
+              <tr><th>REST 接口</th><td class="mono">http://localhost:60501/open/v1/{Service}/{Method}</td><td>控制台同源反代到服务端，本文档描述的调用入口</td></tr>
               <tr><th>Swagger UI</th><td class="mono">http://localhost:60501/swagger</td><td>同源反代；也可直连服务端 <code>:82</code></td></tr>
               <tr><th>gRPC</th><td class="mono">http://localhost:82</td><td>服务端直连端口（<code>Http1AndHttp2</code>），proto 在 <code>Protos/</code></td></tr>
               <tr><th>SIP 信令</th><td class="mono">UDP 5061</td><td>设备注册 / 上报的目标端口，非 HTTP 接口</td></tr>
@@ -123,7 +123,7 @@
               <tr><th>项</th><th>约定</th></tr>
             </thead>
             <tbody>
-              <tr><th>方法与路径</th><td>统一 <code>POST {前缀}/{Service}/{Method}</code>，例如 <code>POST /v1/PtzControl/PtzCommand</code></td></tr>
+              <tr><th>方法与路径</th><td>统一 <code>POST {前缀}/{Service}/{Method}</code>，例如 <code>POST /open/v1/PtzControl/PtzCommand</code></td></tr>
               <tr><th>请求头</th><td><code>Content-Type: application/json; charset=utf-8</code></td></tr>
               <tr><th>请求体</th><td>proto 中对应的请求 message（转码配置为 <code>body: "*"</code>，整个 body 即该 message）</td></tr>
               <tr><th>字段命名</th><td>用 proto 原名（小写下划线），如 <code>gbid</code>、<code>trans_proto</code>、<code>begin_time</code>、<code>deviceid</code></td></tr>
@@ -156,7 +156,7 @@
 
         <div class="block">
           <h3 class="block-title">3.1 查询设备目录</h3>
-          <pre class="code"><code>curl -X POST http://localhost:60501/v1/DeviceCatalog/DeviceCatalogQuery \
+          <pre class="code"><code>curl -X POST http://localhost:60501/open/v1/DeviceCatalog/DeviceCatalogQuery \
   -H "Content-Type: application/json" \
   -d '{"deviceid":"34020000001320000001"}'</code></pre>
           <p>
@@ -167,7 +167,7 @@
 
         <div class="block">
           <h3 class="block-title">3.2 云台方向控制</h3>
-          <pre class="code"><code>curl -X POST http://localhost:60501/v1/PtzControl/PtzCommand \
+          <pre class="code"><code>curl -X POST http://localhost:60501/open/v1/PtzControl/PtzCommand \
   -H "Content-Type: application/json" \
   -d '{"deviceid":"34020000001320000001","command":"PtzUp","speed":3,"preset":0}'</code></pre>
           <p>
@@ -182,7 +182,7 @@
 
         <div class="block">
           <h3 class="block-title">3.3 实时点播</h3>
-          <pre class="code"><code>curl -X POST http://localhost:60501/v1/VideoSession/StartLive \
+          <pre class="code"><code>curl -X POST http://localhost:60501/open/v1/VideoSession/StartLive \
   -H "Content-Type: application/json" \
   -d '{"hdr":{},"trans_proto":1,"gbid":"34020000001320000001","ipaddr":"192.168.1.10","port":9000}'</code></pre>
           <p>
@@ -218,53 +218,53 @@
               <tr><th>服务</th><th>方法</th><th>REST 路径</th><th>说明</th></tr>
             </thead>
             <tbody>
-              <tr><th class="mono" rowspan="6">VideoSession</th><td class="mono">StartLive</td><td class="mono">/v1/VideoSession/StartLive</td><td>实时点播，返回媒体接收 ip / port</td></tr>
-              <tr><td class="mono">StartPlayback</td><td class="mono">/v1/VideoSession/StartPlayback</td><td>录像回放（带 <code>begin_time</code> / <code>end_time</code>）</td></tr>
-              <tr><td class="mono">StartDownload</td><td class="mono">/v1/VideoSession/StartDownload</td><td>录像下载（字段同回放，落盘由流媒体服务器完成）</td></tr>
-              <tr><td class="mono">Stop</td><td class="mono">/v1/VideoSession/Stop</td><td>停止，按 <code>business_type</code> 分派：0 实时 / 1 回放 / 2 下载</td></tr>
-              <tr><td class="mono">PlaybackControl</td><td class="mono">/v1/VideoSession/PlaybackControl</td><td>暂停 / 继续 / 跳转 / 倍速（下载倍速复用此接口）</td></tr>
-              <tr><td class="mono">KeepAlive</td><td class="mono">/v1/VideoSession/KeepAlive</td><td>会话心跳保活</td></tr>
+              <tr><th class="mono" rowspan="6">VideoSession</th><td class="mono">StartLive</td><td class="mono">/open/v1/VideoSession/StartLive</td><td>实时点播，返回媒体接收 ip / port</td></tr>
+              <tr><td class="mono">StartPlayback</td><td class="mono">/open/v1/VideoSession/StartPlayback</td><td>录像回放（带 <code>begin_time</code> / <code>end_time</code>）</td></tr>
+              <tr><td class="mono">StartDownload</td><td class="mono">/open/v1/VideoSession/StartDownload</td><td>录像下载（字段同回放，落盘由流媒体服务器完成）</td></tr>
+              <tr><td class="mono">Stop</td><td class="mono">/open/v1/VideoSession/Stop</td><td>停止，按 <code>business_type</code> 分派：0 实时 / 1 回放 / 2 下载</td></tr>
+              <tr><td class="mono">PlaybackControl</td><td class="mono">/open/v1/VideoSession/PlaybackControl</td><td>暂停 / 继续 / 跳转 / 倍速（下载倍速复用此接口）</td></tr>
+              <tr><td class="mono">KeepAlive</td><td class="mono">/open/v1/VideoSession/KeepAlive</td><td>会话心跳保活</td></tr>
 
-              <tr><th class="mono" rowspan="6">PtzControl</th><td class="mono">PtzDirect</td><td class="mono">/v1/PtzControl/PtzDirect</td><td>云台控制（xyz 分量映射，兼容既有调用方）</td></tr>
-              <tr><td class="mono">PtzCommand</td><td class="mono">/v1/PtzControl/PtzCommand</td><td>方向 / 变倍 / 聚焦 / 光圈 / 预置位 / 停止</td></tr>
-              <tr><td class="mono">PresetQuery</td><td class="mono">/v1/PtzControl/PresetQuery</td><td>预置位查询（设备异步上报，服务端最多等 10 秒）</td></tr>
-              <tr><td class="mono">HomePosition</td><td class="mono">/v1/PtzControl/HomePosition</td><td>看守位开 / 关（<code>enabled</code>）</td></tr>
-              <tr><td class="mono">DragZoom</td><td class="mono">/v1/PtzControl/DragZoom</td><td>拉框放大 / 缩小（<code>zoom_in</code> + 中心点与长宽）</td></tr>
-              <tr><td class="mono">KeyFrame</td><td class="mono">/v1/PtzControl/KeyFrame</td><td>关键帧请求</td></tr>
+              <tr><th class="mono" rowspan="6">PtzControl</th><td class="mono">PtzDirect</td><td class="mono">/open/v1/PtzControl/PtzDirect</td><td>云台控制（xyz 分量映射，兼容既有调用方）</td></tr>
+              <tr><td class="mono">PtzCommand</td><td class="mono">/open/v1/PtzControl/PtzCommand</td><td>方向 / 变倍 / 聚焦 / 光圈 / 预置位 / 停止</td></tr>
+              <tr><td class="mono">PresetQuery</td><td class="mono">/open/v1/PtzControl/PresetQuery</td><td>预置位查询（设备异步上报，服务端最多等 10 秒）</td></tr>
+              <tr><td class="mono">HomePosition</td><td class="mono">/open/v1/PtzControl/HomePosition</td><td>看守位开 / 关（<code>enabled</code>）</td></tr>
+              <tr><td class="mono">DragZoom</td><td class="mono">/open/v1/PtzControl/DragZoom</td><td>拉框放大 / 缩小（<code>zoom_in</code> + 中心点与长宽）</td></tr>
+              <tr><td class="mono">KeyFrame</td><td class="mono">/open/v1/PtzControl/KeyFrame</td><td>关键帧请求</td></tr>
 
-              <tr><th class="mono" rowspan="7">MediaServer</th><td class="mono">ListMediaServers</td><td class="mono">/v1/MediaServer/ListMediaServers</td><td>流媒体服务器清单</td></tr>
-              <tr><td class="mono">GetActiveMediaServer</td><td class="mono">/v1/MediaServer/GetActiveMediaServer</td><td>当前「正在使用」的一台</td></tr>
-              <tr><td class="mono">ProbeMediaServer</td><td class="mono">/v1/MediaServer/ProbeMediaServer</td><td>探测单台（在线 / 版本 / 流数 / 客户端数 / 耗时）</td></tr>
-              <tr><td class="mono">ProbeAllMediaServers</td><td class="mono">/v1/MediaServer/ProbeAllMediaServers</td><td>探测全部</td></tr>
-              <tr><td class="mono">SaveMediaServer</td><td class="mono">/v1/MediaServer/SaveMediaServer</td><td>新增 / 保存配置（类型 zlm / srs / custom）</td></tr>
-              <tr><td class="mono">DeleteMediaServer</td><td class="mono">/v1/MediaServer/DeleteMediaServer</td><td>删除配置</td></tr>
-              <tr><td class="mono">SetActiveMediaServer</td><td class="mono">/v1/MediaServer/SetActiveMediaServer</td><td>指定「当前使用」</td></tr>
+              <tr><th class="mono" rowspan="7">MediaServer</th><td class="mono">ListMediaServers</td><td class="mono">/open/v1/MediaServer/ListMediaServers</td><td>流媒体服务器清单</td></tr>
+              <tr><td class="mono">GetActiveMediaServer</td><td class="mono">/open/v1/MediaServer/GetActiveMediaServer</td><td>当前「正在使用」的一台</td></tr>
+              <tr><td class="mono">ProbeMediaServer</td><td class="mono">/open/v1/MediaServer/ProbeMediaServer</td><td>探测单台（在线 / 版本 / 流数 / 客户端数 / 耗时）</td></tr>
+              <tr><td class="mono">ProbeAllMediaServers</td><td class="mono">/open/v1/MediaServer/ProbeAllMediaServers</td><td>探测全部</td></tr>
+              <tr><td class="mono">SaveMediaServer</td><td class="mono">/open/v1/MediaServer/SaveMediaServer</td><td>新增 / 保存配置（类型 zlm / srs / custom）</td></tr>
+              <tr><td class="mono">DeleteMediaServer</td><td class="mono">/open/v1/MediaServer/DeleteMediaServer</td><td>删除配置</td></tr>
+              <tr><td class="mono">SetActiveMediaServer</td><td class="mono">/open/v1/MediaServer/SetActiveMediaServer</td><td>指定「当前使用」</td></tr>
 
-              <tr><th class="mono" rowspan="4">DeviceCatalog</th><td class="mono">DeviceCatalogQuery</td><td class="mono">/v1/DeviceCatalog/DeviceCatalogQuery</td><td>目录查询（设备异步应答，服务端等待）</td></tr>
-              <tr><td class="mono">DeviceCatalogSubscribe</td><td class="mono">/v1/DeviceCatalog/DeviceCatalogSubscribe</td><td>目录订阅（设备变更后推送）</td></tr>
-              <tr><td class="mono">DeviceCatalogNotify</td><td class="mono">/v1/DeviceCatalog/DeviceCatalogNotify</td><td>取一条目录变更通知（队列式，无数据返回空）</td></tr>
-              <tr><td class="mono">GetChannels</td><td class="mono">/v1/DeviceCatalog/GetChannels</td><td>读取平台已落库的通道（不向设备发指令）</td></tr>
+              <tr><th class="mono" rowspan="4">DeviceCatalog</th><td class="mono">DeviceCatalogQuery</td><td class="mono">/open/v1/DeviceCatalog/DeviceCatalogQuery</td><td>目录查询（设备异步应答，服务端等待）</td></tr>
+              <tr><td class="mono">DeviceCatalogSubscribe</td><td class="mono">/open/v1/DeviceCatalog/DeviceCatalogSubscribe</td><td>目录订阅（设备变更后推送）</td></tr>
+              <tr><td class="mono">DeviceCatalogNotify</td><td class="mono">/open/v1/DeviceCatalog/DeviceCatalogNotify</td><td>取一条目录变更通知（队列式，无数据返回空）</td></tr>
+              <tr><td class="mono">GetChannels</td><td class="mono">/open/v1/DeviceCatalog/GetChannels</td><td>读取平台已落库的通道（不向设备发指令）</td></tr>
 
-              <tr><th class="mono" rowspan="8">DeviceFeature</th><td class="mono">DeviceStateQuery</td><td class="mono">/v1/DeviceFeature/DeviceStateQuery</td><td>设备状态（在线 / 离线等）</td></tr>
-              <tr><td class="mono">DeviceInfoQuery</td><td class="mono">/v1/DeviceFeature/DeviceInfoQuery</td><td>设备信息（厂商 / 型号 / 固件等）</td></tr>
-              <tr><td class="mono">DeviceReboot</td><td class="mono">/v1/DeviceFeature/DeviceReboot</td><td>重启设备</td></tr>
-              <tr><td class="mono">DeviceConfigQuery</td><td class="mono">/v1/DeviceFeature/DeviceConfigQuery</td><td>配置查询（按配置类型，异步应答）</td></tr>
-              <tr><td class="mono">DeviceConfigSet</td><td class="mono">/v1/DeviceFeature/DeviceConfigSet</td><td>配置下发（名称 / 注册有效期 / 心跳周期 / 心跳次数）</td></tr>
-              <tr><td class="mono">GuardSet</td><td class="mono">/v1/DeviceFeature/GuardSet</td><td>布防</td></tr>
-              <tr><td class="mono">GuardReset</td><td class="mono">/v1/DeviceFeature/GuardReset</td><td>撤防</td></tr>
-              <tr><td class="mono">AlarmReset</td><td class="mono">/v1/DeviceFeature/AlarmReset</td><td>报警复位</td></tr>
+              <tr><th class="mono" rowspan="8">DeviceFeature</th><td class="mono">DeviceStateQuery</td><td class="mono">/open/v1/DeviceFeature/DeviceStateQuery</td><td>设备状态（在线 / 离线等）</td></tr>
+              <tr><td class="mono">DeviceInfoQuery</td><td class="mono">/open/v1/DeviceFeature/DeviceInfoQuery</td><td>设备信息（厂商 / 型号 / 固件等）</td></tr>
+              <tr><td class="mono">DeviceReboot</td><td class="mono">/open/v1/DeviceFeature/DeviceReboot</td><td>重启设备</td></tr>
+              <tr><td class="mono">DeviceConfigQuery</td><td class="mono">/open/v1/DeviceFeature/DeviceConfigQuery</td><td>配置查询（按配置类型，异步应答）</td></tr>
+              <tr><td class="mono">DeviceConfigSet</td><td class="mono">/open/v1/DeviceFeature/DeviceConfigSet</td><td>配置下发（名称 / 注册有效期 / 心跳周期 / 心跳次数）</td></tr>
+              <tr><td class="mono">GuardSet</td><td class="mono">/open/v1/DeviceFeature/GuardSet</td><td>布防</td></tr>
+              <tr><td class="mono">GuardReset</td><td class="mono">/open/v1/DeviceFeature/GuardReset</td><td>撤防</td></tr>
+              <tr><td class="mono">AlarmReset</td><td class="mono">/open/v1/DeviceFeature/AlarmReset</td><td>报警复位</td></tr>
 
-              <tr><th class="mono" rowspan="7">DeviceEvent</th><td class="mono">AlarmSubscribe</td><td class="mono">/v1/DeviceEvent/AlarmSubscribe</td><td>报警订阅（告诉设备往哪上报）</td></tr>
-              <tr><td class="mono">EventSubscribe</td><td class="mono">/v1/DeviceEvent/EventSubscribe</td><td>事件订阅</td></tr>
-              <tr><td class="mono">AlarmNotify</td><td class="mono">/v1/DeviceEvent/AlarmNotify</td><td>取一条报警上报（队列式）</td></tr>
-              <tr><td class="mono">VoiceBroadcastNotify</td><td class="mono">/v1/DeviceEvent/VoiceBroadcastNotify</td><td>取一条语音广播通知（队列式）</td></tr>
-              <tr><td class="mono">MobilePositionSubscribe</td><td class="mono">/v1/DeviceEvent/MobilePositionSubscribe</td><td>移动位置订阅（可带上报周期）/ 取消</td></tr>
-              <tr><td class="mono">MobilePositionNotify</td><td class="mono">/v1/DeviceEvent/MobilePositionNotify</td><td>取一条位置上报（队列式）</td></tr>
-              <tr><td class="mono">AudioPublishNotify</td><td class="mono">/v1/DeviceEvent/AudioPublishNotify</td><td>语音广播下发</td></tr>
+              <tr><th class="mono" rowspan="7">DeviceEvent</th><td class="mono">AlarmSubscribe</td><td class="mono">/open/v1/DeviceEvent/AlarmSubscribe</td><td>报警订阅（告诉设备往哪上报）</td></tr>
+              <tr><td class="mono">EventSubscribe</td><td class="mono">/open/v1/DeviceEvent/EventSubscribe</td><td>事件订阅</td></tr>
+              <tr><td class="mono">AlarmNotify</td><td class="mono">/open/v1/DeviceEvent/AlarmNotify</td><td>取一条报警上报（队列式）</td></tr>
+              <tr><td class="mono">VoiceBroadcastNotify</td><td class="mono">/open/v1/DeviceEvent/VoiceBroadcastNotify</td><td>取一条语音广播通知（队列式）</td></tr>
+              <tr><td class="mono">MobilePositionSubscribe</td><td class="mono">/open/v1/DeviceEvent/MobilePositionSubscribe</td><td>移动位置订阅（可带上报周期）/ 取消</td></tr>
+              <tr><td class="mono">MobilePositionNotify</td><td class="mono">/open/v1/DeviceEvent/MobilePositionNotify</td><td>取一条位置上报（队列式）</td></tr>
+              <tr><td class="mono">AudioPublishNotify</td><td class="mono">/open/v1/DeviceEvent/AudioPublishNotify</td><td>语音广播下发</td></tr>
 
-              <tr><th class="mono">VideoOnDemand</th><td class="mono">RecordFileQuery</td><td class="mono">/v1/VideoOnDemand/RecordFileQuery</td><td>录像文件检索（按设备与时间范围）</td></tr>
-              <tr><th class="mono" rowspan="2">PlatformConfig</th><td class="mono">GetPlatformConfig</td><td class="mono">/v1/PlatformConfig/GetPlatformConfig</td><td>读取平台自身接入配置（服务端 <code>Config/gb28181.xml</code>）</td></tr>
-              <tr><td class="mono">SavePlatformConfig</td><td class="mono">/v1/PlatformConfig/SavePlatformConfig</td><td>保存接入配置（写前自动备份，需重启服务端生效）</td></tr>
+              <tr><th class="mono">VideoOnDemand</th><td class="mono">RecordFileQuery</td><td class="mono">/open/v1/VideoOnDemand/RecordFileQuery</td><td>录像文件检索（按设备与时间范围）</td></tr>
+              <tr><th class="mono" rowspan="2">PlatformConfig</th><td class="mono">GetPlatformConfig</td><td class="mono">/open/v1/PlatformConfig/GetPlatformConfig</td><td>读取平台自身接入配置（服务端 <code>Config/gb28181.xml</code>）</td></tr>
+              <tr><td class="mono">SavePlatformConfig</td><td class="mono">/open/v1/PlatformConfig/SavePlatformConfig</td><td>保存接入配置（写前自动备份，需重启服务端生效）</td></tr>
             </tbody>
           </table>
         </div>

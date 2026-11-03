@@ -1,6 +1,6 @@
 syntax = "proto3";
 
-import "Protos/google/api/annotations.proto";
+import "google/api/annotations.proto";
 
 option csharp_namespace = "GB28181.Service.Protos.VideoRecord";
 
@@ -16,7 +16,7 @@ service VideoOnDemand {
   // 返回：RecordFileQueryReply —— 成功返回 RecordInfo（含录像明细 Items）；参数不合法或等待超时（上限 10 秒）返回空 RecordInfo。
   rpc RecordFileQuery (RecordFileQueryRequest) returns (RecordFileQueryReply) {
     option (google.api.http) = {
-      post: "/v1/VideoOnDemand/RecordFileQuery"
+      post: "/open/v1/VideoOnDemand/RecordFileQuery"
       body: "*"
     };
   }

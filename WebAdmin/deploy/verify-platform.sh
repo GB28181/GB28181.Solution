@@ -23,7 +23,7 @@ echo
 echo "=== api (proxied by GB28181.WebAdmin) ==="
 post() {
   printf '  %-42s ' "$1"
-  curl -s -m 45 -X POST -H 'Content-Type: application/json' -d "$2" "${BASE}/v1$1"
+  curl -s -m 45 -X POST -H 'Content-Type: application/json' -d "$2" "${BASE}/open/v1$1"
   echo
 }
 post "/VideoSession/KeepAlive" '{"hdr":{},"gbid":""}'

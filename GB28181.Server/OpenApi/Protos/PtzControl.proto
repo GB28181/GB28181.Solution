@@ -1,7 +1,7 @@
 syntax = "proto3";
 
 //1.添加google的proto引用。注意引用目录，注意两个google的文件之间也有引用，需要根据所放目录进行修改
-import "Protos/google/api/annotations.proto";
+import "google/api/annotations.proto";
 
 option csharp_namespace = "GB28181.Service.Protos.Ptz";
 
@@ -23,7 +23,7 @@ service PtzControl {
   // 添加webapi 设置，需调用上面引用的google api实现（google.api.http），本例谓词选用post（后面是url)，body设置通配符，所以可以接收传入的参数
  // gb28181.server  iis express 跑起来后接口post地址:http://localhost:60500/v1/PtzControl/PtzDirect  参数json如:{"xyz":{"X":0,"Y":4,"Z":0},"speed":3,"deviceid":"78978201001320000025"}
     option (google.api.http) = {
-      post: "/v1/PtzControl/PtzDirect"
+      post: "/open/v1/PtzControl/PtzDirect"
       body: "*"
     };
   }
@@ -35,7 +35,7 @@ service PtzControl {
   // 云台命令：方向 / 变倍 / 聚焦 / 光圈 / 预置位设置调用删除 / 停止
   rpc PtzCommand (PtzCommandRequest) returns (PtzCommandReply) {
     option (google.api.http) = {
-      post: "/v1/PtzControl/PtzCommand"
+      post: "/open/v1/PtzControl/PtzCommand"
       body: "*"
     };
   }
@@ -47,7 +47,7 @@ service PtzControl {
   // 预置位查询（设备异步上报，接口内等待结果后返回）
   rpc PresetQuery (PresetQueryRequest) returns (PresetQueryReply) {
     option (google.api.http) = {
-      post: "/v1/PtzControl/PresetQuery"
+      post: "/open/v1/PtzControl/PresetQuery"
       body: "*"
     };
   }
@@ -59,7 +59,7 @@ service PtzControl {
   // 看守位开 / 关
   rpc HomePosition (HomePositionRequest) returns (PtzCommandReply) {
     option (google.api.http) = {
-      post: "/v1/PtzControl/HomePosition"
+      post: "/open/v1/PtzControl/HomePosition"
       body: "*"
     };
   }
@@ -71,7 +71,7 @@ service PtzControl {
   // 拉框放大 / 缩小
   rpc DragZoom (DragZoomRequest) returns (PtzCommandReply) {
     option (google.api.http) = {
-      post: "/v1/PtzControl/DragZoom"
+      post: "/open/v1/PtzControl/DragZoom"
       body: "*"
     };
   }
@@ -83,7 +83,7 @@ service PtzControl {
   // 关键帧请求
   rpc KeyFrame (KeyFrameRequest) returns (PtzCommandReply) {
     option (google.api.http) = {
-      post: "/v1/PtzControl/KeyFrame"
+      post: "/open/v1/PtzControl/KeyFrame"
       body: "*"
     };
   }

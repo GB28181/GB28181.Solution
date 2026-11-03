@@ -161,7 +161,7 @@ dotnet run --project GB28181.Solution/GB28181.Server/GB28181.Server.csproj</code
               </thead>
               <tbody>
                 <tr><th>Web 控制台</th><td><code>http://&lt;本机IP&gt;:60501/</code>（等价于 <code>/main.html</code>）</td></tr>
-                <tr><th>平台 REST 接口</th><td><code>http://&lt;本机IP&gt;:60501/v1/{Service}/{Method}</code>（与控制台<strong>同源</strong>）</td></tr>
+                <tr><th>平台 REST 接口</th><td><code>http://&lt;本机IP&gt;:60501/open/v1/{Service}/{Method}</code>（与控制台<strong>同源</strong>）</td></tr>
                 <tr><th>接口文档（Swagger）</th><td><code>http://&lt;本机IP&gt;:60501/swagger</code></td></tr>
                 <tr><th>SIP 信令</th><td>UDP <strong>5061</strong>（设备注册 / 上报目标端口，取自 <code>gb28181.xml</code> 的 <code>LocalPort</code>）</td></tr>
                 <tr><th>服务端直连（内部）</th><td><code>http://127.0.0.1:82</code>（只提供 REST/gRPC/Swagger）</td></tr>
@@ -446,12 +446,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File GB28181.WebAdmin\deploy\depl
             <li>分 8 组共 <strong>40 个方法</strong>：<code>VideoSession</code>(6)、<code>PtzControl</code>(6)、<code>MediaServer</code>(7)、<code>DeviceCatalog</code>(3)、<code>DeviceFeature</code>(8)、<code>DeviceEvent</code>(7)、<code>VideoOnDemand</code>(1)、<code>PlatformConfig</code>(2)（清单见系统说明第 6 节与<a href="api.html">接口接入说明</a>）。</li>
           </ul>
           <pre><code># 查询设备目录
-curl -X POST http://192.168.197.31:60501/v1/DeviceCatalog/DeviceCatalogQuery \
+curl -X POST http://192.168.197.31:60501/open/v1/DeviceCatalog/DeviceCatalogQuery \
      -H "Content-Type: application/json" \
      -d '{"deviceid":"34020000001320000001"}'
 
 # 云台向上（命令名与参数见 Swagger 说明）
-curl -X POST http://192.168.197.31:60501/v1/PtzControl/PtzCommand \
+curl -X POST http://192.168.197.31:60501/open/v1/PtzControl/PtzCommand \
      -H "Content-Type: application/json" \
      -d '{"deviceid":"34020000001320000001","command":"PtzUp","speed":60}'</code></pre>
         </div>

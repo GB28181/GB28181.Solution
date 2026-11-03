@@ -7,7 +7,7 @@ namespace GB28181.WebAdmin.Services;
 /// </summary>
 public sealed class BackendOptions
 {
-    private static readonly string[] ProxyPrefixes = { "/v1", "/swagger", "/admin/api" };
+    private static readonly string[] ProxyPrefixes = { "/open/v1", "/open/api", "/v1", "/swagger", "/admin/api" };
 
     private BackendOptions(string baseUrl)
     {

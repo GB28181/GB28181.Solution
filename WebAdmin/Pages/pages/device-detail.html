@@ -793,7 +793,7 @@
         /* WebRTC 播放（按媒体服务器类型选择信令，不限定 ZLMediaKit）
          *  zlm / builtin / custom：POST 裸 SDP 到 /index/api/webrtc?app=&stream=&type=play
          *                          返回 JSON {"code":0,"sdp":"..."}
-         *  srs：POST 裸 SDP 到 /rtc/v1/whep/?app=&stream=，返回裸 SDP
+         *  srs：POST 裸 SDP 到 /rtc/open/v1/whep/?app=&stream=，返回裸 SDP
          *  m7s：POST 裸 SDP 到 /webrtc/play?app=&stream=，返回裸 SDP
          * 流刚注册时部分服务器会返回 stream not found，需重试
          */
@@ -801,7 +801,7 @@
             var app = encodeURIComponent(p.app || 'rtp');
             var name = encodeURIComponent(stream);
             if (p.type === 'srs') {
-                return { url: p.apiBase + '/rtc/v1/whep/?app=' + app + '&stream=' + name, retry: false };
+                return { url: p.apiBase + '/rtc/open/v1/whep/?app=' + app + '&stream=' + name, retry: false };
             }
             if (p.type === 'm7s') {
                 return { url: p.apiBase + '/webrtc/play?app=' + app + '&stream=' + name, retry: false };

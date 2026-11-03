@@ -6,8 +6,12 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <Protobuf Include="Protos\*.proto" GrpcServices="Server" Link="Protos\%(Filename)%(Extension)" />
-    <Protobuf Include="Protos\AsClient\*.proto" GrpcServices="Client" Link="Protos\%(RecursiveDir)%(Filename)%(Extension)" />
+    <!-- 对外接口（REST /open/v1/* 与 /open/api/*）：契约与实现统一放在 OpenApi/ 下 -->
+    <Protobuf Include="OpenApi\Protos\*.proto" GrpcServices="Server"
+              AdditionalImportDirs="OpenApi\Protos" Link="OpenApi\Protos\%(Filename)%(Extension)" />
+    <!-- 反向调用外部微服务的客户端契约（非本服务对外接口） -->
+    <Protobuf Include="OpenApi\Protos\AsClient\*.proto" GrpcServices="Client"
+              AdditionalImportDirs="OpenApi\Protos" Link="OpenApi\Protos\AsClient\%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>
 
   <ItemGroup>

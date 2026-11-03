@@ -4,10 +4,10 @@
 #
 # 结构说明：
 #   监控后台页面位于 GB28181.WebAdmin/Pages（由 Controllers 输出），静态资源在 web/，
-#   并把 /v1、/swagger、/admin/api 反向代理到 GB28181.Server，因此页面与接口同源。
+#   并把 /open/v1、/swagger、/admin/api 反向代理到 GB28181.Server，因此页面与接口同源。
 #   业务接口统一在服务端 GB28181.Server/WebAdmin/，WebAdmin 自身不保存业务数据。
 #     监控后台 -> http://192.168.197.31:60501/
-#     公开接口 -> http://192.168.197.31:60501/v1/{Service}/{Method}
+#     公开接口 -> http://192.168.197.31:60501/open/v1/{Service}/{Method}
 #     后台接口 -> http://192.168.197.31:60501/admin/api/*
 #     服务端   -> http://127.0.0.1:60500/（仅本机，不直接对外）
 #

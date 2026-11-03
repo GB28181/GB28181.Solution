@@ -59,10 +59,10 @@
             <div class="alert-tip" id="apiTip"></div>
             <div class="field">
                 <label>接口前缀（apiPrefix）</label>
-                <input type="text" id="apiPrefix" placeholder="/v1" autocomplete="off" />
+                <input type="text" id="apiPrefix" placeholder="/open/v1" autocomplete="off" />
             </div>
             <p class="tip">
-                控制台由 GB28181.Server 直接托管，与其同源，接口前缀默认 <code>/v1</code>。<br />
+                控制台由 GB28181.Server 直接托管，与其同源，对外接口前缀默认 <code>/open/v1</code>。<br />
                 若通过反向代理访问，填写代理前缀（例如 <code>/api/gb</code>）即可。
             </p>
         </div>
@@ -108,7 +108,8 @@
                 { name: '新手上手指南', icon: '🚀', url: '/wiki/quickstart.html' },
                 { name: '系统说明', icon: '📘', url: '/wiki/index.html' },
                 { name: '使用手册', icon: '📗', url: '/wiki/manual.html' },
-                { name: '接口接入说明', icon: '🔌', url: '/wiki/api.html' }
+                { name: '接口接入说明', icon: '🔌', url: '/wiki/api.html' },
+                { name: '接口文档', icon: '🧪', url: '/wiki/api-doc.html' }
             ]
         }
     ];
@@ -221,7 +222,7 @@
     function apiPrefix() {
         var v = null;
         try { v = localStorage.getItem('gb_api_prefix_v1'); } catch (e) { }
-        return (v || cfg.apiPrefix || '/v1').replace(/\/+$/, '');
+        return (v || cfg.apiPrefix || '/open/v1').replace(/\/+$/, '');
     }
 
     function probe() {

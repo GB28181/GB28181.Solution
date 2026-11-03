@@ -2,7 +2,7 @@
 # Deploy GB28181 platform (server + monitoring console) to a Linux host with Docker
 #
 #   console : http://<host>:60501/   (GB28181.WebAdmin, static frontend only)
-#   api     : http://<host>:60501/v1/{Service}/{Method}   (proxied, same origin)
+#   api     : http://<host>:60501/open/v1/{Service}/{Method}   (proxied, same origin)
 #   admin   : http://<host>:60501/admin/api/*            (proxied, console-only)
 #   server  : http://127.0.0.1:60500/   (internal only)
 #
@@ -147,7 +147,7 @@ Write-Host ""
 Write-Host "================= PLATFORM DEPLOY DONE =================" -ForegroundColor Green
 $hostOnly = $Target.Split('@')[-1]
 Write-Host " Console : http://${hostOnly}:$HttpPort/"
-Write-Host " API     : http://${hostOnly}:$HttpPort/v1/{Service}/{Method}"
+Write-Host " API     : http://${hostOnly}:$HttpPort/open/v1/{Service}/{Method}"
 Write-Host " Server  : http://127.0.0.1:$ServerPort/ (internal)"
 Write-Host " SIP     : ${hostOnly}:5061/udp"
 Write-Host ""

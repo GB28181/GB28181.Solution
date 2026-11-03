@@ -723,7 +723,7 @@ target.XXX(...);                              // 委托给设备代理</code></p
         </div>
         <p class="section-lead">
           服务端提供 <strong>8 组 gRPC 服务、共 40 个方法</strong>，全部经 gRPC-HTTP 转码暴露为 REST
-          （<code>POST /v1/{Service}/{Method}</code>）。标 <span class="pill pill--brand">新增</span> 的
+          （<code>POST /open/v1/{Service}/{Method}</code>）。标 <span class="pill pill--brand">新增</span> 的
           是相对最初的 11 个接口新增的 29 个（Web 化 20 个 + 流媒体服务器管理 7 个 + 平台配置 2 个）。
         </p>
 
@@ -799,7 +799,7 @@ target.XXX(...);                              // 委托给设备代理</code></p
 
         <div class="callout callout--info">
           <div class="callout-title">REST 调用示例（gRPC-HTTP 转码）</div>
-          <pre class="code"><code>POST http://localhost:60501/v1/PtzControl/PtzDirect
+          <pre class="code"><code>POST http://localhost:60501/open/v1/PtzControl/PtzDirect
 Content-Type: application/json
 
 { "xyz": { "X": 0, "Y": 4, "Z": 0 }, "speed": 3, "deviceid": "78978201001320000025" }</code></pre>
@@ -842,7 +842,7 @@ Content-Type: application/json
               </tr>
               <tr>
                 <th class="mono">GB28181.WebAdmin/web/config/appsettings.js</th>
-                <td>控制台的 <code>apiPrefix</code>（默认同源 <code>/v1</code>）、媒体接收地址、默认设备编码、轮询间隔、ZLM 播放参数；控制台「接口设置」可用 localStorage（<code>gb_api_prefix_v1</code>）临时覆盖前缀</td>
+                <td>控制台的 <code>apiPrefix</code>（默认同源 <code>/open/v1</code>）、媒体接收地址、默认设备编码、轮询间隔、ZLM 播放参数；控制台「接口设置」可用 localStorage（<code>gb_api_prefix_v1</code>）临时覆盖前缀</td>
                 <td><span class="pill pill--brand">生效</span></td>
               </tr>
               <tr>
@@ -1010,7 +1010,7 @@ Content-Type: application/json
               <h3 class="card-title">REST（推荐起步）</h3>
               <p class="card-text">
                 直接调用 gRPC-HTTP 转码出的 REST 接口，无需 gRPC 运行时，
-                <code>POST /v1/{Service}/{Method}</code>，Swagger 自带文档。适合先跑通链路。
+                <code>POST /open/v1/{Service}/{Method}</code>，Swagger 自带文档。适合先跑通链路。
               </p>
             </div>
             <div class="card">
@@ -1033,7 +1033,7 @@ Content-Type: application/json
             <div class="callout-title">控制台已采用的接入方式</div>
             <p>
               控制台走<strong>同源 REST</strong>：页面由服务端直接托管，<code>assets/js/api.js</code> 以
-              <code>POST /v1/{Service}/{Method}</code> 调用；接口前缀在 <code>config/appsettings.js</code> 的
+              <code>POST /open/v1/{Service}/{Method}</code> 调用；接口前缀在 <code>config/appsettings.js</code> 的
               <code>apiPrefix</code> 中配置，并支持在控制台「接口设置」里临时覆盖（存 localStorage），方便切换环境。
             </p>
           </div>
