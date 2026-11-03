@@ -99,6 +99,53 @@ namespace GB28181.Service.Protos.MediaServer
         }
 
         /// <summary>
+        /// <para>接口：<c>MediaServer/GetSnap</c> —— 对指定流截图（REST: POST /v1/MediaServer/GetSnap）</para>
+        /// <para>作用：按「当前使用的流媒体服务器」类型自动对接截图接口（内置流媒体 / ZLMediaKit），
+        /// 统一返回 JPEG 图片字节。调用方（如设备详情页截图按钮）不感知底层是哪个流媒体。</para>
+        /// <para>入参：stream 流名（SSRC 十六进制大写）；timeout 超时毫秒（可选）。</para>
+        /// <para>返回：MediaSnapReply —— success/message/type + image（JPEG 字节）+ image_url（可选）。</para>
+        /// </summary>
+        public override async Task<MediaSnapReply> GetSnap(MediaSnapRequest request, ServerCallContext context)
+        {
+            var result = await MediaCapability.CaptureSnapshotAsync(
+                request.Stream ?? string.Empty,
+                request.Timeout > 0 ? request.Timeout : 4000);
+
+            var reply = new MediaSnapReply
+            {
+                Success = result.Success,
+                Message = result.Message ?? string.Empty,
+                Type = result.Type ?? string.Empty,
+                ImageUrl = result.ImageUrl ?? string.Empty
+            };
+            if (result.Image != null)
+            {
+                reply.Image = Google.Protobuf.ByteString.CopyFrom(result.Image);
+            }
+            return reply;
+        }
+
+        /// <summary>
+        /// <para>接口：<c>MediaServer/GetPlayUrl</c> —— 获取指定流的可播放地址（REST: POST /v1/MediaServer/GetPlayUrl）</para>
+        /// <para>作用：按「当前使用的流媒体服务器」类型生成统一可播放 URL（内置流媒体/ZLM 的 HTTP-FLV+HLS、M7S 的 /flv/ HTTP-FLV、SRS/custom 的常规 HTTP-FLV）。</para>
+        /// <para>入参：stream 流名（SSRC 十六进制大写）。</para>
+        /// <para>返回：MediaPlayUrlReply —— success/message/type/app + flv_url/hls_url。</para>
+        /// </summary>
+        public override async Task<MediaPlayUrlReply> GetPlayUrl(MediaPlayUrlRequest request, ServerCallContext context)
+        {
+            var result = await MediaCapability.GetPlayUrlAsync(request.Stream ?? string.Empty);
+            return new MediaPlayUrlReply
+            {
+                Success = result.Success,
+                Message = result.Message ?? string.Empty,
+                Type = result.Type ?? string.Empty,
+                App = result.App ?? string.Empty,
+                FlvUrl = result.FlvUrl ?? string.Empty,
+                HlsUrl = result.HlsUrl ?? string.Empty
+            };
+        }
+
+        /// <summary>
         /// <para>接口：<c>MediaServer/ProbeMediaServer</c> —— 探测单台服务器状态（REST: POST /v1/MediaServer/ProbeMediaServer）</para>
         /// <para>作用：按类型调用该服务器的 HTTP API 取运行信息（zlm: /index/api/getMediaList?secret=…；srs: /api/v1/versions；
         /// 其它类型走通用连通性探测），返回在线状态、版本、流数、客户端数与耗时。</para>

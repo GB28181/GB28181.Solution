@@ -139,6 +139,7 @@
             <button class="btn btn-primary btn-lg" id="btnStart">开始预览</button>
             <button class="btn btn-danger" id="btnStop">停止</button>
             <button class="btn btn-plain" id="btnFindStream">查找媒体流</button>
+            <button class="btn btn-plain" id="btnSnap">截图</button>
             <button class="btn btn-primary" id="btnRtc">WebRTC 播放</button>
             <div class="grow"></div>
             <button class="btn btn-plain" id="btnAdvanced">高级设置 ▾</button>
@@ -835,19 +836,28 @@
             return { type: type, app: app, apiBase: apiBase, playBase: playBase };
         }
 
+        /* 播放地址：统一走平台「流媒体能力」入口（MediaServer/GetPlayUrl），
+         * 后端按当前使用的流媒体服务器类型生成；外网访问时的 host/端口映射仍按当前访问地址处理 */
         function fillPlayUrl(stream) {
-            var p = msParts();
             if (!stream) { return; }
-            var url = '';
-            if (p.type === 'zlm' || p.type === 'builtin') {
-                url = p.playBase + '/' + p.app + '/' + stream + '.live.flv';
-            } else if (p.type === 'm7s') {
-                url = p.playBase + '/flv/' + p.app + '/' + stream + '.flv';
-            } else {
-                url = p.playBase + '/' + p.app + '/' + stream + '.flv';
-            }
-            $('#playUrl').val(url);
-            GB.log('#logBox', '播放地址：' + url);
+            GB.Api.getPlayUrl(stream)
+                .done(function (res) {
+                    if (!res || res.success !== true) {
+                        GB.log('#logBox', '获取播放地址失败：' + ((res && res.message) ? res.message : '未知原因'), 'err');
+                        return;
+                    }
+                    var url = res.flv_url || '';
+                    if (url) {
+                        var wan = GB.wanPortsFor(GB.Api.field(ACTIVE_MS, ['id'], ''));
+                        var follow = !(cfg.zlm && cfg.zlm.followConsoleHost === false);
+                        if (follow) { url = GB.followHostPort(url, wan.zlm); }
+                    }
+                    $('#playUrl').val(url);
+                    GB.log('#logBox', '播放地址：' + url);
+                })
+                .fail(function (xhr) {
+                    GB.log('#logBox', GB.Api.errText(xhr, '获取播放地址失败'), 'err');
+                });
         }
 
         /* WebRTC 播放（按媒体服务器类型选择信令，不限定 ZLMediaKit）
@@ -959,6 +969,59 @@
         $('#btnStop').on('click', stopPreview);
         $('#btnRtc').on('click', function () { playWebRtc(1); });
         $('#btnFindStream').on('click', function () { findStream(1); });
+
+        /* 截图：走平台「流媒体能力」统一入口（MediaServer/GetSnap），
+         * 后端按当前使用的流媒体服务器类型自动对接（内置流媒体 / ZLMediaKit），
+         * 页面不感知底层是哪个流媒体，只拿 JPEG 字节下载到本地 */
+        $('#btnSnap').on('click', function () {
+            if (!currentStream) { GB.toast('还没有媒体流，请先点播或查找媒体流'); return; }
+            var $btn = $(this);
+            var oldText = $btn.text();
+            $btn.prop('disabled', true).text('截图…');
+            GB.Api.getSnap(currentStream, 5000)
+                .done(function (res) {
+                    if (!res || res.success !== true) {
+                        GB.toast('截图失败：' + ((res && res.message) ? res.message : '未知原因'));
+                        GB.log('#logBox', '截图失败：' + ((res && res.message) ? res.message : '未知原因'), 'err');
+                        return;
+                    }
+                    var jpeg = res.image || '';
+                    var imageUrl = res.image_url || '';
+                    if (jpeg) {
+                        // base64 → Blob 下载
+                        var binary = atob(jpeg);
+                        var arr = new Uint8Array(binary.length);
+                        for (var i = 0; i < binary.length; i++) { arr[i] = binary.charCodeAt(i); }
+                        var blob = new Blob([arr], { type: 'image/jpeg' });
+                        var objectUrl = URL.createObjectURL(blob);
+                        var a = document.createElement('a');
+                        a.href = objectUrl;
+                        a.download = currentStream + '_' + Date.now() + '.jpg';
+                        document.body.appendChild(a);
+                        a.click();
+                        a.remove();
+                        setTimeout(function () { URL.revokeObjectURL(objectUrl); }, 3000);
+                        GB.toast('截图已保存：' + a.download);
+                        GB.log('#logBox', '截图已保存：' + a.download + '（' + (res.type || '') + '）', 'ok');
+                    } else if (imageUrl) {
+                        // 流媒体直接给出可访问地址时，新窗口打开图片
+                        window.open(imageUrl, '_blank');
+                        GB.toast('截图已生成，请在新窗口查看');
+                        GB.log('#logBox', '截图地址：' + imageUrl, 'ok');
+                    } else {
+                        GB.toast('返回数据中没有图片');
+                        GB.log('#logBox', '截图失败：返回数据中没有图片', 'err');
+                    }
+                })
+                .fail(function (xhr) {
+                    var msg = GB.Api.errText(xhr, '截图失败');
+                    GB.toast(msg);
+                    GB.log('#logBox', msg, 'err');
+                })
+                .always(function () {
+                    $btn.prop('disabled', false).text(oldText);
+                });
+        });
         $('#btnPlay').on('click', function () {
             var url = $.trim($('#playUrl').val());
             if (!url) { GB.toast('请填写播放地址'); return; }

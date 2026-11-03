@@ -225,6 +225,37 @@ namespace GB28181.BuiltInMedia
                         return;
                     }
 
+                    // 截图：GET /index/api/getSnap?stream=<SSRC十六进制>&timeout=<毫秒>
+                    // （与 ZLM 相同的路径；内置实现直接返回 JPEG 图片流，方便 <img> / 下载直接用）
+                    if (string.Equals(req.Method, "GET", StringComparison.OrdinalIgnoreCase)
+                        && string.Equals(req.Path, "/index/api/getSnap", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var snapName = req.Query("stream");
+                        var snapStream = _registry.Find(snapName);
+                        if (snapStream == null)
+                        {
+                            await WriteResponseAsync(stream, 404,
+                                new JObject { ["code"] = -400, ["msg"] = "stream not found" }.ToString(Formatting.None),
+                                ct).ConfigureAwait(false);
+                            return;
+                        }
+
+                        int timeout = 4000;
+                        int.TryParse(req.Query("timeout") ?? string.Empty, out timeout);
+                        var jpeg = snapStream.CaptureSnapshot(_log, timeout);
+                        if (jpeg == null || jpeg.Length == 0)
+                        {
+                            await WriteResponseAsync(stream, 500,
+                                new JObject { ["code"] = -500, ["msg"] = "no frame yet or ffmpeg unavailable" }.ToString(Formatting.None),
+                                ct).ConfigureAwait(false);
+                            return;
+                        }
+
+                        await WriteBodyAsync(stream, 200, "image/jpeg", jpeg, "no-cache", ct).ConfigureAwait(false);
+                        _log.Info("内置流媒体：截图完成 stream=" + snapStream.Name + "，JPEG " + jpeg.Length + " 字节");
+                        return;
+                    }
+
                     string json;
                     int status = 200;
 

@@ -44,6 +44,10 @@ namespace GB28181.Simulator
         private RtpPsStreamer _streamer;
         private bool _positionRunning;
         private int _positionInterval = 10;
+        private bool _playbackMode;
+        private string _playbackInfo = "";
+        private volatile bool _eventSubscribed;
+        private Thread _eventThread;
 
         private int _cseq;
         private int _snSeed = 100;
@@ -101,6 +105,7 @@ namespace GB28181.Simulator
         public void Stop()
         {
             _running = false;
+            _eventSubscribed = false;
             StopStream("退出");
             StopPositionReport("退出");
 
@@ -136,11 +141,17 @@ namespace GB28181.Simulator
             var stream = _streamer == null
                 ? "关"
                 : ("开 " + _streamer.SentPackets + "包/" + (_streamer.SentBytes / 1024) + "KB");
+            var play = _playbackMode
+                ? ("回放 " + _playbackInfo + "，倍速 "
+                   + (_streamer == null ? "-" : _streamer.Scale.ToString("0.##"))
+                   + (_streamer?.IsPaused == true ? "（暂停）" : ""))
+                : "实时";
             return _device.DeviceId + " 注册=" + Interlocked.Read(ref _registerCount)
                    + " 心跳=" + Interlocked.Read(ref _keepaliveCount)
                    + " 请求=" + Interlocked.Read(ref _requestCount)
                    + " 点播=" + Interlocked.Read(ref _inviteCount)
                    + " 发流=" + stream
+                   + " 模式=" + play
                    + " 位置=" + (_positionRunning ? _positionInterval + "s" : "关");
         }
 
@@ -240,6 +251,11 @@ namespace GB28181.Simulator
                     HandleMessage(message);
                     break;
 
+                case "INFO":
+                    SendResponse(message, 200, "OK");
+                    HandleInfo(message);
+                    break;
+
                 case "INVITE":
                     HandleInvite(message);
                     break;
@@ -331,16 +347,168 @@ namespace GB28181.Simulator
             var session = SessionName(body);
             var sdp = BuildSdp(session);
 
-            Log.Info(_tag, "INVITE s=" + session + "，应答媒体 " + _options.Media.Ip + ":" + _options.Media.Port);
+            // 录像回放 / 下载：平台 SDP 用 s=Playback / s=Download 区分（GB/T 28181 附录 A.2.2）
+            bool isPlayback = session.IndexOf("Playback", StringComparison.OrdinalIgnoreCase) >= 0
+                              || session.IndexOf("Download", StringComparison.OrdinalIgnoreCase) >= 0;
+
+            Log.Info(_tag, "INVITE s=" + session + "（" + (isPlayback ? "回放/下载" : "实时")
+                             + "），应答媒体 " + _options.Media.Ip + ":" + _options.Media.Port);
             SendResponse(message, 200, "OK", sdp, "application/sdp", true);
 
+            _playbackMode = isPlayback;
+            _playbackInfo = isPlayback ? FormatTiming(body) : "";
+
             StartStream(body);
+        }
+
+        /// <summary>把回放 INVITE SDP 里的 t= 时间段格式化为可读文本（如「10:00:00 ~ 10:30:00」）。</summary>
+        private static string FormatTiming(string sdp)
+        {
+            var (start, stop) = ParseTiming(sdp);
+            if (start == null || stop == null)
+            {
+                return "";
+            }
+            string F(DateTime t) => t.ToString("yyyy-MM-dd HH:mm:ss");
+            return F(start.Value) + " ~ " + F(stop.Value);
+        }
+
+        /// <summary>解析 SDP 的 t=&lt;start&gt; &lt;stop&gt;（Unix 秒时间戳），无法解析时返回 (null, null)。</summary>
+        private static (DateTime? Start, DateTime? Stop) ParseTiming(string sdp)
+        {
+            if (string.IsNullOrEmpty(sdp))
+            {
+                return (null, null);
+            }
+            foreach (var raw in sdp.Replace("\r", "").Split('\n'))
+            {
+                var line = raw.Trim();
+                if (!line.StartsWith("t=", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+                var parts = line.Substring(2).Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length >= 2
+                    && long.TryParse(parts[0], out var startSec) && long.TryParse(parts[1], out var stopSec))
+                {
+                    var start = DateTimeOffset.FromUnixTimeSeconds(startSec).LocalDateTime;
+                    var stop = DateTimeOffset.FromUnixTimeSeconds(stopSec).LocalDateTime;
+                    return (start, stop);
+                }
+            }
+            return (null, null);
+        }
+
+        /// <summary>处理回放控制（SIP INFO，Content-Type: Application/MANSRTSP）：暂停/继续/倍速/定位。</summary>
+        private void HandleInfo(SipMessage message)
+        {
+            var streamer = _streamer;
+            if (streamer == null)
+            {
+                Log.Info(_tag, "收到 INFO 控制，但当前没有进行中的媒体会话，仅回 200");
+                return;
+            }
+            if (!_playbackMode)
+            {
+                Log.Info(_tag, "收到 INFO 控制，但当前会话是实时点播，忽略（仅回 200）");
+                return;
+            }
+
+            var body = message.BodyText(_encoding);
+            var upper = (body ?? "").ToUpperInvariant();
+
+            if (upper.Contains("PAUSE"))
+            {
+                streamer.Pause();
+                Log.Info(_tag, "<<< 回放控制：暂停");
+                return;
+            }
+
+            if (upper.Contains("PLAY"))
+            {
+                // 倍速（Scale: 0.5 / 2 / 4 …）
+                var scale = ParseHeaderNumber(body, "Scale");
+                if (scale.HasValue)
+                {
+                    streamer.SetScale(scale.Value);
+                    Log.Info(_tag, "<<< 回放控制：倍速 " + scale.Value.ToString("0.##"));
+                }
+
+                // 定位（Range: npt=&lt;秒&gt;-）或继续（Range: npt=now-）
+                var npt = ParseNpt(body);
+                if (npt == 0)
+                {
+                    streamer.Resume();
+                    Log.Info(_tag, "<<< 回放控制：继续");
+                }
+                else if (npt > 0)
+                {
+                    streamer.Seek(npt.Value);
+                }
+                else if (!scale.HasValue)
+                {
+                    // 只有 PLAY 没有附加参数：视为继续
+                    streamer.Resume();
+                    Log.Info(_tag, "<<< 回放控制：继续（无参数 PLAY）");
+                }
+                return;
+            }
+
+            Log.Info(_tag, "收到未识别的回放控制报文（仅回 200）：" + body);
+        }
+
+        /// <summary>解析 MANSRTSP 头部（如 Scale / CSeq），返回数值。</summary>
+        private static double? ParseHeaderNumber(string body, string name)
+        {
+            var idx = body.IndexOf(name + ":", StringComparison.OrdinalIgnoreCase);
+            if (idx < 0)
+            {
+                return null;
+            }
+            var value = body.Substring(idx + name.Length + 1).Split('\r', '\n')[0].Trim();
+            if (double.TryParse(value, out var number))
+            {
+                return number;
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// 解析 Range: npt=…：npt=now- 返回 0（继续播放）；npt=&lt;秒&gt;- 返回秒数（定位）；
+        /// 无法解析返回 -1。
+        /// </summary>
+        private static double? ParseNpt(string body)
+        {
+            var idx = body.IndexOf("Range:", StringComparison.OrdinalIgnoreCase);
+            if (idx < 0)
+            {
+                return null;
+            }
+            var line = body.Substring(idx + "Range:".Length).Split('\r', '\n')[0];
+            int npt = line.IndexOf("npt=", StringComparison.OrdinalIgnoreCase);
+            if (npt < 0)
+            {
+                return null;
+            }
+            var value = line.Substring(npt + 4).TrimStart();
+            if (value.StartsWith("now", StringComparison.OrdinalIgnoreCase))
+            {
+                return 0;
+            }
+            int dash = value.IndexOf('-');
+            var number = dash >= 0 ? value.Substring(0, dash) : value;
+            if (double.TryParse(number, out var seconds))
+            {
+                return seconds;
+            }
+            return null;
         }
 
         private void HandleSubscribe(SipMessage message)
         {
             var eventName = message["Event"];
-            Log.Info(_tag, "订阅 Event=" + eventName);
+            var body = message.BodyText(_encoding);
+            Log.Info(_tag, "订阅 Event=" + (string.IsNullOrEmpty(eventName) ? "(空)" : eventName));
 
             if (eventName.IndexOf("Catalog", StringComparison.OrdinalIgnoreCase) >= 0)
             {
@@ -358,6 +526,64 @@ namespace GB28181.Simulator
                         Log.Warn(_tag, "发送目录通知失败：" + ex.Message);
                     }
                 });
+            }
+
+            // 事件/报警订阅：平台 DeviceEventSubscribe / DeviceAlarmSubscribe 用
+            // SUBSCRIBE + 报文体 CmdType=Alarm 的 CatalogQuery（Event 头通常为 presence）
+            bool isEventSubscribe =
+                eventName.IndexOf("presence", StringComparison.OrdinalIgnoreCase) >= 0
+                || eventName.IndexOf("Alarm", StringComparison.OrdinalIgnoreCase) >= 0
+                || (body.IndexOf("<CmdType>", StringComparison.OrdinalIgnoreCase) >= 0
+                    && body.IndexOf("Alarm", StringComparison.OrdinalIgnoreCase) >= 0);
+            if (isEventSubscribe)
+            {
+                bool cancel = string.Equals(message["Expires"], "0", StringComparison.OrdinalIgnoreCase);
+                _eventSubscribed = !cancel;
+                Log.Info(_tag, "事件订阅：" + (cancel ? "取消订阅" : "已订阅，开始周期上报事件"));
+                if (!cancel)
+                {
+                    EnsureEventLoop();
+                    // 订阅成功立即上报一次事件，便于平台侧验证事件链路
+                    ThreadPool.QueueUserWorkItem(_ =>
+                    {
+                        try
+                        {
+                            Thread.Sleep(200);
+                            SendEvent(5, "事件订阅成功，上报一条测试事件");
+                        }
+                        catch (Exception ex)
+                        {
+                            Log.Warn(_tag, "事件订阅后上报失败：" + ex.Message);
+                        }
+                    });
+                }
+            }
+        }
+
+        /// <summary>事件订阅激活后启动周期上报线程（每 15 秒轮换事件类型），已运行则复用。</summary>
+        private void EnsureEventLoop()
+        {
+            var t = _eventThread;
+            if (t != null && t.IsAlive)
+            {
+                return;
+            }
+            _eventThread = new Thread(EventLoop) { IsBackground = true, Name = "evt-" + _tag };
+            _eventThread.Start();
+        }
+
+        private void EventLoop()
+        {
+            int eventType = 4; // 从移动侦测开始轮换
+            while (_eventSubscribed && _running)
+            {
+                SleepInterruptible(15);
+                if (!_eventSubscribed || !_running)
+                {
+                    return;
+                }
+                SendEvent(eventType, EventDescription(eventType));
+                eventType = eventType % 5 + 1;
             }
         }
 
@@ -616,6 +842,8 @@ namespace GB28181.Simulator
 
             _streamer = null;
             streamer.Stop();
+            _playbackMode = false;
+            _playbackInfo = "";
             Log.Info(_tag, "<<< 停止发流（" + reason + "），已发 " + streamer.SentPackets + " 包 / " + streamer.SentBytes + " 字节");
         }
 
@@ -698,6 +926,8 @@ namespace GB28181.Simulator
 
         private void AlarmLoop()
         {
+            // 周期自动上报，事件类型轮换（视频丢失 → 视频遮挡 → 存储故障 → 移动侦测 → 外部报警）
+            int eventType = 1;
             while (_running)
             {
                 SleepInterruptible(_options.Alarm.AutoIntervalSeconds);
@@ -705,21 +935,43 @@ namespace GB28181.Simulator
                 {
                     return;
                 }
-                SendAlarm("模拟报警（周期自动上报）");
+                SendEvent(eventType, EventDescription(eventType));
+                eventType = eventType % 5 + 1;
             }
         }
 
+        /// <summary>手动触发一次外部报警（控制台按键 a）。</summary>
         private void SendAlarm(string description)
+        {
+            SendEvent(5, description);
+        }
+
+        /// <summary>上报一条事件（CmdType=Alarm，带 EventType），优先级随机 1-4。</summary>
+        private void SendEvent(int eventType, string description)
         {
             try
             {
                 var priority = Random.Shared.Next(1, 5);
-                SendRequest("MESSAGE", GbXml.Alarm(_device, NextSn(), _options.Encoding, priority, description));
-                Log.Info(_tag, ">>> 上报报警：优先级=" + priority + "，" + description);
+                SendRequest("MESSAGE", GbXml.Alarm(_device, NextSn(), _options.Encoding, priority, description, eventType));
+                Log.Info(_tag, ">>> 上报事件：" + EventDescription(eventType)
+                               + "（优先级=" + priority + "）" + description);
             }
             catch (Exception ex)
             {
-                Log.Warn(_tag, "报警上报失败：" + ex.Message);
+                Log.Warn(_tag, "事件上报失败：" + ex.Message);
+            }
+        }
+
+        /// <summary>GB28181 报警事件类型的中文描述。</summary>
+        private static string EventDescription(int eventType)
+        {
+            switch (eventType)
+            {
+                case 1: return "视频信号丢失";
+                case 2: return "视频遮挡";
+                case 3: return "存储介质故障";
+                case 4: return "移动侦测";
+                default: return "外部报警";
             }
         }
 

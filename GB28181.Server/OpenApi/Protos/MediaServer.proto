@@ -108,6 +108,34 @@ service MediaServer {
       body: "*"
     };
   }
+
+  // 截图（统一能力入口）
+  // 接口：MediaServer/GetSnap —— 对指定流截图
+  // 作用：按「当前使用的流媒体服务器」类型自动对接对应截图接口
+  //       （内置流媒体：GET /index/api/getSnap 直接返回 JPEG；
+  //         ZLMediaKit：POST /index/api/getSnap 生成截图文件后按返回路径下载 JPEG；
+  //         其它类型暂不支持并返回原因）。调用方不感知底层是哪个流媒体。
+  // 入参：stream 流名（内置流媒体 / ZLM 为 SSRC 十六进制大写）；timeout 超时毫秒（可选，默认 4000，上限 10000）。
+  // 返回：MediaSnapReply —— success/message/type + image（JPEG 字节，JSON 通道为 base64）+ image_url（可选，可直接访问的图片地址）。
+  rpc GetSnap (MediaSnapRequest) returns (MediaSnapReply) {
+    option (google.api.http) = {
+      post: "/open/v1/MediaServer/GetSnap"
+      body: "*"
+    };
+  }
+
+  // 获取播放地址（统一能力入口）
+  // 接口：MediaServer/GetPlayUrl —— 获取指定流的可播放地址
+  // 作用：按「当前使用的流媒体服务器」类型生成可播放 URL（内置流媒体/ZLM：HTTP-FLV + HLS；
+  //       M7S：/flv/ 前缀 HTTP-FLV；SRS/custom：常规 HTTP-FLV）。调用方不感知底层是哪个流媒体。
+  // 入参：stream 流名（内置流媒体 / ZLM 为 SSRC 十六进制大写）。
+  // 返回：MediaPlayUrlReply —— success/message/type/app + flv_url/hls_url（外网 host/端口映射由前端按当前访问地址处理）。
+  rpc GetPlayUrl (MediaPlayUrlRequest) returns (MediaPlayUrlReply) {
+    option (google.api.http) = {
+      post: "/open/v1/MediaServer/GetPlayUrl"
+      body: "*"
+    };
+  }
 }
 
 message MediaServerEmpty {
@@ -176,4 +204,34 @@ message MediaStreamListReply {
   string message = 2;
   string type = 3;                    // 当前服务器类型：zlm / srs / m7s / custom
   repeated MediaStreamItem streams = 4;
+}
+
+// 截图请求（统一能力入口）
+message MediaSnapRequest {
+  string stream = 1;    // 流名（内置流媒体 / ZLM 为 SSRC 十六进制大写）
+  int32 timeout = 2;    // 超时毫秒（可选，默认 4000，上限 10000）
+}
+
+// 截图返回（统一输出）：成功时 image 为 JPEG 字节（gRPC JSON 通道编码为 base64 字符串）
+message MediaSnapReply {
+  bool success = 1;         // 是否成功
+  string message = 2;       // 失败原因 / 成功说明
+  string type = 3;          // 实际使用的流媒体类型（builtin / zlm / …）
+  bytes image = 4;          // JPEG 图片字节
+  string image_url = 5;     // 可直接访问的图片地址（ZLMediaKit 生成文件时返回；内置流媒体为空）
+}
+
+// 播放地址请求（统一能力入口）
+message MediaPlayUrlRequest {
+  string stream = 1;    // 流名（内置流媒体 / ZLM 为 SSRC 十六进制大写）
+}
+
+// 播放地址返回（统一输出）：成功时 flv_url / hls_url 为可播放地址
+message MediaPlayUrlReply {
+  bool success = 1;         // 是否成功
+  string message = 2;       // 失败原因 / 成功说明
+  string type = 3;          // 实际使用的流媒体类型（builtin / zlm / m7s / srs / …）
+  string app = 4;           // 应用名（rtp / live …）
+  string flv_url = 5;       // HTTP-FLV 播放地址
+  string hls_url = 6;       // HLS 播放地址（内置流媒体 / ZLM 提供；其它类型为空）
 }

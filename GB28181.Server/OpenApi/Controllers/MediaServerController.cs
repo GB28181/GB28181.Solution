@@ -214,11 +214,91 @@ namespace GB28181.Server.OpenApi.Controllers
                 return RespResult.Faild("查询失败：" + ex.Message);
             }
         }
+
+        /// <summary>
+        /// 截图（统一能力入口）：按当前使用的流媒体服务器类型自动对接其截图接口，
+        /// 统一返回 JPEG 字节（base64）与可访问地址。设备详情页「截图」按钮调用。
+        /// </summary>
+        [HttpPost("snap")]
+        public async Task<RespResultData> Snap([FromBody] MediaSnapRequestDto req)
+        {
+            try
+            {
+                if (req == null || string.IsNullOrWhiteSpace(req.Stream))
+                {
+                    return RespResult.Faild("缺少流名（stream）", ResponseCode.DATA_ERROR);
+                }
+                var result = await MediaCapability.CaptureSnapshotAsync(
+                    req.Stream, req.Timeout > 0 ? req.Timeout : 4000);
+                if (!result.Success)
+                {
+                    return RespResult.Faild(result.Message, ResponseCode.System_ERROR);
+                }
+                return RespResult.Sucess(new
+                {
+                    success = true,
+                    message = result.Message,
+                    type = result.Type,
+                    image = result.Image == null ? "" : Convert.ToBase64String(result.Image),
+                    image_url = result.ImageUrl ?? ""
+                });
+            }
+            catch (Exception ex)
+            {
+                return RespResult.Faild("截图失败：" + ex.Message);
+            }
+        }
+
+        /// <summary>
+        /// 获取播放地址（统一能力入口）：按当前使用的流媒体服务器类型生成可播放 URL。
+        /// </summary>
+        [HttpPost("play-url")]
+        public async Task<RespResultData> PlayUrl([FromBody] MediaPlayUrlRequestDto req)
+        {
+            try
+            {
+                if (req == null || string.IsNullOrWhiteSpace(req.Stream))
+                {
+                    return RespResult.Faild("缺少流名（stream）", ResponseCode.DATA_ERROR);
+                }
+                var result = await MediaCapability.GetPlayUrlAsync(req.Stream);
+                if (!result.Success)
+                {
+                    return RespResult.Faild(result.Message, ResponseCode.System_ERROR);
+                }
+                return RespResult.Sucess(new
+                {
+                    success = true,
+                    message = result.Message,
+                    type = result.Type,
+                    app = result.App,
+                    flv_url = result.FlvUrl ?? "",
+                    hls_url = result.HlsUrl ?? ""
+                });
+            }
+            catch (Exception ex)
+            {
+                return RespResult.Faild("获取播放地址失败：" + ex.Message);
+            }
+        }
     }
 
     /// <summary>按 id 定位服务器的请求（探测/删除/切换当前项）。</summary>
     public class MediaServerIdRequestDto
     {
         public string Id { get; set; }
+    }
+
+    /// <summary>截图请求（统一能力入口）。</summary>
+    public class MediaSnapRequestDto
+    {
+        public string Stream { get; set; }
+        public int Timeout { get; set; }
+    }
+
+    /// <summary>播放地址请求（统一能力入口）。</summary>
+    public class MediaPlayUrlRequestDto
+    {
+        public string Stream { get; set; }
     }
 }

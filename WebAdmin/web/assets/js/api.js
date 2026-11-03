@@ -459,6 +459,28 @@
             return post('/MediaServer/ListStreams', {});
         },
 
+        /**
+         * 截图（统一能力入口）：按当前使用的流媒体服务器类型自动对接其截图接口
+         * @param {string} stream 流名（内置流媒体 / ZLM 为 SSRC 十六进制大写）
+         * @param {number} timeout 超时毫秒（可选）
+         * @returns {object} {success, message, type, image(base64 JPEG), image_url}
+         */
+        getSnap: function (stream, timeout) {
+            return post('/MediaServer/GetSnap', {
+                stream: stream || '',
+                timeout: Number(timeout) || 4000
+            });
+        },
+
+        /**
+         * 获取播放地址（统一能力入口）：按当前使用的流媒体服务器类型生成可播放 URL
+         * @param {string} stream 流名（内置流媒体 / ZLM 为 SSRC 十六进制大写）
+         * @returns {object} {success, message, type, app, flv_url, hls_url}
+         */
+        getPlayUrl: function (stream) {
+            return post('/MediaServer/GetPlayUrl', { stream: stream || '' });
+        },
+
         /* --------------------------------------------------------------
          * PlatformConfig（平台自身接入配置）—— Protos/PlatformConfig.proto
          * 说明：读写服务端 Config/gb28181.xml，即「本平台用哪个 SIP 编码、

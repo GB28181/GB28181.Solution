@@ -254,6 +254,12 @@ namespace GB28181.BuiltInMedia
             }
         }
 
+        /// <summary>截图：把最近一个关键帧解码成 JPEG；失败（无关键帧/ffmpeg 不可用/超时）返回 null。</summary>
+        public byte[] CaptureSnapshot(ILog log, int timeoutMs = 4000)
+        {
+            return SnapshotCapturer.Capture(GetLastKeyFrame(), log, timeoutMs);
+        }
+
         /// <summary>最近一帧音频（供新观看者开播即有声），无音频时返回 null。</summary>
         public AudioChunk GetLastAudioChunk()
         {

@@ -178,14 +178,22 @@ namespace GB28181.Simulator
                    "</Notify>";
         }
 
-        /// <summary>报警上报（Notify / Alarm）</summary>
-        public static string Alarm(DeviceOptions device, int sn, string encodingName, int priority, string description)
+        /// <summary>
+        /// 报警/事件上报（Notify / Alarm）。
+        /// eventType 为 GB28181 报警事件类型：1=视频信号丢失 2=视频遮挡/设备离线 3=存储介质故障
+        /// 4=动态检测（移动侦测）5=外部报警；传 0 时不输出 EventType 元素（兼容旧报文）。
+        /// </summary>
+        public static string Alarm(DeviceOptions device, int sn, string encodingName, int priority, string description, int eventType = 0)
         {
+            var eventTypeLine = eventType > 0
+                ? "  <EventType>" + eventType + "</EventType>\n"
+                : "";
             return Head(encodingName) +
                    "<Notify>\n" +
                    "  <CmdType>Alarm</CmdType>\n" +
                    "  <SN>" + sn + "</SN>\n" +
                    "  <DeviceID>" + Esc(device.DeviceId) + "</DeviceID>\n" +
+                   eventTypeLine +
                    "  <AlarmPriority>" + priority + "</AlarmPriority>\n" +
                    "  <AlarmMethod>5</AlarmMethod>\n" +
                    "  <AlarmTime>" + DateTime.Now.ToString("yyyy-MM-ddTHH:mm:ss") + "</AlarmTime>\n" +
