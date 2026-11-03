@@ -14,7 +14,9 @@ namespace GB28181.Net
         H263 = 34,  // Video.
         PS = 96,    // Video.
         //MPEG4 = 97,  // video.
-        H264 = 98  // Video.
+        H264 = 98,  // Video.
+        H265 = 99,  // Video（GB/T 28181-2022 附录：H.265 载荷类型 99）
+        AAC = 100   // Audio（GB/T 28181-2022 附录：AAC 载荷类型 100）
     }
 
     public class SDPMediaFormat

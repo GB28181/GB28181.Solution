@@ -184,5 +184,20 @@ namespace GB28181.Servers.SIPMonitor
                     .ToList();
             }
         }
+
+        /// <summary>按 Call-Id 查记录；找不到返回 null。供内存会话缓存缺失时重建 BYE 用。</summary>
+        public static Record GetByCallId(string callId)
+        {
+            if (string.IsNullOrEmpty(callId))
+            {
+                return null;
+            }
+
+            lock (_sync)
+            {
+                return _cache.FirstOrDefault(r =>
+                    string.Equals(r.CallId, callId, StringComparison.OrdinalIgnoreCase));
+            }
+        }
     }
 }

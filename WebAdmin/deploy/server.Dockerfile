@@ -4,6 +4,11 @@
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0
 
+# 内置流媒体 H.265(H.264) 转码依赖 ffmpeg（aspnet 镜像为 Debian 系）
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
+
 ENV TZ=Asia/Shanghai
 ENV ASPNETCORE_ENVIRONMENT=Development
 

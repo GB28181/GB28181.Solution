@@ -15,6 +15,12 @@ namespace GB28181.Server.Data
         public DateTime LastRegister { get; set; }
         public DateTime LastKeepalive { get; set; }
         public DateTime LastMessage { get; set; }
+        /// <summary>设备最近一次 REGISTER 声明的 X-GB-Ver 原始值</summary>
+        public string ReportedVersion { get; set; }
+        /// <summary>解析后的有效协议版本（2016 / 2022）</summary>
+        public string EffectiveVersion { get; set; }
+        /// <summary>有效版本来源：override / register / history / platform / default</summary>
+        public string EffectiveVersionSource { get; set; }
     }
 
     /// <summary>gb_play_session 表里处于 PLAYING 的一行（会话对账用）</summary>
@@ -73,7 +79,8 @@ namespace GB28181.Server.Data
             using (SqliteConnection conn = GbDatabase.Open())
             using (SqliteCommand cmd = conn.CreateCommand())
             {
-                cmd.CommandText = "SELECT device_id, remote_ep, last_register, last_keepalive, last_message FROM gb_device;";
+                cmd.CommandText = @"SELECT device_id, remote_ep, last_register, last_keepalive, last_message,
+       reported_version, effective_version, effective_version_source FROM gb_device;";
                 using (SqliteDataReader reader = cmd.ExecuteReader())
                 {
                     while (reader.Read())
@@ -84,7 +91,10 @@ namespace GB28181.Server.Data
                             RemoteEp = reader.IsDBNull(1) ? "" : reader.GetString(1),
                             LastRegister = ParseTime(reader.IsDBNull(2) ? null : reader.GetString(2)),
                             LastKeepalive = ParseTime(reader.IsDBNull(3) ? null : reader.GetString(3)),
-                            LastMessage = ParseTime(reader.IsDBNull(4) ? null : reader.GetString(4))
+                            LastMessage = ParseTime(reader.IsDBNull(4) ? null : reader.GetString(4)),
+                            ReportedVersion = reader.IsDBNull(5) ? "" : reader.GetString(5),
+                            EffectiveVersion = reader.IsDBNull(6) ? "" : reader.GetString(6),
+                            EffectiveVersionSource = reader.IsDBNull(7) ? "" : reader.GetString(7)
                         });
                     }
                 }
@@ -103,22 +113,28 @@ namespace GB28181.Server.Data
                 using (SqliteCommand cmd = conn.CreateCommand())
                 {
                     cmd.CommandText = @"
-INSERT INTO gb_device(device_id, remote_ep, online, first_register, last_register, last_keepalive, last_message, updated_at)
-VALUES($id, $ep, $online, $lr, $lr, $lk, $lm, $now)
+INSERT INTO gb_device(device_id, remote_ep, online, first_register, last_register, last_keepalive, last_message, reported_version, effective_version, effective_version_source, updated_at)
+VALUES($id, $ep, $online, $lr, $lr, $lk, $lm, $rv, $ev, $vs, $now)
 ON CONFLICT(device_id) DO UPDATE SET
-  remote_ep      = CASE WHEN excluded.remote_ep IS NULL OR excluded.remote_ep = '' THEN gb_device.remote_ep ELSE excluded.remote_ep END,
-  online         = excluded.online,
-  first_register = COALESCE(gb_device.first_register, excluded.first_register),
-  last_register  = CASE WHEN excluded.last_register IS NULL THEN gb_device.last_register ELSE excluded.last_register END,
-  last_keepalive = CASE WHEN excluded.last_keepalive IS NULL THEN gb_device.last_keepalive ELSE excluded.last_keepalive END,
-  last_message   = CASE WHEN excluded.last_message IS NULL THEN gb_device.last_message ELSE excluded.last_message END,
-  updated_at     = excluded.updated_at;";
+  remote_ep        = CASE WHEN excluded.remote_ep IS NULL OR excluded.remote_ep = '' THEN gb_device.remote_ep ELSE excluded.remote_ep END,
+  online           = excluded.online,
+  first_register   = COALESCE(gb_device.first_register, excluded.first_register),
+  last_register    = CASE WHEN excluded.last_register IS NULL THEN gb_device.last_register ELSE excluded.last_register END,
+  last_keepalive   = CASE WHEN excluded.last_keepalive IS NULL THEN gb_device.last_keepalive ELSE excluded.last_keepalive END,
+  last_message     = CASE WHEN excluded.last_message IS NULL THEN gb_device.last_message ELSE excluded.last_message END,
+  reported_version = CASE WHEN excluded.reported_version IS NULL OR excluded.reported_version = '' THEN gb_device.reported_version ELSE excluded.reported_version END,
+  effective_version = CASE WHEN excluded.effective_version IS NULL OR excluded.effective_version = '' THEN gb_device.effective_version ELSE excluded.effective_version END,
+  effective_version_source = CASE WHEN excluded.effective_version_source IS NULL OR excluded.effective_version_source = '' THEN gb_device.effective_version_source ELSE excluded.effective_version_source END,
+  updated_at       = excluded.updated_at;";
                     cmd.Parameters.AddWithValue("$id", info.DeviceId);
                     cmd.Parameters.Add("$ep", SqliteType.Text).Value = string.IsNullOrEmpty(info.RemoteEP) ? (object)DBNull.Value : info.RemoteEP;
                     cmd.Parameters.AddWithValue("$online", info.Online ? 1 : 0);
                     cmd.Parameters.Add("$lr", SqliteType.Text).Value = Text(info.LastRegister);
                     cmd.Parameters.Add("$lk", SqliteType.Text).Value = Text(info.LastKeepalive);
                     cmd.Parameters.Add("$lm", SqliteType.Text).Value = Text(info.LastMessage);
+                    cmd.Parameters.Add("$rv", SqliteType.Text).Value = Text(info.ReportedVersion);
+                    cmd.Parameters.Add("$ev", SqliteType.Text).Value = Text(info.EffectiveVersion);
+                    cmd.Parameters.Add("$vs", SqliteType.Text).Value = Text(info.EffectiveVersionSource);
                     cmd.Parameters.AddWithValue("$now", DateTime.Now.ToString(TimeFmt, CultureInfo.InvariantCulture));
                     cmd.ExecuteNonQuery();
                 }
@@ -126,6 +142,35 @@ ON CONFLICT(device_id) DO UPDATE SET
         }
 
         // ------------------------------------------------------------ 注册记录
+
+        /// <summary>
+        /// 更新一台设备的协议版本（注册时随 X-GB-Ver 解析结果写入；空值不覆盖已有值）。
+        /// </summary>
+        internal static void UpdateDeviceVersion(string deviceId, string reportedVersion, string effectiveVersion, string effectiveVersionSource)
+        {
+            if (string.IsNullOrEmpty(deviceId)) { return; }
+
+            GbDatabase.Ensure();
+            SqliteWriteQueue.Run(GbDatabase.ConnStr, conn =>
+            {
+                using (SqliteCommand cmd = conn.CreateCommand())
+                {
+                    cmd.CommandText = @"
+UPDATE gb_device SET
+  reported_version        = CASE WHEN $rv IS NULL OR $rv = '' THEN reported_version ELSE $rv END,
+  effective_version       = CASE WHEN $ev IS NULL OR $ev = '' THEN effective_version ELSE $ev END,
+  effective_version_source = CASE WHEN $vs IS NULL OR $vs = '' THEN effective_version_source ELSE $vs END,
+  updated_at              = $now
+WHERE device_id = $id;";
+                    cmd.Parameters.AddWithValue("$id", deviceId);
+                    cmd.Parameters.Add("$rv", SqliteType.Text).Value = Text(reportedVersion);
+                    cmd.Parameters.Add("$ev", SqliteType.Text).Value = Text(effectiveVersion);
+                    cmd.Parameters.Add("$vs", SqliteType.Text).Value = Text(effectiveVersionSource);
+                    cmd.Parameters.AddWithValue("$now", DateTime.Now.ToString(TimeFmt, CultureInfo.InvariantCulture));
+                    cmd.ExecuteNonQuery();
+                }
+            });
+        }
 
         /// <summary>追加一条注册/注销记录（历史流水，只增不改）</summary>
         internal static void AddRegistration(string deviceId, string remoteEp, string evt, DateTime occurredAt)

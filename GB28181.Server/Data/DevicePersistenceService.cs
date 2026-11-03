@@ -47,6 +47,9 @@ namespace GB28181.Server.Data
             public string DeviceId;
             public string RemoteEP;
             public bool Unregistered;
+            public string ReportedVersion;
+            public string EffectiveVersion;
+            public string EffectiveVersionSource;
             public DateTime OccurredAt;
         }
 
@@ -168,7 +171,8 @@ namespace GB28181.Server.Data
             List<PersistedDevice> devices = DeviceRepository.LoadDevices();
             foreach (PersistedDevice d in devices)
             {
-                DeviceCommRegistry.Restore(d.DeviceId, d.RemoteEp, d.LastRegister, d.LastKeepalive, d.LastMessage);
+                DeviceCommRegistry.Restore(d.DeviceId, d.RemoteEp, d.LastRegister, d.LastKeepalive, d.LastMessage,
+                    d.ReportedVersion, d.EffectiveVersion, d.EffectiveVersionSource);
             }
             if (devices.Count > 0)
             {
@@ -178,7 +182,8 @@ namespace GB28181.Server.Data
 
         // ------------------------------------------------------------ 事件入队
 
-        private void OnRegistrationChanged(string deviceId, string remoteEP, bool unregistered)
+        private void OnRegistrationChanged(string deviceId, string remoteEP, bool unregistered,
+            string reportedVersion, string effectiveVersion, string effectiveVersionSource)
         {
             if (string.IsNullOrEmpty(deviceId)) { return; }
             _registrations.Enqueue(new RegistrationEvent
@@ -186,6 +191,9 @@ namespace GB28181.Server.Data
                 DeviceId = deviceId,
                 RemoteEP = remoteEP,
                 Unregistered = unregistered,
+                ReportedVersion = reportedVersion ?? "",
+                EffectiveVersion = effectiveVersion ?? "",
+                EffectiveVersionSource = effectiveVersionSource ?? "",
                 OccurredAt = DateTime.Now
             });
             Trim(_registrations);
@@ -236,6 +244,11 @@ namespace GB28181.Server.Data
             while (_registrations.TryDequeue(out item))
             {
                 DeviceRepository.AddRegistration(item.DeviceId, item.RemoteEP, item.Unregistered ? "UNREGISTER" : "REGISTER", item.OccurredAt);
+                // 注册成功时把本次解析出的协议版本落到设备行（注销时不需要）
+                if (!item.Unregistered)
+                {
+                    DeviceRepository.UpdateDeviceVersion(item.DeviceId, item.ReportedVersion, item.EffectiveVersion, item.EffectiveVersionSource);
+                }
             }
         }
 

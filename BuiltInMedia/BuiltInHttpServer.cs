@@ -307,6 +307,9 @@ namespace GB28181.BuiltInMedia
                 ["code"] = 0,
                 ["data"] = new JArray(new JObject
                 {
+                    // 供平台探测区分：内置流媒体与 ZLM 端口重叠且接口同形，
+                    // 只有这个标记能证明当前 8037 上跑的是内置服务而不是 ZLM。
+                    ["general.mediaServerId"] = "builtin",
                     ["api.secret"] = string.Empty,
                     ["rtp_proxy.port"] = _rtpPort.ToString(),
                     ["http.port"] = Port.ToString(),
@@ -344,7 +347,7 @@ namespace GB28181.BuiltInMedia
                 stream.AddSession(session);
                 _log.Info("内置流媒体：WebRTC 会话建立 " + session.Id.ToString("N")
                           + "，app=" + app + " stream=" + stream.Name
-                          + " 媒体端口=" + session.MediaPort
+                          + " 媒体端口=" + session.MediaPort + "（本地绑定 " + session.BindPort + "）"
                           + " 候选=" + string.Join(",", candidates));
 
                 return new JObject

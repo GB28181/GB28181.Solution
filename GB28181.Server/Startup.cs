@@ -57,8 +57,8 @@ namespace GB28181.Service
             services.AddHostedService<GB28181.Server.Data.DevicePersistenceService>();
             // 监控后台（WebAdmin）专用接口的服务层；接口挂在 /admin/api，与 /v1 公开接口分开
             services.AddSingleton<GB28181.Server.WebAdmin.WebAdminChannelRefreshService>();
-            // 内置流媒体（RTP 收流 + PS→H264 + WebRTC 应答）：仅当「当前使用」的
-            // 流媒体服务器 type=builtin 时占用 9000/8037/22805，与 ZLM 端口保持一致
+            // 内置流媒体（RTP 收流 + PS→H264 + WebRTC 应答）：使用独立端口
+            // （默认 8038/tcp、9010/udp、22807/udp），可与 ZLMediaKit 同时运行
             services.AddHostedService<BuiltInMediaService>();
             services.AddGrpc();
 
@@ -111,6 +111,10 @@ namespace GB28181.Service
         // This method gets called by the runtime. Use this method to configure the HTTP request pipeline.
         public void Configure(IApplicationBuilder app, IWebHostEnvironment env)
         {
+            // 后台定时探查是静态入口，启动时把单例点播会话管理器交给流媒体服务，
+            // 供「切换服务器 / 服务器掉线恢复」时清空实时点播复用缓存。
+            MediaServerImpl.SetSipServiceDirector(
+                app.ApplicationServices.GetService(typeof(ISIPServiceDirector)) as ISIPServiceDirector);
 
             if (env.IsDevelopment())
             {

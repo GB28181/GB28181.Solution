@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using GB28181.Net;
 using GB28181.Servers.SIPMonitor;
 using GB28181.Sys.XML;
@@ -33,6 +34,12 @@ namespace GB28181.Servers.SIPMessages
 
         /// <summary>从 SDP 的 y= 行取 SSRC（没有则返回 0）</summary>
         uint GetSSRC(string content);
+
+        /// <summary>从 SDP 取媒体源描述 f= 行（GB/T 28181 下载/回放 SDP；没有则返回 null）</summary>
+        string GetMediaSource(string content);
+
+        /// <summary>从 SDP 的 m= 行解析媒体格式 payload 列表（如 [96,98,99]；取第一个媒体行）</summary>
+        List<int> GetMediaFormats(string content);
 
         void AddMessageRequest(SIPEndPoint localEP, SIPEndPoint remoteEP, SIPRequest request);
 

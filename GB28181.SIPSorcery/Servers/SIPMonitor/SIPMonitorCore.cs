@@ -10,6 +10,8 @@ using GB28181.App;
 using GB28181.Config;
 using GB28181.Logger4Net;
 using GB28181.Net;
+using GB28181.Protocol;
+using GB28181.Servers;
 using GB28181.Servers.SIPMessages;
 using GB28181.Sys;
 using GB28181.Sys.XML;
@@ -125,7 +127,21 @@ namespace GB28181.Servers.SIPMonitor
         /// </summary>
         /// <param name="mediaPort">接收Port</param>
         /// <param name="receiveIP">接收IP</param>
-        public Tuple<int, string> RealVideoReq(int[] mediaPort, string receiveIP, bool needResult = false)
+        public Tuple<int, string> RealVideoReq(int[] mediaPort, string receiveIP, bool needResult)
+        {
+            return RealVideoReq(mediaPort, receiveIP, needResult, null);
+        }
+
+        /// <summary>
+        /// 实时视频请求（指定 Subject 目标编码）；返回 (CSeq, CallId)。
+        /// needResult=true 时按 CallId 登记等待器，供 <see cref="WaitRequestResult(string)"/>
+        /// 精确等待本会话的 200 OK。
+        /// </summary>
+        /// <param name="mediaPort">接收Port</param>
+        /// <param name="receiveIP">接收IP</param>
+        /// <param name="subjectId">INVITE Subject 里的目标编码：多通道设备传通道 ID（缺省用 DeviceId）。
+        /// To URI 始终用 DeviceId（注册的设备编码），Subject 指定要推的通道。</param>
+        public Tuple<int, string> RealVideoReq(int[] mediaPort, string receiveIP, bool needResult, string subjectId)
         {
             _mediaPort = mediaPort;
             //  _mediaPort = _msgCore.SetMediaPort();
@@ -134,7 +150,7 @@ namespace GB28181.Servers.SIPMonitor
             int cSeq = CallHelpers.CreateNewCSeq();
             string callId = CallProperties.CreateNewCallId();
             logger.Debug("RealVideoReq: DeviceId=" + DeviceId);
-            SIPURI remoteUri = new SIPURI(DeviceId, RemoteEndPoint.ToHost(), "");
+            SIPURI remoteUri = new SIPURI(DeviceId, RemoteSipHost(), "");
             SIPURI localUri = new SIPURI(_sipMsgCoreService.LocalSIPId, _sipMsgCoreService.LocalEP.ToHost(), "");
             SIPFromHeader from = new SIPFromHeader(null, localUri, fromTag);
             SIPToHeader to = new SIPToHeader(null, remoteUri, null);
@@ -149,7 +165,7 @@ namespace GB28181.Servers.SIPMonitor
             sipRequest.Header.UserAgent = GBSIPConstants.SIP_USERAGENT_STRING;
             sipRequest.Header.CSeq = cSeq;
             sipRequest.Header.CallId = callId;
-            sipRequest.Header.Subject = SetSubject();
+            sipRequest.Header.Subject = SetSubject(subjectId ?? DeviceId);
             sipRequest.Header.ContentType = SIPHeader.ContentTypes.Application_SDP;
             sipRequest.Body = SetMediaReq(receiveIP, mediaPort);
             _sipMsgCoreService.SendReliableRequest(RemoteEndPoint, sipRequest);
@@ -235,6 +251,27 @@ namespace GB28181.Servers.SIPMonitor
             _sipMsgCoreService.SendRequest(RemoteEndPoint, ackReq);
         }
 
+        /// <summary>
+        /// 设备对点播请求回终态失败响应（如 400/486/488）时，按 CallId 立即完成等待器，
+        /// 让 WaitRequestResult 快速返回（而非等满 WaitResultSeconds），
+        /// 同时保留失败响应供调用方区分「设备拒绝」与「超时」。
+        /// </summary>
+        public void FailRequest(SIPResponse response)
+        {
+            if (response == null || response.Header == null || string.IsNullOrEmpty(response.Header.CallId))
+            {
+                return;
+            }
+            string callId = response.Header.CallId;
+            if (!_responseWaiters.TryGetValue(callId, out TaskCompletionSource<Tuple<SIPRequest, SIPResponse>> waiter))
+            {
+                return;   // 非点播等待（订阅/目录等），无需处理
+            }
+            _syncRequestContext.TryGetValue(callId, out SIPRequest session);
+            waiter.TrySetResult(new Tuple<SIPRequest, SIPResponse>(session, response));
+            logger.Warn("设备拒绝请求：status=" + (int)response.Status + "，CallId=" + callId + "，DeviceId=" + DeviceId);
+        }
+
         private FileStream m_fs;
         //private void RtpChannel_OnFrameReady(RTPFrame frame)
         //{
@@ -281,34 +318,60 @@ namespace GB28181.Servers.SIPMonitor
         {
             try
             {
-                if (!_syncRequestContext.Keys.Contains(sessionid)) return false;
-                SIPRequest reqSession = _syncRequestContext[sessionid];
-                if (reqSession == null)
+                if (_syncRequestContext.Keys.Contains(sessionid))
+                {
+                    SIPRequest reqSession = _syncRequestContext[sessionid];
+                    if (reqSession != null)
+                    {
+                        SIPURI localUri = new SIPURI(_sipMsgCoreService.LocalSIPId, _sipMsgCoreService.LocalEP.ToHost(), "");
+                        SIPURI remoteUri = new SIPURI(DeviceId, RemoteEndPoint.ToHost(), "");
+                        SIPFromHeader from = reqSession.Header.From;
+                        SIPToHeader to = reqSession.Header.To;
+                        // 优先用该会话自己的 To-Tag，避免并发点播时串到其他对话
+                        to.ToTag = _toTags.TryGetValue(sessionid, out string sessionToTag) ? sessionToTag : _toTag;
+                        SIPRequest byeReq = _sipTransport.GetRequest(SIPMethodsEnum.BYE, remoteUri);
+                        SIPHeader header = new SIPHeader(from, to, reqSession.Header.CSeq + 1, reqSession.Header.CallId)
+                        {
+                            CSeqMethod = SIPMethodsEnum.BYE,
+                            // 缺失 Via 会导致事务创建失败、BYE 发不出去，设备侧会话一直挂着（表现为再次点播被拒）
+                            Vias = HasVias(reqSession.Header.Vias) ? reqSession.Header.Vias : byeReq.Header.Vias,
+                            UserAgent = GBSIPConstants.SIP_USERAGENT_STRING,
+                            Contact = reqSession.Header.Contact
+                        };
+                        byeReq.Header = header;
+                        Stop();
+                        // 同无参 BYE：事务方式会对 Via 做校验，缺失时 BYE 直接发不出去，改为直发
+                        _sipMsgCoreService.SendRequest(RemoteEndPoint, byeReq);
+                        _syncRequestContext.TryRemove(sessionid, out reqSession);
+                        _toTags.TryRemove(sessionid, out string _);
+                        LiveSessionStore.Remove(sessionid);
+                        return true;
+                    }
+                }
+
+                // 内存会话缓存没有该会话（进程重启过、或会话被提前清理）：
+                // 从落盘记录重建 BYE，把设备侧还挂着的会话释放掉。
+                // 否则设备并发路数被这些“幽灵会话”占满，新的点播 INVITE 会被拒（408/486）。
+                LiveSessionStore.Record rec = LiveSessionStore.GetByCallId(sessionid);
+                if (rec == null || string.IsNullOrEmpty(rec.CallId))
                 {
                     return false;
                 }
-                SIPURI localUri = new SIPURI(_sipMsgCoreService.LocalSIPId, _sipMsgCoreService.LocalEP.ToHost(), "");
-                SIPURI remoteUri = new SIPURI(DeviceId, RemoteEndPoint.ToHost(), "");
-                SIPFromHeader from = reqSession.Header.From;
-                SIPToHeader to = reqSession.Header.To;
-                // 优先用该会话自己的 To-Tag，避免并发点播时串到其他对话
-                to.ToTag = _toTags.TryGetValue(sessionid, out string sessionToTag) ? sessionToTag : _toTag;
-                SIPRequest byeReq = _sipTransport.GetRequest(SIPMethodsEnum.BYE, remoteUri);
-                SIPHeader header = new SIPHeader(from, to, reqSession.Header.CSeq + 1, reqSession.Header.CallId)
+                SIPURI recLocal = new SIPURI(_sipMsgCoreService.LocalSIPId, _sipMsgCoreService.LocalEP.ToHost(), "");
+                SIPURI recRemote = new SIPURI(DeviceId, RemoteEndPoint.ToHost(), "");
+                SIPFromHeader recFrom = new SIPFromHeader(null, recLocal, rec.FromTag);
+                SIPToHeader recTo = new SIPToHeader(null, recRemote, rec.ToTag);
+                SIPRequest recBye = _sipTransport.GetRequest(SIPMethodsEnum.BYE, recRemote);
+                recBye.Header = new SIPHeader(recFrom, recTo, rec.CSeq + 1, rec.CallId)
                 {
                     CSeqMethod = SIPMethodsEnum.BYE,
-                    // 缺失 Via 会导致事务创建失败、BYE 发不出去，设备侧会话一直挂着（表现为再次点播被拒）
-                    Vias = HasVias(reqSession.Header.Vias) ? reqSession.Header.Vias : byeReq.Header.Vias,
-                    UserAgent = GBSIPConstants.SIP_USERAGENT_STRING,
-                    Contact = reqSession.Header.Contact
+                    Vias = recBye.Header.Vias,
+                    UserAgent = GBSIPConstants.SIP_USERAGENT_STRING
                 };
-                byeReq.Header = header;
-                Stop();
-                // 同无参 BYE：事务方式会对 Via 做校验，缺失时 BYE 直接发不出去，改为直发
-                _sipMsgCoreService.SendRequest(RemoteEndPoint, byeReq);
-                _syncRequestContext.TryRemove(sessionid, out reqSession);
-                _toTags.TryRemove(sessionid, out string _);
+                _sipMsgCoreService.SendRequest(RemoteEndPoint, recBye);
                 LiveSessionStore.Remove(sessionid);
+                logger.Info("ByeVideoReq: 按落盘记录补发 BYE 释放设备侧会话，DeviceId=" + DeviceId
+                            + "，CallId=" + rec.CallId);
                 return true;
             }
             catch (Exception ex)
@@ -366,6 +429,12 @@ namespace GB28181.Servers.SIPMonitor
 
             foreach (LiveSessionStore.Record record in LiveSessionStore.GetByDevice(DeviceId))
             {
+                // 内存中仍在跟踪的会话说明平台这边会话还活着（页面可能正在看）：
+                // 跳过，只清理“内存已无但落盘记录还在”的幽灵会话，避免误伤正常播放。
+                if (_syncRequestContext.ContainsKey(record.CallId))
+                {
+                    continue;
+                }
                 try
                 {
                     SIPURI localUri = new SIPURI(_sipMsgCoreService.LocalSIPId, _sipMsgCoreService.LocalEP.ToHost(), "");
@@ -429,20 +498,15 @@ namespace GB28181.Servers.SIPMonitor
                 Address = receiveIp
             };
 
-            SDPMediaFormat psFormat = new SDPMediaFormat(SDPMediaFormatsEnum.PS)
-            {
-                IsStandardAttribute = false
-            };
-            SDPMediaFormat h264Format = new SDPMediaFormat(SDPMediaFormatsEnum.H264)
-            {
-                IsStandardAttribute = false
-            };
+            List<SDPMediaFormat> videoFormats = GetVideoMediaFormats();
             SDPMediaAnnouncement media = new SDPMediaAnnouncement
             {
                 Media = SDPMediaTypesEnum.video
             };
-            media.MediaFormats.Add(psFormat);
-            media.MediaFormats.Add(h264Format);
+            foreach (SDPMediaFormat fmt in videoFormats)
+            {
+                media.MediaFormats.Add(fmt);
+            }
             media.AddExtra("a=recvonly");
 
             if (_sipAccount.StreamProtocol == ProtocolType.Tcp)
@@ -456,8 +520,10 @@ namespace GB28181.Servers.SIPMonitor
             //设置ssrc值
             string ssrc = "0" + GetRandomNumber(100000000, 999999999);
             media.AddExtra("y=" + ssrc);
-            media.AddFormatParameterAttribute(psFormat.FormatID, psFormat.Name);
-            media.AddFormatParameterAttribute(h264Format.FormatID, h264Format.Name);
+            foreach (SDPMediaFormat fmt in videoFormats)
+            {
+                media.AddFormatParameterAttribute(fmt.FormatID, fmt.Name);
+            }
             media.Port = mediaPort[0];
 
             sdp.Media.Add(media);
@@ -475,13 +541,49 @@ namespace GB28181.Servers.SIPMonitor
             rtn = r.Next(min, max + 1);
             return rtn;
         }
+
+        /// <summary>
+        /// 按设备有效协议版本生成点播/回放/下载 SDP 的视频格式列表：
+        /// 2016 → PS + H264（保持既有行为）；2022 → 追加 H.265（载荷类型 99，封装在 PS 流内）。
+        /// 以设备实际解析版本（X-GB-Ver 上报优先）为准，而不是平台配置，符合"能力优先于版本"策略。
+        /// </summary>
+        private List<SDPMediaFormat> GetVideoMediaFormats()
+        {
+            var formats = new List<SDPMediaFormat>
+            {
+                new SDPMediaFormat(SDPMediaFormatsEnum.PS) { IsStandardAttribute = false },
+                new SDPMediaFormat(SDPMediaFormatsEnum.H264) { IsStandardAttribute = false }
+            };
+            string effective = DeviceCommRegistry.EffectiveVersionOf(DeviceId);
+            if (effective == GbProtocol.Version2022)
+            {
+                formats.Add(new SDPMediaFormat(SDPMediaFormatsEnum.H265) { IsStandardAttribute = false });
+            }
+            return formats;
+        }
         /// <summary>
         /// 设置sip主题
         /// </summary>
         /// <returns></returns>
-        private string SetSubject()
+        private string SetSubject(string id)
         {
-            return DeviceId + ":" + 0 + "," + _sipMsgCoreService.LocalSIPId + ":" + new Random().Next(100, ushort.MaxValue);
+            return id + ":" + 0 + "," + _sipMsgCoreService.LocalSIPId + ":" + new Random().Next(100, ushort.MaxValue);
+        }
+
+        /// <summary>
+        /// INVITE 请求 Request-URI / To 的 host：优先用平台 SIP 域（LocalSIPId 前 10 位）。
+        /// 隧道/NAT 接入的设备（如经 FastTunnel 转发）其 RemoteEndPoint 是隧道本地端口
+        /// （如 127.0.0.1:43869），直接拿它做 URI host 会被海康等设备判为「非本机」而回 400；
+        /// SIP 域是设备注册时使用的域，兼容性最好。发送地址仍用 RemoteEndPoint，与 URI host 无关。
+        /// </summary>
+        private string RemoteSipHost()
+        {
+            string id = _sipMsgCoreService.LocalSIPId;
+            if (!string.IsNullOrEmpty(id) && id.Length >= 10)
+            {
+                return id.Substring(0, 10);
+            }
+            return RemoteEndPoint.ToHost();
         }
         #endregion
 
@@ -567,7 +669,7 @@ namespace GB28181.Servers.SIPMonitor
             int cSeq = CallHelpers.CreateNewCSeq();
             string callId = CallProperties.CreateNewCallId();
             logger.Debug("BackVideoReq: DeviceId=" + DeviceId);
-            SIPURI remoteUri = new SIPURI(DeviceId, RemoteEndPoint.ToHost(), "");
+            SIPURI remoteUri = new SIPURI(DeviceId, RemoteSipHost(), "");
             SIPURI localUri = new SIPURI(_sipMsgCoreService.LocalSIPId, _sipMsgCoreService.LocalEP.ToHost(), "");
             SIPFromHeader from = new SIPFromHeader(null, localUri, fromTag);
             SIPToHeader to = new SIPToHeader(null, remoteUri, null);
@@ -582,7 +684,7 @@ namespace GB28181.Servers.SIPMonitor
             backReq.Header.UserAgent = GBSIPConstants.SIP_USERAGENT_STRING;
             backReq.Header.CSeq = cSeq;
             backReq.Header.CallId = callId;
-            backReq.Header.Subject = SetSubject();
+            backReq.Header.Subject = SetSubject(DeviceId);
             backReq.Header.ContentType = "application/sdp";
 
             backReq.Body = SetMediaReq(localIp, _mediaPort, startTime, stopTime);
@@ -601,7 +703,7 @@ namespace GB28181.Servers.SIPMonitor
             int cSeq = CallHelpers.CreateNewCSeq();
             string callId = CallProperties.CreateNewCallId();
 
-            SIPURI remoteUri = new SIPURI(DeviceId, RemoteEndPoint.ToHost(), "");
+            SIPURI remoteUri = new SIPURI(DeviceId, RemoteSipHost(), "");
             SIPURI localUri = new SIPURI(_sipMsgCoreService.LocalSIPId, _sipMsgCoreService.LocalEP.ToHost(), "");
             SIPFromHeader from = new SIPFromHeader(null, localUri, fromTag);
             SIPToHeader to = new SIPToHeader(null, remoteUri, null);
@@ -616,7 +718,7 @@ namespace GB28181.Servers.SIPMonitor
             backReq.Header.UserAgent = GBSIPConstants.SIP_USERAGENT_STRING;
             backReq.Header.CSeq = cSeq;
             backReq.Header.CallId = callId;
-            backReq.Header.Subject = SetSubject();
+            backReq.Header.Subject = SetSubject(DeviceId);
             backReq.Header.ContentType = "application/sdp";
 
             backReq.Body = SetMediaReq(receiveIP, mediaPort, startTime, stopTime);
@@ -651,7 +753,7 @@ namespace GB28181.Servers.SIPMonitor
             int cSeq = CallHelpers.CreateNewCSeq();
             string callId = CallProperties.CreateNewCallId();
 
-            SIPURI remoteUri = new SIPURI(DeviceId, RemoteEndPoint.ToHost(), "");
+            SIPURI remoteUri = new SIPURI(DeviceId, RemoteSipHost(), "");
             SIPURI localUri = new SIPURI(_sipMsgCoreService.LocalSIPId, _sipMsgCoreService.LocalEP.ToHost(), "");
             SIPFromHeader from = new SIPFromHeader(null, localUri, fromTag);
             SIPToHeader to = new SIPToHeader(null, remoteUri, null);
@@ -666,7 +768,7 @@ namespace GB28181.Servers.SIPMonitor
             backReq.Header.UserAgent = GBSIPConstants.SIP_USERAGENT_STRING;
             backReq.Header.CSeq = cSeq;
             backReq.Header.CallId = callId;
-            backReq.Header.Subject = SetSubject();
+            backReq.Header.Subject = SetSubject(DeviceId);
             backReq.Header.ContentType = "application/sdp";
 
 
@@ -694,7 +796,7 @@ namespace GB28181.Servers.SIPMonitor
             int cSeq = CallHelpers.CreateNewCSeq();
             string callId = CallProperties.CreateNewCallId();
 
-            SIPURI remoteUri = new SIPURI(DeviceId, RemoteEndPoint.ToHost(), "");
+            SIPURI remoteUri = new SIPURI(DeviceId, RemoteSipHost(), "");
             SIPURI localUri = new SIPURI(_sipMsgCoreService.LocalSIPId, _sipMsgCoreService.LocalEP.ToHost(), "");
             SIPFromHeader from = new SIPFromHeader(null, localUri, fromTag);
             SIPToHeader to = new SIPToHeader(null, remoteUri, null);
@@ -709,7 +811,7 @@ namespace GB28181.Servers.SIPMonitor
             backReq.Header.UserAgent = GBSIPConstants.SIP_USERAGENT_STRING;
             backReq.Header.CSeq = cSeq;
             backReq.Header.CallId = callId;
-            backReq.Header.Subject = SetSubject();
+            backReq.Header.Subject = SetSubject(DeviceId);
             backReq.Header.ContentType = "application/sdp";
 
 
@@ -774,26 +876,16 @@ namespace GB28181.Servers.SIPMonitor
                 URI = DeviceId + ":" + 0
             };
 
-            SDPMediaFormat psFormat = new SDPMediaFormat(SDPMediaFormatsEnum.PS)
-            {
-                IsStandardAttribute = false
-            };
-            SDPMediaFormat h264Format = new SDPMediaFormat(SDPMediaFormatsEnum.H264)
-            {
-                IsStandardAttribute = false
-            };
-            //SDPMediaFormat mpeg4Format = new SDPMediaFormat(SDPMediaFormatsEnum.MPEG4)
-            //{
-            //    IsStandardAttribute = false
-            //};
+            List<SDPMediaFormat> videoFormats = GetVideoMediaFormats();
             SDPMediaAnnouncement media = new SDPMediaAnnouncement
             {
                 Media = SDPMediaTypesEnum.video
             };
 
-            media.MediaFormats.Add(psFormat);
-            media.MediaFormats.Add(h264Format);
-            //media.MediaFormats.Add(mpeg4Format);
+            foreach (SDPMediaFormat fmt in videoFormats)
+            {
+                media.MediaFormats.Add(fmt);
+            }
             media.AddExtra("a=recvonly");
             if (_sipAccount.StreamProtocol == ProtocolType.Tcp)
             {
@@ -801,8 +893,13 @@ namespace GB28181.Servers.SIPMonitor
                 media.AddExtra("a=setup:" + _sipAccount.TcpMode);
                 media.AddExtra("a=connection:new");
             }
-            media.AddFormatParameterAttribute(psFormat.FormatID, psFormat.Name);
-            media.AddFormatParameterAttribute(h264Format.FormatID, h264Format.Name);
+            foreach (SDPMediaFormat fmt in videoFormats)
+            {
+                media.AddFormatParameterAttribute(fmt.FormatID, fmt.Name);
+            }
+            // SSRC（y=）与实时点播保持一致：设备按 y= 值发流，流媒体按同一 SSRC 建流
+            string ssrc = "0" + GetRandomNumber(100000000, 999999999);
+            media.AddExtra("y=" + ssrc);
             media.Port = mediaPortValue;
 
             sdp.Media.Add(media);
@@ -838,26 +935,16 @@ namespace GB28181.Servers.SIPMonitor
                 URI = DeviceId + ":" + 3
             };
 
-            SDPMediaFormat psFormat = new SDPMediaFormat(SDPMediaFormatsEnum.PS)
-            {
-                IsStandardAttribute = false
-            };
-            SDPMediaFormat h264Format = new SDPMediaFormat(SDPMediaFormatsEnum.H264)
-            {
-                IsStandardAttribute = false
-            };
-            //SDPMediaFormat mpeg4Format = new SDPMediaFormat(SDPMediaFormatsEnum.MPEG4)
-            //{
-            //    IsStandardAttribute = false
-            //};
+            List<SDPMediaFormat> videoFormats = GetVideoMediaFormats();
             SDPMediaAnnouncement media = new SDPMediaAnnouncement
             {
                 Media = SDPMediaTypesEnum.video
             };
 
-            media.MediaFormats.Add(psFormat);
-            media.MediaFormats.Add(h264Format);
-            //media.MediaFormats.Add(mpeg4Format);
+            foreach (SDPMediaFormat fmt in videoFormats)
+            {
+                media.MediaFormats.Add(fmt);
+            }
             media.AddExtra("a=recvonly");
             if (_sipAccount.StreamProtocol == ProtocolType.Tcp)
             {
@@ -866,13 +953,17 @@ namespace GB28181.Servers.SIPMonitor
                 media.AddExtra("a=connection:new");
             }
 
-            //media.AddExtra("y=010000" + _ssrc.ToString("D4"));
+            // SSRC（y=）与实时点播一致：下载流也按 y= 值发流/建流
+            string ssrc = "0" + GetRandomNumber(100000000, 999999999);
+            media.AddExtra("y=" + ssrc);
             media.AddExtra("a=downloadspeed:" + "2");
-            //media.AddExtra("a=username:34020000001320000001");
-            //media.AddExtra("a=password:12345678");
-            //media.AddExtra("f=v/2/4///a///");
-            media.AddFormatParameterAttribute(psFormat.FormatID, psFormat.Name);
-            media.AddFormatParameterAttribute(h264Format.FormatID, h264Format.Name);
+            // 鉴权下载尚未启用；启用时再补 a=username/a=password
+            // 媒体源描述 f=：v=视频/2=等级/4=时区///a=音频，见 GB/T 28181 附录（下载 SDP 完整性要求）
+            media.AddExtra("f=v/2/4///a///");
+            foreach (SDPMediaFormat fmt in videoFormats)
+            {
+                media.AddFormatParameterAttribute(fmt.FormatID, fmt.Name);
+            }
             media.Port = mediaPort[0];
 
             sdp.Media.Add(media);
@@ -1013,7 +1104,7 @@ namespace GB28181.Servers.SIPMonitor
             backReq.Header.UserAgent = GBSIPConstants.SIP_USERAGENT_STRING;
             backReq.Header.CSeq = _reqSession.Header.CSeq + 1;
             backReq.Header.CallId = _reqSession.Header.CallId;
-            backReq.Header.Subject = SetSubject();
+            backReq.Header.Subject = SetSubject(DeviceId);
             backReq.Header.ContentType = "Application/MANSRTSP";
 
             backReq.Body = SetMediaControlReq(localIp, mediaPort, scale, cSeq);
@@ -1042,7 +1133,7 @@ namespace GB28181.Servers.SIPMonitor
             backReq.Header.UserAgent = GBSIPConstants.SIP_USERAGENT_STRING;
             backReq.Header.CSeq = cSeq;
             backReq.Header.CallId = callId;
-            backReq.Header.Subject = SetSubject();
+            backReq.Header.Subject = SetSubject(DeviceId);
             backReq.Header.ContentType = "Application/MANSRTSP";
             backReq.Body = SetMediaSpeedReq(scale, cSeq);
             _reqSession = backReq;
@@ -1419,7 +1510,7 @@ namespace GB28181.Servers.SIPMonitor
             backReq.Header.UserAgent = GBSIPConstants.SIP_USERAGENT_STRING;
             backReq.Header.CSeq = _reqSession.Header.CSeq + 1;
             backReq.Header.CallId = _reqSession.Header.CallId;
-            backReq.Header.Subject = SetSubject();
+            backReq.Header.Subject = SetSubject(DeviceId);
             backReq.Header.ContentType = SIPHeader.ContentTypes.Application_MANSRTSP;
 
             backReq.Body = SetMediaReq(localIp, mediaPort, Time, cSeq);
@@ -1448,7 +1539,7 @@ namespace GB28181.Servers.SIPMonitor
             backReq.Header.UserAgent = GBSIPConstants.SIP_USERAGENT_STRING;
             backReq.Header.CSeq = reqSession.Header.CSeq + 1;
             backReq.Header.CallId = reqSession.Header.CallId;
-            backReq.Header.Subject = SetSubject();
+            backReq.Header.Subject = SetSubject(DeviceId);
             backReq.Header.ContentType = SIPHeader.ContentTypes.Application_MANSRTSP;
             backReq.Body = SetMediaPositionReq(time, cSeq);
             _reqSession = backReq;

@@ -193,8 +193,9 @@
 
         $('#deviceId').val(GB.qs('deviceid') || cfg.defaultDeviceId || '');
         if (cfg.media) {
-            $('#mediaIp').val(cfg.media.ipaddr || '');
             var follow = cfg.media.followConsoleHost !== false;
+            /* 媒体地址以当前浏览网址的 IP 为准，不再显示配置里的内网地址 */
+            $('#mediaIp').val(follow ? GB.host() : (cfg.media.ipaddr || ''));
             $('#mediaPort').val(follow
                 ? (GB.mapPort(cfg.media.port, (cfg.wanPorts || {}).media) || '')
                 : (cfg.media.port || ''));
@@ -222,8 +223,6 @@
             GB.Api.startLive(gbid, ip, port).done(function (reply) {
                 var st = GB.Api.statusOf(reply);
                 var hdr = GB.Api.field(reply, ['hdr', 'Hdr'], {}) || {};
-                var rip = GB.Api.field(reply, ['ipaddr', 'Ipaddr'], '');
-                var rport = GB.Api.field(reply, ['port', 'Port'], '');
                 var seq = GB.Api.field(hdr, ['sequence', 'Sequence'], '');
                 var sid = GB.Api.field(hdr, ['sessionid', 'Sessionid'], '');
                 var rssrc = GB.Api.field(reply, ['ssrc', 'Ssrc'], '');
@@ -238,15 +237,16 @@
                 session = { gbid: gbid, sessionid: sid, sequence: seq };
 
                 $('#infoGbid').text(gbid);
-                $('#infoIp').text(rip || '—');
-                $('#infoPort').text(rport || '—');
+                /* 显示本次实际下发的媒体接收地址（跟随当前浏览地址） */
+                $('#infoIp').text(ip || '—');
+                $('#infoPort').text(port || '—');
                 $('#infoSeq').text(seq === '' ? '—' : seq);
                 $('#infoSession').text(sid || '—');
                 $('#infoMsg').text(st.msg || '—');
 
                 if (st.code === 200) {
                     setState('已点播', 'on');
-                    GB.log('#logBox', '点播成功，媒体地址 ' + rip + ':' + rport + '，会话 ' + sid, 'ok');
+                    GB.log('#logBox', '点播成功，媒体接收地址 ' + ip + ':' + port + '，会话 ' + sid, 'ok');
                     GB.toast('点播成功，请到流媒体服务器取流');
                     startKeepAlive();
                     // 点播成功后若已配置流媒体服务器，自动用 WebRTC 播放
@@ -727,6 +727,7 @@
             ACTIVE_MS = ms;
             var type = String(GB.Api.field(ms, ['type'], '')).toLowerCase();
             var name = GB.Api.field(ms, ['name'], '未命名');
+            var msId = GB.Api.field(ms, ['id'], '');
             var apiBase = GB.Api.field(ms, ['apiBase'], '');
             var app = GB.Api.field(ms, ['app'], '');
             var mediaIp = GB.Api.field(ms, ['mediaIp'], '');
@@ -736,12 +737,13 @@
                 /* 同机部署：收流/播放地址跟随当前访问地址并做内外网端口映射；
                  * 流媒体单独部署在其它主机：使用清单里配置的地址与端口 */
                 var follow = !(cfg.media && cfg.media.followConsoleHost === false);
+                var wan = GB.wanPortsFor(msId);
                 $('#mediaIp').val(follow ? GB.host() : (mediaIp || GB.host()));
-                if (rtpPort) { $('#mediaPort').val(follow ? GB.mapPort(rtpPort, (cfg.wanPorts || {}).media) : rtpPort); }
+                if (rtpPort) { $('#mediaPort').val(follow ? GB.mapPort(rtpPort, wan.media) : rtpPort); }
                 if (apiBase) {
                     GB_ZLM.base = (cfg.zlm && cfg.zlm.followConsoleHost === false)
                         ? apiBase.replace(/\/+$/, '')
-                        : GB.followHostPort(apiBase, (cfg.wanPorts || {}).zlm).replace(/\/+$/, '');
+                        : GB.followHostPort(apiBase, wan.zlm).replace(/\/+$/, '');
                 }
                 if (app) { GB_ZLM.app = app; }
                 GB.log('#logBox', '当前流媒体服务器：' + name + '（' + GB_ZLM.base + '），收流地址 '
@@ -788,8 +790,9 @@
             var type = String(GB.Api.field(ms, ['type'], 'zlm')).toLowerCase();
             var app = GB.Api.field(ms, ['app'], '') || (isOwn(type) ? 'rtp' : 'live');
             /* 播放基址与 API 基址是给浏览器用的：主机名跟随当前访问地址，
-             * 外网访问时端口换成穿透映射端口，避免仍指向内网 9000/8037 */
-            var wan = cfg.wanPorts || {};
+             * 外网访问时端口换成穿透映射端口；映射按当前服务器 Id 取，
+             * 内置流媒体（22808）与 ZLM（8037）不能共用同一个外网端口 */
+            var wan = GB.wanPortsFor(GB.Api.field(ms, ['id'], ''));
             var follow = !(cfg.zlm && cfg.zlm.followConsoleHost === false);
             var rawApi = String(GB.Api.field(ms, ['apiBase'], GB_ZLM.base || '')).replace(/\/+$/, '');
             var rawPlay = String(GB.Api.field(ms, ['playBase'], '') || rawApi).replace(/\/+$/, '');

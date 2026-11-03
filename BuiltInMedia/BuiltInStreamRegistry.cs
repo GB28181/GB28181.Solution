@@ -31,6 +31,8 @@ namespace GB28181.BuiltInMedia
         private volatile byte _audioFormat;
         private bool _recordStarted;
         private bool _recordClosed;
+        private bool _hevcStarted;
+        private HevcToH264Transcoder _hevc;
 
         public uint Ssrc { get; }
         public string Name { get; }
@@ -82,8 +84,82 @@ namespace GB28181.BuiltInMedia
                 }
             }
             _demuxer.Feed(psPayload,
-                es => _assembler.Feed(es, OnFrame),
+                es => RouteVideo(es, OnFrame),
                 OnAudioFrame);
+        }
+
+        /// <summary>
+        /// 视频 ES 路由：H.264 直通既有组帧链路；HEVC 起 ffmpeg 转码成 H.264 后
+        /// 回填同一个组帧器，下游 WebRTC/FLV/HLS/录像无需感知编码切换。
+        /// PSM 缺失时用 NAL 头兜底推断（VPS 是 HEVC 独有类型，判定可靠）。
+        /// </summary>
+        private void RouteVideo(byte[] es, Action<byte[], bool> onFrame)
+        {
+            var codec = _demuxer.VideoCodec;
+            if (codec == VideoCodecKind.None)
+            {
+                codec = PsVideoDemuxer.InferVideoCodec(es);
+                if (codec == VideoCodecKind.Hevc)
+                {
+                    _demuxer.MarkHevc();
+                }
+            }
+
+            if (codec == VideoCodecKind.Hevc)
+            {
+                if (!_hevcStarted)
+                {
+                    _hevcStarted = true;
+                    _log.Warn("内置流媒体：流 " + Name + " 判定为 HEVC（PSM=" + _demuxer.VideoCodec
+                              + "，ES 头=" + HexPrefix(es, 16) + "），启动转码");
+                    // 丢弃此前误按 H.264 组出的残留帧与关键帧缓存，
+                    // 避免把 HEVC 字节当 H.264 直通导致的坏帧发给观看端
+                    _assembler.Reset();
+                    lock (_sync)
+                    {
+                        _lastKeyFrame = null;
+                    }
+                }
+                EnsureTranscoder().Feed(es);
+                return;
+            }
+
+            // H.264 或无法判定：保持既有直通行为
+            _assembler.Feed(es, onFrame);
+        }
+
+        private static string HexPrefix(byte[] data, int n)
+        {
+            if (data == null || data.Length == 0)
+            {
+                return "<empty>";
+            }
+            var sb = new System.Text.StringBuilder();
+            int len = Math.Min(n, data.Length);
+            for (int i = 0; i < len; i++)
+            {
+                sb.Append(data[i].ToString("X2"));
+            }
+            return sb.ToString();
+        }
+
+        private HevcToH264Transcoder EnsureTranscoder()
+        {
+            var t = _hevc;
+            if (t != null)
+            {
+                return t;
+            }
+            lock (_sync)
+            {
+                t = _hevc;
+                if (t == null)
+                {
+                    t = new HevcToH264Transcoder(_log, Name, _assembler, OnFrame);
+                    _hevc = t;
+                }
+            }
+            return t;
         }
 
         /// <summary>最近解析到的 SPS/PPS（Annex-B，带起始码），FLV 解码配置需要。</summary>
@@ -279,6 +355,7 @@ namespace GB28181.BuiltInMedia
             WebSocketFlvSession[] wsFlvSessions;
             HlsSession hls;
             RecordSession record;
+            HevcToH264Transcoder hevc;
             lock (_sync)
             {
                 sessions = _sessions.Values.ToArray();
@@ -286,11 +363,13 @@ namespace GB28181.BuiltInMedia
                 wsFlvSessions = _wsFlvSessions.Values.ToArray();
                 hls = _hls;
                 record = _record;
+                hevc = _hevc;
                 _sessions.Clear();
                 _flvSessions.Clear();
                 _wsFlvSessions.Clear();
                 _hls = null;
                 _record = null;
+                _hevc = null;
                 _recordStarted = false;
                 _recordClosed = true;
             }
@@ -308,6 +387,7 @@ namespace GB28181.BuiltInMedia
             }
             hls?.Dispose();
             record?.Dispose();
+            hevc?.Dispose();
         }
     }
 

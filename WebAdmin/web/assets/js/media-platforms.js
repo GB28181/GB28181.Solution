@@ -20,18 +20,18 @@
             docs: '',
             api: '',
             hook: '',
-            deploy: '无需部署。选中「当前使用」后，服务端自动监听：UDP 9000（设备 PS/RTP 收流）、TCP 8037（HTTP 与 WebRTC 信令）、' +
-                    'UDP 22805（WebRTC 媒体）。',
-            cfg: '端口与 ZLMediaKit 完全一致（9000 / 8037 / 22805），因此控制台播放地址无需改动；' +
+            deploy: '无需部署。选中「当前使用」后，服务端自动监听：UDP 23044（设备 PS/RTP 收流）、TCP 8038（HTTP 与 WebRTC 信令）、' +
+                    'UDP 23046（WebRTC 媒体，rtcp-mux 单端口，落在公网 23000-23050）。',
+            cfg: '内置流媒体使用独立端口（8038 / 23044 / 23046），与 ZLMediaKit（8037 / 9000 / 22805）互不冲突，可以同时运行；' +
                  '「收流 IP」仅用于补充 WebRTC 候选地址，外网访问时服务端会自动使用浏览器访问的主机名/IP。',
             play: 'WebRTC 走 /index/api/webrtc?app=rtp&stream=<流名>&type=play（页面已内置，无需第三方库）；' +
                   'GB28181 场景 <流名> = 本次点播返回 SSRC 的 8 位大写十六进制。',
-            defaults: { apiBase: 'http://{host}:8037', secret: '', rtpPort: 9000,
-                        playBase: 'http://{host}:8037', app: 'rtp' },
-            role: '本平台内置的收流与播放能力：RTP 9000 收流 → PS 解复用 → H.264 → WebRTC；' +
-                  '与第三方流媒体共用同一组端口，同一时间只能激活一台。',
-            note: '① 内置与 ZLMediaKit 端口完全重叠（9000/8037/22805），切换为内置前必须先停止本机 ZLM，否则端口绑定失败；' +
-                  '② 外网播放需映射 9000→22804/udp、8037→8037/tcp、22805→22805/udp；' +
+            defaults: { apiBase: 'http://{host}:8038', secret: '', rtpPort: 23044,
+                        playBase: 'http://{host}:8038', app: 'rtp' },
+            role: '本平台内置的收流与播放能力：RTP 23044 收流 → PS 解复用 → H.264 → WebRTC；' +
+                  '使用独立端口，可与 ZLMediaKit 同时运行。',
+            note: '① 内置与 ZLMediaKit 已使用不同端口，可同时运行，切换「当前使用」无需停容器；' +
+                  '② 外网播放需映射：内置 8038→23008/tcp、RTP 23044/udp、WebRTC 23046/udp（公网 23000-23050）；ZLM 8037→8037/tcp、9000→22804/udp、22805→22805/udp；' +
                   '③ 内置能力为轻量实现，只支持 H.264 视频的 WebRTC 播放（FLV/HLS 等由第三方流媒体提供）。',
             probe: '探测接口：/index/api/getMediaList（与 ZLMediaKit 同形）'
         },

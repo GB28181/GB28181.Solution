@@ -64,16 +64,27 @@
         /* 外网穿透端口映射（frp + FastTunnel）
          * 用公网 IP / 域名访问控制台时，媒体收流和播放端口要换成外网映射端口；
          * 用内网 IP（10./172.16-31./192.168./localhost）访问时仍用内网端口。
+         * 这里是「按服务器 Id 未命中时」的兜底值（SRS/M7S/自定义服务器）：
          *   22801/udp -> 5061  SIP 信令（设备注册用）
          *   22804/udp -> 9000  设备 PS/RTP 收流
-         *   8037/tcp  -> 8037  ZLM HTTP-FLV / HLS / WebRTC 信令（FastTunnel 按原端口映射）
-         *   22805/udp -> 22805 WebRTC 媒体
+         *   8037/tcp  -> 8037  HTTP-FLV / HLS / WebRTC 信令
+         *   22805/udp -> 22804 WebRTC 媒体
          */
         wanPorts: {
             sip: 22801,
             media: 22804,
             zlm: 8037,
             webrtc: 22805
+        },
+
+        /* 按流媒体服务器区分的公网端口映射（优先于上面的全局 wanPorts）。
+         * 内置流媒体已改为独立端口，和 ZLM 同时运行也不冲突：
+         *   内置：HTTP 8038 → 8038，收流 9010 → 9010（公网与内网端口一致，无额外映射）
+         *   ZLM ：HTTP 8037 → 8037，收流 9000 → 22804，WebRTC 22805 → 22805
+         * key 必须与「流媒体服务器」里配置的 Id 一致。 */
+        wanPortsByServer: {
+            'builtin-local': { zlm: 8038, media: 9010, webrtc: 23046 },
+            'zlm-local': { zlm: 8037, media: 22804, webrtc: 22805 }
         },
 
         /* 默认查询的设备编码（当前指向模拟设备，便于开箱验证） */

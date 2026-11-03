@@ -40,8 +40,11 @@ namespace GB28181.BuiltInMedia
         public Guid Id => _id;
         public string AnswerSdp { get; private set; }
 
-        /// <summary>本会话实际使用的 WebRTC 媒体端口（首选媒体端口，被占用时顺延 2 位）。</summary>
+        /// <summary>本会话对外通告的 WebRTC 媒体端口（与本地绑定端口一致，rtcp-mux 单端口）。</summary>
         public int MediaPort { get; private set; }
+
+        /// <summary>本会话实际绑定的本地媒体端口（SIPSorcery 要求偶数）。</summary>
+        public int BindPort { get; private set; }
 
         public WebRtcPlaySession(string offerSdp, BuiltInStream stream, IEnumerable<string> candidateIps,
             int mediaPort, ILog log)
@@ -63,33 +66,35 @@ namespace GB28181.BuiltInMedia
                     X_ICEIncludeAllInterfaceAddresses = true
                 };
 
-                // SIPSorcery v3 的 RTCPeerConnection 实际会绑定 bindPort + 2（首条通道）；
-                // 传 mediaPort - 2 得到对外端口 mediaPort（默认 22805，与 ZLM 一致）。
-                // 并发播放时按 +2 顺延端口，避免固定端口被占用导致后续播放 -500；
-                // 空闲端口按从小到大的顺序复用，单个观看者始终拿到 22805。
+                // SIPSorcery v10 的 RTCPeerConnection 直接绑定传入的 bindPort，且内部按
+                // requireEvenPort=true 创建套接字，传入奇数端口会直接抛异常。
+                // WebRTC 使用 rtcp-mux，单端口即可：本地绑定、对外通告都用同一个偶数端口，
+                // 落在公网已开放的 23000-23050 区间（FastTunnel 按端口 1:1 映射到本机）。
+                // 并发播放时按 +2 顺延端口（23046、23048、23050…），空闲端口从小到大复用。
                 RTCPeerConnection pc = null;
                 Exception lastError = null;
                 for (int i = 0; i < MaxPortSlots; i++)
                 {
-                    int port = mediaPort + i * 2;
-                    if (port > 65535)
+                    int bindPort = mediaPort + i * 2;
+                    if (bindPort > 65535)
                     {
                         break;
                     }
-                    if (!TryReservePort(port))
+                    if (!TryReservePort(bindPort))
                     {
                         continue;
                     }
 
                     try
                     {
-                        pc = new RTCPeerConnection(config, port - 2);
-                        MediaPort = port;
+                        pc = new RTCPeerConnection(config, bindPort);
+                        BindPort = bindPort;
+                        MediaPort = bindPort;
                         break;
                     }
                     catch (Exception ex)
                     {
-                        ReleasePort(port);
+                        ReleasePort(bindPort);
                         lastError = ex;
                     }
                 }
@@ -98,6 +103,11 @@ namespace GB28181.BuiltInMedia
                 {
                     throw new InvalidOperationException("WebRTC 媒体端口不可用："
                         + (lastError != null ? lastError.Message : "无空闲端口"));
+                }
+                if (MediaPort != mediaPort)
+                {
+                    _log.Warn("内置流媒体：首选媒体端口 " + mediaPort + " 被占用，本次使用 " + MediaPort
+                              + "（该端口未做外网映射时，仅内网可播放）");
                 }
                 _pc = pc;
                 _pc.addTrack(new MediaStreamTrack(
@@ -135,7 +145,7 @@ namespace GB28181.BuiltInMedia
 
                 var answer = _pc.createAnswer(null);
                 _pc.setLocalDescription(answer).GetAwaiter().GetResult();
-                AnswerSdp = InjectCandidates(answer.sdp, candidateIps, MediaPort);
+                AnswerSdp = InjectCandidates(answer.sdp, candidateIps, MediaPort, BindPort);
 
                 _ = Task.Run(PumpAsync);
             }
@@ -228,30 +238,64 @@ namespace GB28181.BuiltInMedia
         }
 
         /// <summary>
-        /// 在 answer 的 video 段中注入本机/公网候选。
+        /// 在 answer 的 video 媒体段中注入本机/公网候选。
         /// 服务器在 NAT/frp 后时，SIPSorcery 自行收集到的候选端口不是映射端口，
-        /// 这里用请求的 Host 头（浏览器实际访问的公网 IP）+ 固定媒体端口补齐。
+        /// 这里用请求的 Host 头（浏览器实际访问的公网 IP）+ 外部媒体端口补齐；
+        /// 同时补一份实际绑定端口，保证内网直连（不经过端口映射）也能连通。
+        /// 注意：SDP 中 a=candidate 是媒体级属性，必须写进 video 段。
+        /// 浏览器同时 offer 音视频时，answer 的最后一段是 audio，
+        /// 若追加在整个 SDP 末尾，候选会落到 audio 段，浏览器的 video 段拿不到候选，
+        /// 表现为一直转圈、ICE 永远不连通。
         /// </summary>
-        private static string InjectCandidates(string sdp, IEnumerable<string> ips, int port)
+        private static string InjectCandidates(string sdp, IEnumerable<string> ips, params int[] ports)
         {
-            var sb = new StringBuilder(sdp ?? string.Empty);
-            if (sb.Length == 0)
+            if (string.IsNullOrEmpty(sdp))
             {
                 return sdp;
             }
-            if (!sdp.EndsWith("\r\n"))
+
+            var lines = sdp.Replace("\r\n", "\n").Split('\n').ToList();
+            var candidateIps = ips.Where(x => !string.IsNullOrWhiteSpace(x)).Distinct().ToList();
+            var candidatePorts = ports.Where(x => x > 0).Distinct().ToList();
+
+            var candidates = new List<string>();
+            int idx = 1;
+            foreach (var port in candidatePorts)
             {
-                sb.Append("\r\n");
+                foreach (var ip in candidateIps)
+                {
+                    candidates.Add("a=candidate:" + idx++ + " 1 udp 2130706431 "
+                                   + ip + " " + port + " typ host");
+                }
+            }
+            candidates.Add("a=end-of-candidates");
+
+            int videoStart = lines.FindIndex(l => l.StartsWith("m=video", StringComparison.OrdinalIgnoreCase));
+            if (videoStart < 0)
+            {
+                // 没有 video 段（理论上不会走到），退回追加到末尾
+                lines.InsertRange(Math.Max(0, lines.Count - 1), candidates);
+                return string.Join("\r\n", lines);
             }
 
-            int idx = 1;
-            foreach (var ip in ips.Where(x => !string.IsNullOrWhiteSpace(x)).Distinct())
+            int videoEnd = videoStart + 1;
+            while (videoEnd < lines.Count && !lines[videoEnd].StartsWith("m="))
             {
-                sb.Append("a=candidate:").Append(idx++).Append(" 1 udp 2130706431 ")
-                  .Append(ip).Append(' ').Append(port).Append(" typ host\r\n");
+                videoEnd++;
             }
-            sb.Append("a=end-of-candidates\r\n");
-            return sb.ToString();
+
+            // 清掉 video 段里已有的 end-of-candidates，保证候选在它之前生效
+            for (int i = videoEnd - 1; i > videoStart; i--)
+            {
+                if (string.Equals(lines[i].Trim(), "a=end-of-candidates", StringComparison.OrdinalIgnoreCase))
+                {
+                    lines.RemoveAt(i);
+                    videoEnd--;
+                }
+            }
+
+            lines.InsertRange(videoEnd, candidates);
+            return string.Join("\r\n", lines);
         }
 
         private static bool TryReservePort(int port)
@@ -295,7 +339,7 @@ namespace GB28181.BuiltInMedia
             }
             try { _cts.Cancel(); } catch { }
             try { _pc?.close(); } catch { }
-            ReleasePort(MediaPort);
+            ReleasePort(BindPort);
             _stream.RemoveSession(_id);
             _frames.Writer.TryComplete();
             _log.Info("内置流媒体：WebRTC 会话关闭 " + _id.ToString("N"));

@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.RegularExpressions;
+using GB28181.Protocol;
 
 namespace GB28181.Servers
 {
@@ -31,6 +32,12 @@ namespace GB28181.Servers
         public string LastKeepalive { get; set; }
         public string LastMessage { get; set; }
         public int LogCount { get; set; }
+        /// <summary>设备最近一次 REGISTER 声明的 X-GB-Ver 原始值（如 3.0）</summary>
+        public string ReportedVersion { get; set; }
+        /// <summary>解析后的有效协议版本（2016 / 2022）</summary>
+        public string EffectiveVersion { get; set; }
+        /// <summary>有效版本来源：override / register / history / platform / default</summary>
+        public string EffectiveVersionSource { get; set; }
     }
 
     /// <summary>
@@ -52,11 +59,11 @@ namespace GB28181.Servers
         private const int OnlineWindowSeconds = 180;
 
         /// <summary>
-        /// 注册结果通知（设备编码，远端地址，是否注销）。
+        /// 注册结果通知（设备编码，远端地址，是否注销，设备上报版本，有效版本，有效版本来源）。
         /// 上层（GB28181.Server 的设备持久化）订阅后写库；回调里只做入队，
         /// 不要在这里做耗时操作，异常也会被吞掉，不影响注册流程。
         /// </summary>
-        public static event Action<string, string, bool> RegistrationChanged;
+        public static event Action<string, string, bool, string, string, string> RegistrationChanged;
 
         /// <summary>
         /// 每条设备通讯日志写入内存后触发（设备编码，远端地址，日志条目），供上层落库做信令追溯。
@@ -89,6 +96,12 @@ namespace GB28181.Servers
             public DateTime LastKeepaliveLog = DateTime.MinValue;
             /// <summary>设备主动注销（REGISTER expires=0）后置位，直到再次注册/心跳才恢复</summary>
             public bool ForcedOffline;
+            /// <summary>设备最近一次 REGISTER 声明的 X-GB-Ver 原始值</summary>
+            public string ReportedVersion = "";
+            /// <summary>解析后的有效协议版本（2016 / 2022）</summary>
+            public string EffectiveVersion = "";
+            /// <summary>有效版本来源：override / register / history / platform / default</summary>
+            public string EffectiveVersionSource = "";
         }
 
         // ------------------------------------------------------------ 写入
@@ -217,19 +230,40 @@ namespace GB28181.Servers
             RaiseCommEntryAdded(deviceId, remoteEP, outEntry);
         }
 
-        /// <summary>设备注册成功后显式登记（REGISTER 报文里没有 DeviceID 元素时兜底）</summary>
-        public static void TouchDevice(string deviceId, string remoteEP)
+        /// <summary>
+        /// 设备注册成功后显式登记（REGISTER 报文里没有 DeviceID 元素时兜底）。
+        /// resolution 为注册时解析出的协议版本决策；为空表示本次注册未携带版本信息（沿用现有值）。
+        /// </summary>
+        public static void TouchDevice(string deviceId, string remoteEP, GbProtocol.Resolution resolution = null)
         {
             if (string.IsNullOrEmpty(deviceId))
             {
                 return;
             }
             DeviceRuntime rt = GetOrCreate(deviceId);
+            string reported = "";
+            string effective = "";
+            string source = "";
             lock (rt.Lock)
             {
                 rt.LastRegister = DateTime.Now;
                 rt.RemoteEP = remoteEP ?? rt.RemoteEP;
                 rt.ForcedOffline = false;
+                if (resolution != null)
+                {
+                    reported = resolution.RawRegisterVersion ?? "";
+                    effective = resolution.Profile != null ? resolution.Profile.Version : "";
+                    source = resolution.Source ?? "";
+                    rt.ReportedVersion = reported;
+                    rt.EffectiveVersion = effective;
+                    rt.EffectiveVersionSource = source;
+                }
+                else
+                {
+                    reported = rt.ReportedVersion ?? "";
+                    effective = rt.EffectiveVersion ?? "";
+                    source = rt.EffectiveVersionSource ?? "";
+                }
             }
             if (!string.IsNullOrEmpty(remoteEP))
             {
@@ -238,14 +272,15 @@ namespace GB28181.Servers
                     _byEndpoint[remoteEP] = deviceId;
                 }
             }
-            RaiseRegistrationChanged(deviceId, remoteEP, false);
+            RaiseRegistrationChanged(deviceId, remoteEP, false, reported, effective, source);
         }
 
         /// <summary>
         /// 启动时用持久化数据回填内存：只补「还没有值」的字段，
         /// 若设备在回填前已经发来消息，以实时值为准。在线状态不在这里置位。
         /// </summary>
-        public static void Restore(string deviceId, string remoteEP, DateTime lastRegister, DateTime lastKeepalive, DateTime lastMessage)
+        public static void Restore(string deviceId, string remoteEP, DateTime lastRegister, DateTime lastKeepalive, DateTime lastMessage,
+            string reportedVersion = "", string effectiveVersion = "", string effectiveVersionSource = "")
         {
             if (string.IsNullOrEmpty(deviceId))
             {
@@ -258,6 +293,9 @@ namespace GB28181.Servers
                 if (rt.LastKeepalive == DateTime.MinValue) { rt.LastKeepalive = lastKeepalive; }
                 if (rt.LastMessage == DateTime.MinValue) { rt.LastMessage = lastMessage; }
                 if (string.IsNullOrEmpty(rt.RemoteEP)) { rt.RemoteEP = remoteEP ?? ""; }
+                if (string.IsNullOrEmpty(rt.ReportedVersion)) { rt.ReportedVersion = reportedVersion ?? ""; }
+                if (string.IsNullOrEmpty(rt.EffectiveVersion)) { rt.EffectiveVersion = effectiveVersion ?? ""; }
+                if (string.IsNullOrEmpty(rt.EffectiveVersionSource)) { rt.EffectiveVersionSource = effectiveVersionSource ?? ""; }
             }
             if (!string.IsNullOrEmpty(remoteEP))
             {
@@ -285,6 +323,9 @@ namespace GB28181.Servers
                 return;
             }
             string remoteEP = "";
+            string reported = "";
+            string effective = "";
+            string source = "";
             DeviceRuntime rt = Find(deviceId);
             if (rt != null)
             {
@@ -292,10 +333,31 @@ namespace GB28181.Servers
                 {
                     rt.ForcedOffline = true;
                     remoteEP = rt.RemoteEP ?? "";
+                    reported = rt.ReportedVersion ?? "";
+                    effective = rt.EffectiveVersion ?? "";
+                    source = rt.EffectiveVersionSource ?? "";
                 }
             }
             // 即使内存里没有这台设备（例如服务重启后才收到注销），注销记录也要落库
-            RaiseRegistrationChanged(deviceId, remoteEP, true);
+            RaiseRegistrationChanged(deviceId, remoteEP, true, reported, effective, source);
+        }
+
+        /// <summary>读取某台设备当前解析出的有效协议版本（未记录返回空串）。供注册解析时作为历史值。</summary>
+        public static string EffectiveVersionOf(string deviceId)
+        {
+            if (string.IsNullOrEmpty(deviceId))
+            {
+                return "";
+            }
+            DeviceRuntime rt = Find(deviceId);
+            if (rt == null)
+            {
+                return "";
+            }
+            lock (rt.Lock)
+            {
+                return rt.EffectiveVersion ?? "";
+            }
         }
 
         /// <summary>已注册设备列表（按设备编码排序）</summary>
@@ -326,7 +388,10 @@ namespace GB28181.Servers
                         LastRegister = Fmt(rt.LastRegister),
                         LastKeepalive = Fmt(rt.LastKeepalive),
                         LastMessage = Fmt(rt.LastMessage),
-                        LogCount = rt.Entries.Count
+                        LogCount = rt.Entries.Count,
+                        ReportedVersion = rt.ReportedVersion ?? "",
+                        EffectiveVersion = rt.EffectiveVersion ?? "",
+                        EffectiveVersionSource = rt.EffectiveVersionSource ?? ""
                     });
                 }
             }
@@ -376,16 +441,17 @@ namespace GB28181.Servers
         // ------------------------------------------------------------ 内部
 
         /// <summary>派发注册结果；上层（持久化）出错不能影响 SIP 注册流程</summary>
-        private static void RaiseRegistrationChanged(string deviceId, string remoteEP, bool unregistered)
+        private static void RaiseRegistrationChanged(string deviceId, string remoteEP, bool unregistered,
+            string reportedVersion, string effectiveVersion, string effectiveVersionSource)
         {
-            Action<string, string, bool> handler = RegistrationChanged;
+            Action<string, string, bool, string, string, string> handler = RegistrationChanged;
             if (handler == null)
             {
                 return;
             }
             try
             {
-                handler(deviceId, remoteEP, unregistered);
+                handler(deviceId, remoteEP, unregistered, reportedVersion ?? "", effectiveVersion ?? "", effectiveVersionSource ?? "");
             }
             catch
             {

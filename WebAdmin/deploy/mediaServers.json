@@ -5,15 +5,16 @@
       "Id": "builtin-local",
       "Name": "内置流媒体（本机）",
       "Type": "builtin",
-      "ApiBase": "http://192.168.197.31:8037",
+      "ApiBase": "http://192.168.197.31:8038",
       "Secret": "",
       "MediaIp": "192.168.197.31",
-      "RtpPort": 9000,
+      "RtpPort": 9010,
+      "WebRtcPort": 23046,
       "RecordDir": "recordings",
-      "PlayBase": "http://192.168.197.31:8037",
+      "PlayBase": "http://192.168.197.31:8038",
       "App": "rtp",
       "Active": true,
-      "Remark": "平台内置：RTP 9000 收流 + PS→H264/G711 + WebRTC 播放 + 录像落盘(recordings)；端口与 ZLM 一致（HTTP 8037 / WebRTC 媒体 22805）"
+      "Remark": "平台内置：独立端口 HTTP 8038 + RTP 9010 + WebRTC 23046，可与 ZLM 同时运行；录像落盘 recordings"
     },
     {
       "Id": "zlm-local",
@@ -27,7 +28,7 @@
       "PlayBase": "http://192.168.197.31:8037",
       "App": "rtp",
       "Active": false,
-      "Remark": "第三方：GB28181 收流（UDP PS/RTP 端口 9000）+ WebRTC/FLV/HLS 播放（与内置流媒体端口互斥）"
+      "Remark": "第三方：GB28181 收流（UDP PS/RTP 端口 9000）+ WebRTC/FLV/HLS 播放（端口与内置流媒体已完全分离，可同时运行）"
     },
     {
       "Id": "srs-local",

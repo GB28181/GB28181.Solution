@@ -297,7 +297,10 @@ namespace GB28181.Service.Protos.DeviceFeature
                         LastKeepalive = d.LastKeepalive,
                         LastMessage = d.LastMessage,
                         LogCount = d.LogCount,
-                        ChannelCount = GetCachedChannelCount(d.DeviceId)
+                        ChannelCount = GetCachedChannelCount(d.DeviceId),
+                        ReportedVersion = d.ReportedVersion,
+                        EffectiveVersion = d.EffectiveVersion,
+                        EffectiveVersionSource = d.EffectiveVersionSource
                     });
                 }
                 reply.Total = reply.Devices.Count;

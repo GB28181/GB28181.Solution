@@ -700,6 +700,34 @@ namespace GB28181.Servers.SIPMessages
                         break;
                 }
             }
+            // 终态失败（>=400，如 400/486/488 拒绝点播）：立即按 CallId 完成对应点播等待器，
+            // 避免 WaitRequestResult 空等 15 秒超时，让调用方快速拿到「设备拒绝」结果。
+            if ((int)response.Status >= 400)
+            {
+                NotifyRequestFailed(remoteEP, response);
+            }
+        }
+
+        /// <summary>
+        /// 设备回终态失败响应时，把响应路由到对应设备节点，立即完成其点播等待器（失败）。
+        /// 找不到节点或非点播等待时静默忽略，不影响订阅/目录等其它请求。
+        /// </summary>
+        private void NotifyRequestFailed(SIPEndPoint remoteEP, SIPResponse response)
+        {
+            try
+            {
+                if (response?.Header?.To?.ToURI?.User == null
+                    || _nodeMonitorService == null
+                    || !_nodeMonitorService.TryGetValue(response.Header.To.ToURI.User, out ISIPMonitorCore monitor))
+                {
+                    return;
+                }
+                monitor.FailRequest(response);
+            }
+            catch (Exception ex)
+            {
+                logger.Warn("NotifyRequestFailed: " + ex.Message);
+            }
         }
 
         public void OnSIPServiceChange(string msg, ServiceStatus state)
@@ -1126,6 +1154,49 @@ namespace GB28181.Servers.SIPMessages
         }
 
         /// <summary>
+        /// 从 SDP 里取媒体源描述 f= 行（GB/T 28181 下载/回放 SDP 完整性要求）。
+        /// 未找到返回 null；值原样返回，供排障与上层按需解析。
+        /// </summary>
+        public string GetMediaSource(string sdpStr)
+        {
+            if (string.IsNullOrEmpty(sdpStr)) { return null; }
+            foreach (var raw in sdpStr.Replace("\r", "").Split('\n'))
+            {
+                var line = raw.Trim();
+                if (line.StartsWith("f="))
+                {
+                    return line.Substring(2).Trim();
+                }
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// 从 SDP 的 m= 行解析媒体格式 payload 列表（如 [96,98,99]；只取第一个媒体行）。
+        /// 用于记录设备实际协商出的编码格式（H.264/H.265 等），供流媒体/播放侧选择。
+        /// </summary>
+        public List<int> GetMediaFormats(string sdpStr)
+        {
+            var list = new List<int>();
+            if (string.IsNullOrEmpty(sdpStr)) { return list; }
+            foreach (var raw in sdpStr.Replace("\r", "").Split('\n'))
+            {
+                var line = raw.Trim();
+                if (!line.StartsWith("m=")) { continue; }
+                string[] parts = line.Substring(2).Split(new char[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+                foreach (string p in parts)
+                {
+                    if (int.TryParse(p, out int id))
+                    {
+                        list.Add(id);
+                    }
+                }
+                break; // 只取第一个媒体行（视频）
+            }
+            return list;
+        }
+
+        /// <summary>
         /// 获取接收方端口号码
         /// </summary>
         /// <param name="sdpStr">SDP</param>
@@ -1279,7 +1350,7 @@ namespace GB28181.Servers.SIPMessages
                 {
                     CSeqMethod = reqCSeqMethod,
                     Vias = reqVias,
-                    UserAgent = GBSIPConstants.SIP_USERAGENT_STRING,
+                    Server = GBSIPConstants.SIP_SERVER_STRING,
                     CSeq = reqCSeq
                 };
 

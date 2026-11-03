@@ -1,4 +1,4 @@
-﻿using GB28181.Servers.SIPMonitor;
+﻿﻿using GB28181.Servers.SIPMonitor;
 using GB28181.Sys.XML;
 using SIPSorcery.SIP;
 
@@ -20,6 +20,12 @@ namespace GB28181.Servers
         void RestorePendingSessions();
 
         void Subscribe(SIPResponse ponse);
+
+        /// <summary>
+        /// 设备对请求回终态失败响应（400/486/488 等）时调用：按 CallId 立即完成等待器（失败），
+        /// 避免 WaitRequestResult 空等 15 秒超时，也让「设备拒绝」与「超时」能正确区分。
+        /// </summary>
+        void FailRequest(SIPResponse response);
 
         /// <summary>
         /// 停止监控服务

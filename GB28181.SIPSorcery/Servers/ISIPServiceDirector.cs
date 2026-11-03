@@ -115,6 +115,12 @@ namespace GB28181.Servers
         void RemoveLiveSession(string gbid, string sessionId);
 
         /// <summary>
+        /// 清空实时点播会话复用缓存（流媒体服务器切换、或当前服务器从离线恢复时调用）。
+        /// sendBye=true 时会向设备补发 BYE，避免设备侧会话一直占着并发路数。
+        /// </summary>
+        void ClearLiveSessions(bool sendBye);
+
+        /// <summary>
         /// Device Catalog Query
         /// </summary>
         /// <param name="deviceId"></param>

@@ -244,6 +244,9 @@ message RegisteredDeviceItem {
   string last_message = 6;     // 最后一条非心跳消息时间
   int32 log_count = 7;         // 内存里保留的通讯日志条数
   int32 channel_count = 8;     // 通道数（取自平台已缓存的设备目录；未查询过目录时为 0）
+  string reported_version = 9;       // 设备最近一次 REGISTER 声明的 X-GB-Ver 原始值（如 3.0）
+  string effective_version = 10;     // 解析后的有效协议版本（2016 / 2022）
+  string effective_version_source = 11; // 有效版本来源：override/register/history/platform/default
 }
 
 message RegisteredDevicesReply {

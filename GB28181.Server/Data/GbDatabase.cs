@@ -14,7 +14,7 @@ namespace GB28181.Server.Data
     internal static class GbDatabase
     {
         /// <summary>当前 schema 版本，新增表/字段时 +1 并追加一段迁移 SQL</summary>
-        internal const int SchemaVersion = 4;
+        internal const int SchemaVersion = 5;
 
         private static readonly object _lock = new object();
         private static bool _created;
@@ -73,7 +73,11 @@ CREATE TABLE IF NOT EXISTS schema_version (
                     {
                         ApplyMigration(conn, 4, V4);
                     }
-                    // 后续版本在这里继续 if (current < 5) ApplyMigration(conn, 5, V5);
+                    if (current < 5)
+                    {
+                        ApplyMigration(conn, 5, V5);
+                    }
+                    // 后续版本在这里继续 if (current < 6) ApplyMigration(conn, 6, V6);
                 });
 
                 _created = true;
@@ -212,6 +216,15 @@ CREATE TABLE IF NOT EXISTS gb_system_config (
   value      TEXT NULL,
   updated_at TEXT NOT NULL
 );
+";
+
+        /// <summary>
+        /// v5：gb_device 增加协议版本字段（设备上报 X-GB-Ver / 有效版本 / 版本来源）。
+        /// </summary>
+        private const string V5 = @"
+ALTER TABLE gb_device ADD COLUMN reported_version TEXT NULL;
+ALTER TABLE gb_device ADD COLUMN effective_version TEXT NULL;
+ALTER TABLE gb_device ADD COLUMN effective_version_source TEXT NULL;
 ";
     }
 }

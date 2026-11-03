@@ -364,8 +364,9 @@
         $('#deviceId').val(deviceId);
         $('#ctlDevice').text(deviceId || '—');
         if (cfg.media) {
-            $('#mediaIp').val(cfg.media.ipaddr || '');
             var follow = cfg.media.followConsoleHost !== false;
+            /* 媒体地址以当前浏览网址的 IP 为准，不再显示配置里的内网地址 */
+            $('#mediaIp').val(follow ? GB.host() : (cfg.media.ipaddr || ''));
             $('#mediaPort').val(follow
                 ? (GB.mapPort(cfg.media.port, (cfg.wanPorts || {}).media) || '')
                 : (cfg.media.port || ''));
@@ -515,14 +516,16 @@
             if (!ms) { return; }
             var type = String(GB.Api.field(ms, ['type'], '')).toLowerCase();
             var name = GB.Api.field(ms, ['name'], '');
+            var msId = GB.Api.field(ms, ['id'], '');
             var mediaIp = GB.Api.field(ms, ['mediaIp'], '');
             var port = GB.Api.field(ms, ['rtpPort'], 0);
             if (type === 'zlm' || type === 'builtin') {
                 /* 同机部署：收流地址跟随当前访问地址并做内外网端口映射；
                  * 流媒体单独部署在其它主机：使用清单里配置的地址与端口 */
                 var follow = !(cfg.media && cfg.media.followConsoleHost === false);
+                var wan = GB.wanPortsFor(msId);
                 $('#mediaIp').val(follow ? GB.host() : (mediaIp || GB.host()));
-                if (port) { $('#mediaPort').val(follow ? GB.mapPort(port, (cfg.wanPorts || {}).media) : port); }
+                if (port) { $('#mediaPort').val(follow ? GB.mapPort(port, wan.media) : port); }
                 GB.log('#logBox', '当前流媒体服务器：' + name + '（'
                     + (type === 'builtin' ? '内置流媒体' : 'ZLMediaKit') + '），收流 '
                     + $('#mediaIp').val() + ':' + $('#mediaPort').val(), 'ok');
@@ -565,22 +568,22 @@
                 GB.Api.startLive(gbid, ip, port).done(function (reply) {
                     var st = GB.Api.statusOf(reply);
                     var hdr = GB.Api.field(reply, ['hdr', 'Hdr'], {}) || {};
-                    var rip = GB.Api.field(reply, ['ipaddr', 'Ipaddr'], '');
-                    var rport = GB.Api.field(reply, ['port', 'Port'], '');
                     var seq = GB.Api.field(hdr, ['sequence', 'Sequence'], '');
                     var sid = GB.Api.field(hdr, ['sessionid', 'Sessionid'], '');
 
                     session = { gbid: gbid, sessionid: sid, sequence: seq };
                     $('#infoGbid').text(gbid);
-                    $('#infoIp').text(rip || '—');
-                    $('#infoPort').text(rport || '—');
+                    /* 显示本次实际下发的媒体接收地址（跟随当前浏览地址），
+                       设备 200 OK 里的 ipaddr/port 是设备自身的媒体源，容易误导 */
+                    $('#infoIp').text(ip || '—');
+                    $('#infoPort').text(port || '—');
                     $('#infoSeq').text(seq === '' ? '—' : seq);
                     $('#infoSession').text(sid || '—');
                     $('#infoMsg').text(st.msg || '—');
 
                     if (st.code === 200) {
                         setState('已点播', 'on');
-                        GB.log('#logBox', '点播成功，设备媒体地址 ' + rip + ':' + rport + '，会话 ' + sid, 'ok');
+                        GB.log('#logBox', '点播成功，媒体接收地址 ' + ip + ':' + port + '，会话 ' + sid, 'ok');
                         startKeepAlive();
                         // 优先用设备 200 OK 里回的 SSRC（y=）直接算流名，最可靠；
                         // 设备没回 y= 时才退回「查媒体服务器 + 增量比对」。
@@ -761,8 +764,9 @@
             var type = String(GB.Api.field(ms, ['type'], 'zlm')).toLowerCase();
             var app = GB.Api.field(ms, ['app'], '') || (type === 'zlm' ? 'rtp' : 'live');
             /* 播放地址给浏览器用：同机部署时跟随当前访问地址并做端口映射；
-             * 流媒体单独部署在其它主机时保留清单里的地址 */
-            var wan = cfg.wanPorts || {};
+             * 流媒体单独部署在其它主机时保留清单里的地址。
+             * 外网端口按当前服务器的 Id 取（内置 22808 / ZLM 8037），不能再用全局 8037。 */
+            var wan = GB.wanPortsFor(GB.Api.field(ms, ['id'], ''));
             var follow = !(cfg.zlm && cfg.zlm.followConsoleHost === false);
             var rawApi = String(GB.Api.field(ms, ['apiBase'], (cfg.zlm && cfg.zlm.base) || '')).replace(/\/+$/, '');
             var rawPlay = String(GB.Api.field(ms, ['playBase'], '') || rawApi).replace(/\/+$/, '');

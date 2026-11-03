@@ -38,7 +38,10 @@ namespace GB28181.Server.WebAdmin
                         lastKeepalive = d.LastKeepalive ?? "",
                         lastMessage = d.LastMessage ?? "",
                         logCount = d.LogCount,
-                        channelCount = channelCounts.TryGetValue(d.DeviceId ?? "", out int count) ? count : 0
+                        channelCount = channelCounts.TryGetValue(d.DeviceId ?? "", out int count) ? count : 0,
+                        reportedVersion = d.ReportedVersion ?? "",
+                        effectiveVersion = d.EffectiveVersion ?? "",
+                        effectiveVersionSource = d.EffectiveVersionSource ?? ""
                     })
                     .ToList();
 

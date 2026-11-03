@@ -6,6 +6,7 @@ using System.Linq;
 using System.Net.Http;
 using System.Threading.Tasks;
 using GB28181.Logger4Net;
+using GB28181.Servers;
 using Grpc.Core;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
@@ -51,13 +52,30 @@ namespace GB28181.Service.Protos.MediaServer
         /// <summary>定时探查默认间隔（秒）；导入旧配置或新增时未填时使用</summary>
         private const int DefaultProbeInterval = 30;
 
+        /// <summary>
+        /// 实时点播会话缓存清理入口。探查逻辑是静态方法（后台任务直接调用），
+        /// 因此这里在服务实例构造时保存单例引用。
+        /// </summary>
+        private static ISIPServiceDirector _sipServiceDirector;
+
         private static string ConfigPath
         {
             get { return Path.Combine(AppContext.BaseDirectory, "Config", "mediaServers.json"); }
         }
 
-        public MediaServerImpl()
+        /// <summary>启动时注入单例点播会话管理器（后台探查是静态入口，拿不到 DI）。</summary>
+        internal static void SetSipServiceDirector(ISIPServiceDirector director)
         {
+            if (director != null)
+            {
+                _sipServiceDirector = director;
+            }
+        }
+
+        public MediaServerImpl(ISIPServiceDirector sipServiceDirector)
+        {
+            _sipServiceDirector = sipServiceDirector;
+
             // 首次运行（文件不存在）时写入一份默认清单，保证页面开箱有内容
             lock (_lock)
             {
@@ -66,17 +84,18 @@ namespace GB28181.Service.Protos.MediaServer
                     SaveStore(new Store
                     {
                         // 默认使用内置流媒体：不依赖第三方也能收流并播放；
-                        // 内置与第三方共用 9000/8037/22805，故同一时间只能激活一台。
+                        // 内置流媒体使用独立端口（8038/9010/22807），可与 ZLM 同时运行；
+                        // ActiveId 只决定「当前使用」哪一台，不再要求另一台停服。
                         ActiveId = "builtin-local",
                         Servers = new List<ServerConfig>
                         {
                             new ServerConfig
                             {
                                 Id = "builtin-local", Name = "内置流媒体（本机）", Type = "builtin",
-                                ApiBase = "http://127.0.0.1:8037", Secret = "",
-                                MediaIp = "127.0.0.1", RtpPort = 9000,
-                                PlayBase = "http://127.0.0.1:8037", App = "rtp", Active = true,
-                                Remark = "平台内置：RTP 9000 收流 + PS→H264 + WebRTC 播放；端口与 ZLM 一致（HTTP 8037 / WebRTC 媒体 22805）"
+                                ApiBase = "http://127.0.0.1:8038", Secret = "",
+                                MediaIp = "127.0.0.1", RtpPort = 23044, WebRtcPort = 23046,
+                                PlayBase = "http://127.0.0.1:8038", App = "rtp", Active = true,
+                                Remark = "平台内置：独立端口 HTTP 8038 + RTP 23044 + WebRTC 23046，可与 ZLM 同时运行"
                             },
                             new ServerConfig
                             {
@@ -343,6 +362,11 @@ namespace GB28181.Service.Protos.MediaServer
                     cfg.Secret = (request.Secret ?? string.Empty).Trim();
                     cfg.MediaIp = (request.MediaIp ?? string.Empty).Trim();
                     cfg.RtpPort = request.RtpPort;
+                    // 控制台表单没有 WebRTC 端口字段，0 表示「保持原值」，避免保存时被清掉
+                    if (request.WebRtcPort > 0)
+                    {
+                        cfg.WebRtcPort = request.WebRtcPort;
+                    }
                     cfg.PlayBase = (request.PlayBase ?? string.Empty).Trim().TrimEnd('/');
                     cfg.App = (request.App ?? string.Empty).Trim();
                     cfg.Remark = (request.Remark ?? string.Empty).Trim();
@@ -421,6 +445,7 @@ namespace GB28181.Service.Protos.MediaServer
         {
             try
             {
+                string previousActiveId;
                 lock (_lock)
                 {
                     var store = LoadStore();
@@ -428,11 +453,27 @@ namespace GB28181.Service.Protos.MediaServer
                     {
                         return Task.FromResult(new MediaServerOpReply { Success = false, Message = "服务器不存在" });
                     }
+                    previousActiveId = store.ActiveId;
                     store.ActiveId = request.Id;
                     SyncActiveFlag(store);
                     SaveStore(store);
-                    return Task.FromResult(new MediaServerOpReply { Success = true, Message = "已切换当前流媒体服务器" });
                 }
+
+                // 切换收流服务器后，旧会话对应的设备推流已经落到别的服务器（或已中断），
+                // 继续复用只会让页面一直找不到流；清空复用缓存并让设备重新推流。
+                if (!string.Equals(previousActiveId, request.Id, StringComparison.OrdinalIgnoreCase))
+                {
+                    try
+                    {
+                        _sipServiceDirector?.ClearLiveSessions(true);
+                    }
+                    catch (Exception ex)
+                    {
+                        logger.Warn("切换流媒体服务器后清空点播会话失败：" + ex.Message);
+                    }
+                }
+
+                return Task.FromResult(new MediaServerOpReply { Success = true, Message = "已切换当前流媒体服务器" });
             }
             catch (Exception ex)
             {
@@ -514,6 +555,18 @@ namespace GB28181.Service.Protos.MediaServer
             }
             sw.Stop();
             item.LatencyMs = (int)sw.ElapsedMilliseconds;
+            // 当前使用的服务器从离线恢复：设备侧的旧推流在建连中断时已经停了，
+            // 清空复用缓存，让下一次点播重新发 INVITE，避免复用死会话导致黑屏。
+            bool recovered = false;
+            if (!string.IsNullOrEmpty(item.Id))
+            {
+                MediaServerItem previous;
+                recovered = _probeCache.TryGetValue(item.Id, out previous)
+                            && previous != null
+                            && !previous.Online
+                            && item.Online
+                            && IsActiveServer(item.Id);
+            }
             // 记住本次结果：ListMediaServers 下次直接带出，页面刷新不会退回「未探测」
             if (!string.IsNullOrEmpty(item.Id))
             {
@@ -528,7 +581,35 @@ namespace GB28181.Service.Protos.MediaServer
                     logger.Warn("写探查计划表失败：" + ex.Message);
                 }
             }
+            if (recovered)
+            {
+                try
+                {
+                    logger.Info("流媒体服务器已恢复在线，清空实时点播复用缓存: " + item.Id);
+                    _sipServiceDirector?.ClearLiveSessions(true);
+                }
+                catch (Exception ex)
+                {
+                    logger.Warn("流媒体服务器恢复后清空点播会话失败：" + ex.Message);
+                }
+            }
             return item;
+        }
+
+        /// <summary>判断某台服务器是否是当前使用项</summary>
+        private static bool IsActiveServer(string id)
+        {
+            try
+            {
+                lock (_lock)
+                {
+                    return string.Equals(LoadStore()?.ActiveId, id, StringComparison.OrdinalIgnoreCase);
+                }
+            }
+            catch
+            {
+                return false;
+            }
         }
 
         /// <summary>ZLMediaKit：/index/api/getMediaList 需要 secret</summary>
@@ -545,6 +626,26 @@ namespace GB28181.Service.Protos.MediaServer
                 return;
             }
 
+            // 内置流媒体与 ZLM 共用 8037，且 getMediaList 返回同形结构，只看这一个接口
+            // 会把停在 8037 上的另一方误判为在线。这里再用 getServerConfig 的
+            // general.mediaServerId 确认端口上实际运行的是哪一个。
+            string mediaServerId = GetMediaServerId(s);
+            if (string.Equals(s.Type, "zlm", StringComparison.OrdinalIgnoreCase)
+                && string.Equals(mediaServerId, "builtin", StringComparison.OrdinalIgnoreCase))
+            {
+                item.Online = false;
+                item.Message = "端口被内置流媒体占用，未检测到 ZLMediaKit";
+                return;
+            }
+            if (string.Equals(s.Type, "builtin", StringComparison.OrdinalIgnoreCase)
+                && !string.IsNullOrEmpty(mediaServerId)
+                && !string.Equals(mediaServerId, "builtin", StringComparison.OrdinalIgnoreCase))
+            {
+                item.Online = false;
+                item.Message = "端口被 ZLMediaKit 占用，未检测到内置流媒体";
+                return;
+            }
+
             var data = jo["data"] as JArray;
             item.Online = true;
             item.Streams = data == null ? 0 : data.Count;
@@ -558,6 +659,31 @@ namespace GB28181.Service.Protos.MediaServer
             }
             item.Clients = readers;
             item.Message = "在线（ZLMediaKit）";
+        }
+
+        /// <summary>
+        /// 读取 getServerConfig 里的 general.mediaServerId，用于区分 ZLM 与内置流媒体
+        /// （两者端口重叠、接口同形）。读取失败返回 null，不影响原有在线判断。
+        /// </summary>
+        private static string GetMediaServerId(ServerConfig s)
+        {
+            try
+            {
+                string url = s.ApiBase + "/index/api/getServerConfig?secret=" + Uri.EscapeDataString(s.Secret ?? "");
+                var jo = JObject.Parse(_http.GetStringAsync(url).GetAwaiter().GetResult());
+                if (((int?)jo["code"] ?? -1) != 0)
+                {
+                    return null;
+                }
+                var data = jo["data"] as JArray;
+                var cfg = data?.FirstOrDefault() as JObject;
+                return (string)cfg?["general.mediaServerId"];
+            }
+            catch
+            {
+                // 部分 ZLM 会限制 getServerConfig 的来源 IP，取不到时保持原有判断
+                return null;
+            }
         }
 
         /// <summary>SRS：/api/v1/versions + /api/v1/summaries，均无需鉴权</summary>
@@ -707,6 +833,8 @@ namespace GB28181.Service.Protos.MediaServer
             public string App { get; set; }
             public bool Active { get; set; }
             public string Remark { get; set; }
+            /// <summary>内置流媒体 WebRTC 对外通告端口（本地绑定 = 端口-1）；第三方忽略</summary>
+            public int WebRtcPort { get; set; }
         }
 
         private class Store
@@ -770,7 +898,8 @@ namespace GB28181.Service.Protos.MediaServer
                 PlayBase = s.PlayBase ?? string.Empty,
                 App = s.App ?? string.Empty,
                 Active = s.Active,
-                Remark = s.Remark ?? string.Empty
+                Remark = s.Remark ?? string.Empty,
+                WebRtcPort = s.WebRtcPort
             };
 
             int interval;

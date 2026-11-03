@@ -1,6 +1,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Net.Sockets;
 using System.Threading.Tasks;
 using GB28181.Cache;
@@ -27,6 +28,7 @@ namespace GB28181.Servers
         private const string CacheGroupPreset = "preset";          // 预置位查询结果
         private const string CacheGroupConfig = "deviceconfig";    // 配置查询（ConfigDownload）结果
         private const string CacheGroupSsrc = "ssrc";              // 点播时设备回应的 SSRC
+        private const string CacheGroupMediaFormats = "mediaformats"; // 点播时设备协商出的 SDP 媒体格式列表（payload 类型）
         private const string CacheGroupKeepAlive = "keepalive";    // 点播会话保活
         private const int CacheSlidingSeconds = 60;                // 上报结果类缓存：60 秒滑动过期
         private const int CatalogCacheSlidingSeconds = 600;        // 目录缓存：10 分钟滑动过期
@@ -344,6 +346,50 @@ namespace GB28181.Servers
         }
 
         /// <summary>
+        /// 清空实时点播会话复用缓存。切换流媒体服务器、或当前服务器从离线恢复后，
+        /// 旧会话对应的设备推流通常已经断了，继续复用只会让页面一直找不到流。
+        /// 先清缓存再补发 BYE，下一次 StartLive 会重新向设备发 INVITE。
+        /// </summary>
+        public void ClearLiveSessions(bool sendBye)
+        {
+            List<KeyValuePair<string, LiveSessionState>> sessions;
+            lock (_liveLock)
+            {
+                if (_liveSessions.Count == 0)
+                {
+                    return;
+                }
+                sessions = _liveSessions.ToList();
+                _liveSessions.Clear();
+            }
+
+            logger.Info("实时点播复用缓存已清空，共 " + sessions.Count + " 路"
+                        + (sendBye ? "，并向设备补发 BYE" : ""));
+
+            if (!sendBye)
+            {
+                return;
+            }
+
+            foreach (var kv in sessions)
+            {
+                var info = kv.Value?.Info;
+                if (info == null || string.IsNullOrEmpty(info.SessionId))
+                {
+                    continue;
+                }
+                try
+                {
+                    Stop(kv.Key, info.SessionId);
+                }
+                catch (Exception ex)
+                {
+                    logger.Warn("清空点播会话时发送 BYE 失败: " + kv.Key + ", " + ex.Message);
+                }
+            }
+        }
+
+        /// <summary>
         /// 设备侧会话结束通知（设备主动 BYE / MediaStatus 结束通知）：
         /// 同步清理保活表与复用缓存，避免复用死会话导致再次点播黑屏。
         /// callId 为空时按整设备清理。
@@ -518,9 +564,44 @@ namespace GB28181.Servers
             {
                 throw new NullReferenceException("instance not exist!");
             }
+            if (string.IsNullOrWhiteSpace(gbid))
+            {
+                return null;
+            }
             if (_sipCoreMessageService.NodeMonitorService.ContainsKey(gbid))
             {
                 return _sipCoreMessageService.NodeMonitorService[gbid];
+            }
+            // gbid 可能是通道编码而非注册设备（多通道设备：通道 ID 与设备 ID 不同）。
+            // 注册表 key 只有设备 ID，这里从目录缓存反查通道所属的父设备再返回其 monitor，
+            // 使 StartLive/Stop 等接口对“通道 ID”与“设备 ID”统一可寻址。
+            string parent = ResolveChannelParent(gbid);
+            if (parent != null
+                && _sipCoreMessageService.NodeMonitorService.TryGetValue(parent, out ISIPMonitorCore monitor))
+            {
+                return monitor;
+            }
+            return null;
+        }
+
+        /// <summary>遍历目录缓存，返回包含指定通道（DeviceID）的父设备编码；找不到返回 null。</summary>
+        private string ResolveChannelParent(string channelId)
+        {
+            foreach (string deviceId in _sipCoreMessageService.NodeMonitorService.Keys)
+            {
+                Catalog catalog;
+                if (!TryGetCatalog(deviceId, out catalog) || catalog?.DeviceList?.Items == null)
+                {
+                    continue;
+                }
+                foreach (var item in catalog.DeviceList.Items)
+                {
+                    if (item != null
+                        && string.Equals(item.DeviceID, channelId, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return deviceId;
+                    }
+                }
             }
             return null;
         }
@@ -539,21 +620,36 @@ namespace GB28181.Servers
             {
                 return null;
             }
-            var taskResult = await Task.Factory.StartNew(() =>
+
+            Func<Tuple<SIPRequest, SIPResponse>> negotiate = () =>
             {
-                var sent = target.RealVideoReq(mediaPort, receiveIP, true);
-                var result = target.WaitRequestResult(sent.Item2);
-                return result;
-            });
-            // WaitRequestResult 现在带超时（超时返回 null），必须先判空再解引用
-            if (taskResult == null)
+                // gbid 可能是通道编码（多通道设备）：传给 INVITE Subject，让设备推对应通道；
+                // To URI 仍用 target.DeviceId（注册的设备编码）。
+                var sent = target.RealVideoReq(mediaPort, receiveIP, true, gbid);
+                return target.WaitRequestResult(sent.Item2);
+            };
+
+            var taskResult = await Task.Factory.StartNew(negotiate);
+            if (taskResult == null || !TryValidateMediaResponse("RealVideoReq", gbid, taskResult))
             {
-                logger.Warn("RealVideoReq 超时，未收到设备 SIP 响应: " + gbid);
-                return null;
-            }
-            if (!TryValidateMediaResponse("RealVideoReq", gbid, taskResult))
-            {
-                return null;
+                // 设备未应答/被拒（超时、无 SDP、486 并发占满等）：最常见原因是设备侧残留
+                // 着平台已不跟踪的“幽灵会话”，并发路数被占满导致新 INVITE 被拒。
+                // 先按落盘记录补发 BYE 释放设备侧会话，再重试一次，避免用户反复点播都被拒。
+                logger.Warn("RealVideoReq 首次未应答，清理设备侧残留会话后重试: " + gbid);
+                try
+                {
+                    target.RestorePendingSessions();
+                }
+                catch (Exception ex)
+                {
+                    logger.Warn("RealVideoReq 清理残留会话失败: " + ex.Message);
+                }
+                await Task.Delay(1500).ConfigureAwait(false);
+                taskResult = await Task.Factory.StartNew(negotiate);
+                if (taskResult == null || !TryValidateMediaResponse("RealVideoReq 重试", gbid, taskResult))
+                {
+                    return null;
+                }
             }
             var ipaddress = _sipCoreMessageService.GetReceiveIP(taskResult.Item2.Body);
             var port = _sipCoreMessageService.GetReceivePort(taskResult.Item2.Body, SDPMediaTypesEnum.video);
@@ -571,6 +667,34 @@ namespace GB28181.Servers
             catch (Exception ex)
             {
                 logger.Warn("RealVideoReq 解析 SSRC 失败: " + ex.Message);
+            }
+            // 解析设备应答里的 f= 媒体源描述，留痕便于排障（不影响点播结果）
+            try
+            {
+                string fSource = _sipCoreMessageService.GetMediaSource(taskResult.Item2.Body);
+                if (!string.IsNullOrEmpty(fSource))
+                {
+                    logger.Debug("RealVideoReq 设备应答 f=: " + fSource + ", device=" + gbid);
+                }
+            }
+            catch (Exception ex)
+            {
+                logger.Warn("RealVideoReq 解析 f= 失败: " + ex.Message);
+            }
+            // 记录设备实际协商出的媒体格式（payload 类型列表），供流媒体/播放侧选择编码
+            try
+            {
+                List<int> formats = _sipCoreMessageService.GetMediaFormats(taskResult.Item2.Body);
+                if (formats.Count > 0)
+                {
+                    logger.Debug("RealVideoReq 设备协商格式: " + string.Join(",", formats) + ", device=" + gbid);
+                    AppCache.Set(AppCache.MakeKey(CacheGroupMediaFormats, gbid), formats,
+                        TimeSpan.FromSeconds(SsrcCacheSlidingSeconds));
+                }
+            }
+            catch (Exception ex)
+            {
+                logger.Warn("RealVideoReq 解析协商格式失败: " + ex.Message);
             }
             return Tuple.Create(ipaddress, port, header, ProtocolType.Udp);
         }
@@ -618,6 +742,19 @@ namespace GB28181.Servers
             var port = _sipCoreMessageService.GetReceivePort(taskResult.Item2.Body, SDPMediaTypesEnum.video);
             var header = taskResult.Item1.Header;
             RememberSsrc(gbid, taskResult.Item2.Body);
+            // 回放/下载设备应答里的 f= 媒体源描述留痕（不影响结果）
+            try
+            {
+                string fSource = _sipCoreMessageService.GetMediaSource(taskResult.Item2.Body);
+                if (!string.IsNullOrEmpty(fSource))
+                {
+                    logger.Debug("BackVideoReq 设备应答 f=: " + fSource + ", device=" + gbid);
+                }
+            }
+            catch (Exception ex)
+            {
+                logger.Warn("BackVideoReq 解析 f= 失败: " + ex.Message);
+            }
             return Tuple.Create(ipaddress, port, header, ProtocolType.Udp);
         }
         /// <summary>
@@ -789,6 +926,19 @@ namespace GB28181.Servers
             var port = _sipCoreMessageService.GetReceivePort(taskResult.Item2.Body, SDPMediaTypesEnum.video);
             var header = taskResult.Item1.Header;
             RememberSsrc(gbid, taskResult.Item2.Body);
+            // 回放/下载设备应答里的 f= 媒体源描述留痕（不影响结果）
+            try
+            {
+                string fSource = _sipCoreMessageService.GetMediaSource(taskResult.Item2.Body);
+                if (!string.IsNullOrEmpty(fSource))
+                {
+                    logger.Debug("BackVideoReq 设备应答 f=: " + fSource + ", device=" + gbid);
+                }
+            }
+            catch (Exception ex)
+            {
+                logger.Warn("BackVideoReq 解析 f= 失败: " + ex.Message);
+            }
             return Tuple.Create(ipaddress, port, header, ProtocolType.Udp);
         }
 

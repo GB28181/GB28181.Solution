@@ -3,8 +3,16 @@ using System.Collections.Generic;
 
 namespace GB28181.BuiltInMedia
 {
+    /// <summary>PS 流视频编码（PSM stream_type：0x1B=H.264，0x24=HEVC）。</summary>
+    internal enum VideoCodecKind
+    {
+        None = 0,
+        H264 = 1,
+        Hevc = 2
+    }
+
     /// <summary>
-    /// 最小 GB28181 PS（Program Stream）解复用器：从 RTP 载荷中提取视频 PES 的 H.264 ES
+    /// 最小 GB28181 PS（Program Stream）解复用器：从 RTP 载荷中提取视频 PES 的 H.264/HEVC ES
     /// 与音频 PES 的 G.711 ES。不做完整 PS 语义解析，只按标准起始码切分
     /// pack / system / map / PES，足以处理摄像头推流。
     /// </summary>
@@ -20,6 +28,17 @@ namespace GB28181.BuiltInMedia
         private readonly List<byte> _audioCarry = new List<byte>(8 * 1024);
         private byte _audioFormat = CodecNone;
         private bool _audioFromPsm;
+        private VideoCodecKind _videoCodec = VideoCodecKind.None;
+        private bool _videoFromPsm;
+
+        /// <summary>PSM 解析出的视频编码；PSM 缺失时为 None（由调用方按 NAL 头兜底推断）。</summary>
+        public VideoCodecKind VideoCodec => _videoCodec;
+
+        /// <summary>锁死为 HEVC（PSM 权威或调用方 NAL 兜底判定后调用）。</summary>
+        public void MarkHevc()
+        {
+            _videoCodec = VideoCodecKind.Hevc;
+        }
 
         public void Feed(byte[] payload, Action<byte[]> onEs, Action<byte[], long, byte> onAudio)
         {
@@ -332,19 +351,20 @@ namespace GB28181.BuiltInMedia
 
         /// <summary>
         /// 解析 Program Stream Map（0xBC）载荷：遍历 elementary stream map，
-        /// 找到第一个音频流（stream_id 0xC0~0xDF），按其 stream_type 判定 codec。
+        /// 识别视频流（0x1B=H.264，0x24=HEVC）与音频流（0x90=G711A，0x91=G711U，0x03=MPEG 音频）。
+        /// PSM 载荷布局（ISO 13818-1）：包头 6 字节后依次为
+        ///   marker/version(1) + program_stream_info_length(2) + program_stream_info
+        ///   + elementary_stream_map_length(2) + stream map（stream_type+stream_id+ES_info_length 各 4 字节）。
         /// </summary>
         private void ParsePsMap(int total)
         {
-            // 载荷布局：current_next(1)+version/reserved(2)+marker(1) = 3 字节，
-            // program_stream_info_length(2)，然后 elementary_stream_map。
-            int pos = 6 + 5;
-            if (pos + 2 > total)
+            // 6(包头：起始码4 + packet_length2) + 1(marker/version) + 2(program_stream_info_length)
+            if (total < 9)
             {
                 return;
             }
-            int infoLen = (_buf[6 + 3] << 8) | _buf[6 + 4];
-            pos += infoLen;
+            int infoLen = (_buf[7] << 8) | _buf[8];
+            int pos = 6 + 3 + infoLen;
             if (pos + 2 > total)
             {
                 return;
@@ -359,6 +379,20 @@ namespace GB28181.BuiltInMedia
                 int streamType = _buf[pos];
                 int streamId = _buf[pos + 1];
                 int esInfoLen = (_buf[pos + 2] << 8) | _buf[pos + 3];
+                // 视频流编码（PSM 是权威声明）：0x1B=H.264，0x24=HEVC
+                if (streamId >= 0xE0 && streamId <= 0xEF && !_videoFromPsm)
+                {
+                    if (streamType == 0x1B)
+                    {
+                        _videoCodec = VideoCodecKind.H264;
+                        _videoFromPsm = true;
+                    }
+                    else if (streamType == 0x24)
+                    {
+                        _videoCodec = VideoCodecKind.Hevc;
+                        _videoFromPsm = true;
+                    }
+                }
                 // PSM 是权威声明：即使之前已按同步字猜成 MPEG 音频，也以 PSM 为准纠正一次
                 if (streamId >= 0xC0 && streamId <= 0xDF && !_audioFromPsm)
                 {
@@ -378,6 +412,58 @@ namespace GB28181.BuiltInMedia
                 }
                 pos += 4 + esInfoLen;
             }
+        }
+
+        /// <summary>
+        /// 从 ES 数据块开头的 NAL 头推断视频编码（PSM 缺失时的兜底）。
+        /// 只认强证据：VPS（HEVC 类型 32）与 H.264 的 SPS/PPS。
+        /// 注意 HEVC 的 SPS/PPS/AUD（0x42/0x44/0x46）与 H.264 的 NAL（SEI 等 0x46、
+        /// 已废弃的数据分区 0x42/0x44）字节完全相同，不能据此判定，否则 H.264 流
+        /// 会被误判成 HEVC 去转码。无法判定返回 None（调用方按 H.264 直通兜底）。
+        /// 只检查数据块开头的起始码：ffmpeg 的 PS 复用器把视频 ES 按固定字节数切 PES，
+        /// 后续 PES 载荷可能从 NAL 中间切开（块开头不是起始码），若在块内部扫描起始码，
+        /// 会把 slice RBSP 里 emulation prevention 的假起始码（如 00 00 01 40）误当 NAL 头，
+        /// 导致 H.264 流被判成 HEVC。
+        /// </summary>
+        internal static VideoCodecKind InferVideoCodec(byte[] es)
+        {
+            if (es == null || es.Length < 6)
+            {
+                return VideoCodecKind.None;
+            }
+            // 只认数据块开头是 NAL 起始码的情况：00 00 01 xx 或 00 00 00 01 xx
+            int nalStart = -1;
+            if (es[0] == 0 && es[1] == 0 && es[2] == 1)
+            {
+                nalStart = 3;
+            }
+            else if (es[0] == 0 && es[1] == 0 && es[2] == 0 && es[3] == 1)
+            {
+                nalStart = 4;
+            }
+            if (nalStart < 0 || nalStart + 1 >= es.Length)
+            {
+                return VideoCodecKind.None;
+            }
+
+            byte b0 = es[nalStart];
+            int hevcType = (b0 >> 1) & 0x3F;
+            if (hevcType == 32)
+            {
+                // VPS（0x40）：HEVC 独有
+                return VideoCodecKind.Hevc;
+            }
+            if (b0 == 0x67 || b0 == 0x27 || b0 == 0x47)
+            {
+                // H.264 SPS
+                return VideoCodecKind.H264;
+            }
+            if (b0 == 0x68 || b0 == 0x28)
+            {
+                // H.264 PPS
+                return VideoCodecKind.H264;
+            }
+            return VideoCodecKind.None;
         }
 
         private int GetPesHeaderInfo(int total, out long pts)
@@ -749,6 +835,17 @@ namespace GB28181.BuiltInMedia
                 onFrame(frame, _frameHasIdr);
             }
 
+            _nals.Clear();
+            _hasVcl = false;
+            _frameHasIdr = false;
+            _frameHasSps = false;
+            _frameHasPps = false;
+        }
+
+        /// <summary>丢弃尚未组帧的残留 ES 与当前帧状态（编码切换时调用，防止把旧码流误组进新帧）。</summary>
+        public void Reset()
+        {
+            _es.Clear();
             _nals.Clear();
             _hasVcl = false;
             _frameHasIdr = false;

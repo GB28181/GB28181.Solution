@@ -10,14 +10,14 @@ using Newtonsoft.Json.Linq;
 namespace GB28181.BuiltInMedia
 {
     /// <summary>
-    /// 内置流媒体托管服务：读取 Config/mediaServers.json，仅当「当前使用」的服务器
-    /// type=builtin 时启动内置的 RTP 收流 + HTTP/WebRTC 信令；
-    /// 切换到其它第三方流媒体时自动释放端口，保证内置与第三方不会同时占用 9000/8037/22805。
+    /// 内置流媒体托管服务：读取 Config/mediaServers.json 中 type=builtin 的配置，
+    /// 启动独立端口的 RTP 收流 + HTTP/WebRTC 信令（默认 8038/tcp、9010/udp、23007/udp），
+    /// 与 ZLMediaKit（8037/9000/22805）互不冲突，可同时运行。
     /// </summary>
     public sealed class BuiltInMediaService : BackgroundService
     {
-        /// <summary>WebRTC 媒体端口，与 ZLM 保持一致（对外映射 22805/udp）</summary>
-        public const int WebRtcMediaPort = 22805;
+        /// <summary>缺省 WebRTC 媒体端口（本地绑定与对外通告同一端口，SIPSorcery 要求偶数）</summary>
+        public const int DefaultWebRtcPort = 23046;
 
         private static readonly ILog logger = LogManager.GetLogger("RpcServer");
         private static readonly BuiltInStreamRegistry Registry = new BuiltInStreamRegistry();
@@ -31,13 +31,13 @@ namespace GB28181.BuiltInMedia
 
         protected override async Task ExecuteAsync(CancellationToken stoppingToken)
         {
-            logger.Info("内置流媒体服务已启动（等待激活 type=builtin 的配置）");
+            logger.Info("内置流媒体服务已启动（独立端口，可与第三方流媒体同时运行）");
 
             while (!stoppingToken.IsCancellationRequested)
             {
                 try
                 {
-                    Apply(ReadActiveBuiltIn());
+                    Apply(ReadBuiltinConfig());
                     // 定时回收空闲流：停止推流 60 秒后关闭会话并封录像文件
                     Registry.Sweep();
                 }
@@ -63,12 +63,13 @@ namespace GB28181.BuiltInMedia
         {
             public int HttpPort;
             public int RtpPort;
+            public int WebRtcPort;
             public string MediaIp;
             public string Signature;
             public string RecordDir;
         }
 
-        private static BuiltInConfig ReadActiveBuiltIn()
+        private static BuiltInConfig ReadBuiltinConfig()
         {
             if (!File.Exists(ConfigPath))
             {
@@ -83,42 +84,55 @@ namespace GB28181.BuiltInMedia
                 return null;
             }
 
-            var server = servers.OfType<JObject>()
-                .FirstOrDefault(x => string.Equals((string)x["Id"], activeId, StringComparison.OrdinalIgnoreCase))
-                ?? servers.OfType<JObject>().FirstOrDefault();
-            if (server == null)
+            // 内置流媒体已改用独立端口，不再要求它必须是「当前使用」才启动：
+            // 只要清单里存在 type=builtin 的项就常驻运行，与 ZLM 互不冲突。
+            var builtins = servers.OfType<JObject>()
+                .Where(x => string.Equals(((string)x["Type"] ?? string.Empty).Trim(),
+                    "builtin", StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            if (builtins.Count == 0)
             {
                 return null;
             }
-
-            string type = ((string)server["Type"] ?? string.Empty).Trim().ToLowerInvariant();
-            if (type != "builtin")
-            {
-                return null;
-            }
+            var server = builtins.FirstOrDefault(x =>
+                             string.Equals((string)x["Id"], activeId, StringComparison.OrdinalIgnoreCase))
+                         ?? builtins[0];
 
             string apiBase = (string)server["ApiBase"] ?? string.Empty;
-            int httpPort = 8037;
+            int httpPort = 8038;
             Uri uri;
             if (Uri.TryCreate(apiBase, UriKind.Absolute, out uri) && uri.Port > 0)
             {
                 httpPort = uri.Port;
             }
 
-            int rtpPort = (int?)server["RtpPort"] ?? 9000;
+            int rtpPort = (int?)server["RtpPort"] ?? 9010;
             if (rtpPort <= 0)
             {
-                rtpPort = 9000;
+                rtpPort = 9010;
+            }
+
+            // WebRTC 媒体端口：本地绑定与对外通告是同一个端口（rtcp-mux 单端口），
+            // SIPSorcery 要求偶数，落在公网已开放的 23000-23050 区间。
+            int webRtcPort = (int?)server["WebRtcPort"] ?? DefaultWebRtcPort;
+            if (webRtcPort <= 0)
+            {
+                webRtcPort = DefaultWebRtcPort;
+            }
+            if (webRtcPort % 2 != 0)
+            {
+                webRtcPort += 1;
             }
 
             string mediaIp = ((string)server["MediaIp"] ?? string.Empty).Trim();
             string recordDir = ((string)server["RecordDir"] ?? string.Empty).Trim();
-            string signature = string.Join("|", httpPort, rtpPort, mediaIp, WebRtcMediaPort);
+            string signature = string.Join("|", httpPort, rtpPort, mediaIp, webRtcPort);
 
             return new BuiltInConfig
             {
                 HttpPort = httpPort,
                 RtpPort = rtpPort,
+                WebRtcPort = webRtcPort,
                 MediaIp = mediaIp,
                 RecordDir = recordDir,
                 Signature = signature
@@ -131,7 +145,7 @@ namespace GB28181.BuiltInMedia
             {
                 if (_signature != null)
                 {
-                    logger.Info("内置流媒体：当前使用第三方流媒体，停止内置服务");
+                    logger.Info("内置流媒体：清单中没有 type=builtin 的配置，停止内置服务");
                 }
                 StopAll();
                 return;
@@ -150,13 +164,13 @@ namespace GB28181.BuiltInMedia
                 _rtp = new BuiltInRtpServer(Registry, logger);
                 _rtp.Start(cfg.RtpPort);
 
-                _http = new BuiltInHttpServer(Registry, logger, cfg.MediaIp, cfg.RtpPort, WebRtcMediaPort);
+                _http = new BuiltInHttpServer(Registry, logger, cfg.MediaIp, cfg.RtpPort, cfg.WebRtcPort);
                 _http.Start(cfg.HttpPort);
 
                 _signature = cfg.Signature;
                 logger.Info("内置流媒体已就绪：HTTP/信令 tcp/" + cfg.HttpPort
                             + "，RTP 收流 udp/" + cfg.RtpPort
-                            + "，WebRTC 媒体 udp/" + WebRtcMediaPort
+                            + "，WebRTC 媒体 udp/" + cfg.WebRtcPort
                             + "，录像目录 " + (string.IsNullOrEmpty(cfg.RecordDir) ? "默认(应用目录/recordings)" : cfg.RecordDir)
                             + "，对外候选 IP " + (string.IsNullOrEmpty(cfg.MediaIp) ? "跟随访问地址" : cfg.MediaIp));
             }

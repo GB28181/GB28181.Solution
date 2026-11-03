@@ -73,6 +73,18 @@
         return (GB.isExternalHost() && externalPort) ? externalPort : internalPort;
     };
 
+    /**
+     * 按流媒体服务器 Id 取外网端口映射。
+     * 内置流媒体与 ZLM 已使用不同端口，必须按当前服务器的 Id 取对应映射；
+     * 未配置时回退到全局 wanPorts。
+     */
+    GB.wanPortsFor = function (serverId) {
+        var appCfg = global.APP_CONFIG || {};
+        var byId = appCfg.wanPortsByServer || {};
+        if (serverId && byId[serverId]) { return byId[serverId]; }
+        return appCfg.wanPorts || {};
+    };
+
     /** 播放地址：主机名跟随当前访问地址，外网访问时端口换成映射端口 */
     GB.followHostPort = function (url, externalPort) {
         var out = GB.followHost(url);

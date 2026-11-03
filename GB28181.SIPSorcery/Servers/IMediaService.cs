@@ -17,6 +17,11 @@ namespace GB28181.Servers
         /// </summary>
         Tuple<int, string> RealVideoReq(int[] mediaPort, string receiveIP, bool needResult);
 
+        /// <summary>
+        /// 实时视频请求（指定 Subject 目标编码：多通道设备传通道 ID，缺省用 DeviceId）
+        /// </summary>
+        Tuple<int, string> RealVideoReq(int[] mediaPort, string receiveIP, bool needResult, string subjectId);
+
         //if an operation need Result you can wait the Result by WaitRequestResult
         Tuple<SIPRequest, SIPResponse> WaitRequestResult(string callId);
 

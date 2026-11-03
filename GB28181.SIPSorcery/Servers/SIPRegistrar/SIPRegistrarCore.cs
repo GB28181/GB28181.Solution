@@ -42,6 +42,7 @@ using GB28181.App;
 using GB28181.Cache;
 using GB28181.Config;
 using GB28181.Logger4Net;
+using GB28181.Protocol;
 using GB28181.Sys;
 using GB28181.Sys.Model;
 using SIPSorcery.SIP;
@@ -276,9 +277,48 @@ namespace GB28181.Servers
             return (contactHeaderExpiry == -1) ? (int)registerRequest.Header.Expires : contactHeaderExpiry;
         }
 
+        /// <summary>
+        /// 解析本次 REGISTER 里的 X-GB-Ver（GB/T 28181 附录 I「协议版本标识」）。
+        /// 设备未携带该头时按「历史有效版本 &gt; 平台配置默认 &gt; 2016」解析，不阻断注册；
+        /// 携带但缺失/非法/无法识别时回落 2016 兼容 profile，并记录警告日志留痕。
+        /// </summary>
+        private GbProtocol.Resolution ResolveRegisterVersion(SIPRequest sipRequest, string deviceId)
+        {
+            string raw = ExtractUnknownHeader(sipRequest, "X-GB-Ver");
+            if (raw != null)
+            {
+                GbProtocol.AdvertisedVersion advertised = GbProtocol.ResolveAdvertisedVersion(raw);
+                if (advertised.WarningCode != GbProtocol.WarningNone)
+                {
+                    logger.Warn("GB28181 设备协议版本标识异常: device=" + deviceId + ", X-GB-Ver=" + raw + ", warning=" + advertised.Warning);
+                }
+            }
+            string history = DeviceCommRegistry.EffectiveVersionOf(deviceId);
+            return GbProtocol.Resolve(null, raw, history, _localSipAccount.GbVersion);
+        }
+
+        /// <summary>从不认识的自定义头里取值；头不存在返回 null，存在但值为空返回空串</summary>
+        private static string ExtractUnknownHeader(SIPRequest sipRequest, string name)
+        {
+            if (sipRequest?.Header?.UnknownHeaders == null)
+            {
+                return null;
+            }
+            string prefix = (name ?? "").ToLowerInvariant() + ":";
+            foreach (string line in sipRequest.Header.UnknownHeaders)
+            {
+                if (string.IsNullOrEmpty(line)) { continue; }
+                string trimmed = line.TrimStart();
+                if (trimmed.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    return trimmed.Substring(prefix.Length).Trim();
+                }
+            }
+            return null;
+        }
+
         private void CacheDeviceItem(SIPRequest sipRequest)
         {
-
             //Add Camera Item Into Cache
             _cameraCache.PlaceIn(sipRequest.URI.Host, new Camera()
             {
@@ -343,7 +383,7 @@ namespace GB28181.Servers
                     {
                         //Add Camera Item Into Cache
                         CacheDeviceItem(sipRequest);
-                        DeviceCommRegistry.TouchDevice(deviceId, remoteEP);
+                        DeviceCommRegistry.TouchDevice(deviceId, remoteEP, ResolveRegisterVersion(sipRequest, deviceId));
                         RPCDmsRegisterReceived?.Invoke(registerTransaction, _localSipAccount);
                     }
 
@@ -492,7 +532,7 @@ namespace GB28181.Servers
                             {
                                 //Add Camera Item Into Cache
                                 CacheDeviceItem(sipRequest);
-                                DeviceCommRegistry.TouchDevice(deviceId, remoteEP);
+                                DeviceCommRegistry.TouchDevice(deviceId, remoteEP, ResolveRegisterVersion(sipRequest, deviceId));
                                 // 鉴权通过分支原先没有触发 RPCDmsRegisterReceived，
                                 // 打开 Authentication 后设备即使注册成功也不会发起目录查询。
                                 RPCDmsRegisterReceived?.Invoke(registerTransaction, _localSipAccount);
@@ -602,8 +642,7 @@ namespace GB28181.Servers
                 {
                     okResponse.Header.Contact[0].Expires = regExpires;
                 }
-                //okResponse.Header.Server = m_serverAgent;
-                okResponse.Header.UserAgent = m_serverAgent;
+                okResponse.Header.Server = m_serverAgent;
                 okResponse.Header.MaxForwards = Int32.MinValue;
                 okResponse.Header.SetDateHeader();
 
@@ -633,8 +672,7 @@ namespace GB28181.Servers
                 unauthHeader.CSeqMethod = requestHeader.CSeqMethod;
                 unauthHeader.Vias = requestHeader.Vias;
                 unauthHeader.AuthenticationHeader = authHeader;
-                //unauthHeader.Server = m_serverAgent;
-                unauthHeader.UserAgent = m_serverAgent;
+                unauthHeader.Server = m_serverAgent;
                 unauthHeader.MaxForwards = Int32.MinValue;
 
                 authReqdResponse.Header = unauthHeader;
@@ -668,8 +706,7 @@ namespace GB28181.Servers
 
                 errorHeader.CSeqMethod = requestHeader.CSeqMethod;
                 errorHeader.Vias = requestHeader.Vias;
-                //errorHeader.Server = m_serverAgent;
-                errorHeader.UserAgent = m_serverAgent;
+                errorHeader.Server = m_serverAgent;
                 errorHeader.MaxForwards = Int32.MinValue;
 
                 errorResponse.Header = errorHeader;

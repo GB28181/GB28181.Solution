@@ -60,6 +60,7 @@
                 <th class="nowrap">设备编码</th>
                 <th class="nowrap">状态</th>
                 <th class="nowrap">通道数</th>
+                <th class="nowrap">协议版本</th>
                 <th class="nowrap">最后心跳</th>
                 <th class="nowrap">最后注册</th>
                 <th class="nowrap">远端地址</th>
@@ -68,7 +69,7 @@
             </tr>
             </thead>
             <tbody id="tbody">
-            <tr><td colspan="9" class="empty">加载中…</td></tr>
+            <tr><td colspan="10" class="empty">加载中…</td></tr>
             </tbody>
         </table>
     </div>
@@ -97,7 +98,7 @@
         function render() {
             var $tb = $('#tbody');
             if (!rows.length) {
-                $tb.html('<tr><td colspan="9" class="empty">暂无已注册设备（设备注册成功后会自动出现）</td></tr>');
+                $tb.html('<tr><td colspan="10" class="empty">暂无已注册设备（设备注册成功后会自动出现）</td></tr>');
             } else {
                 var html = '';
                 rows.forEach(function (it, i) {
@@ -108,6 +109,14 @@
                     var ep = GB.Api.field(it, ['remoteEp'], '');
                     var logs = GB.Api.field(it, ['logCount'], 0);
                     var channels = GB.Api.field(it, ['channelCount', 'channel_count'], 0);
+                    var effVer = GB.Api.field(it, ['effectiveVersion'], '');
+                    var repVer = GB.Api.field(it, ['reportedVersion'], '');
+                    var verSrc = GB.Api.field(it, ['effectiveVersionSource'], '');
+                    var verTip = repVer ? ('设备上报 X-GB-Ver: ' + repVer) : '设备未上报 X-GB-Ver';
+                    if (verSrc) { verTip += '（来源: ' + verSrc + '）'; }
+                    var verHtml = effVer
+                        ? '<span class="pill' + (effVer === '2022' ? ' brand' : '') + '" title="' + GB.esc(verTip) + '">GB ' + GB.esc(effVer) + '</span>'
+                        : '<span title="尚未记录协议版本">—</span>';
 
                     html += '<tr data-id="' + GB.esc(id) + '">' +
                         '<td class="nowrap">' + (i + 1) + '</td>' +
@@ -115,6 +124,7 @@
                         '<td class="nowrap"><span class="pill ' + (online ? 'on' : 'off') + '">' +
                             (online ? '在线' : '离线') + '</span></td>' +
                         '<td class="nowrap">' + (channels > 0 ? channels : '—') + '</td>' +
+                        '<td class="nowrap">' + verHtml + '</td>' +
                         '<td class="nowrap">' + GB.esc(hb || '—') + '</td>' +
                         '<td class="nowrap">' + GB.esc(reg || '—') + '</td>' +
                         '<td class="mono nowrap">' + GB.esc(ep || '—') + '</td>' +
