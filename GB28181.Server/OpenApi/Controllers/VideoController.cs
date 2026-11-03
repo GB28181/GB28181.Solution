@@ -45,18 +45,35 @@ namespace GB28181.Server.OpenApi.Controllers
                 }
 
                 // 同一通道只向设备要一路流：已有存活会话时直接复用，不再发 INVITE。
+                // 但复用前必须校验媒体接收地址：切换流媒体服务器/改收流端口后设备仍在往旧地址推流，
+                // 复用会让新服务器上一路流都没有（表现为黑屏），此时结束旧会话重新协商。
                 LiveSessionInfo live = _sipServiceDirector.ReserveLiveSession(req.Gbid, out bool canNegotiate);
                 if (live != null)
                 {
-                    return RespResult.Sucess(new
+                    bool sameTarget = string.Equals(live.RecvIp ?? string.Empty, req.Ipaddr ?? string.Empty,
+                                                    StringComparison.OrdinalIgnoreCase)
+                                      && live.RecvPort == req.Port;
+                    if (!sameTarget)
                     {
-                        ipaddr = live.Ipaddr,
-                        port = live.Port,
-                        ssrc = live.Ssrc,
-                        sessionid = live.SessionId,
-                        sequence = live.Sequence,
-                        status = new { code = 200, msg = "Reuse Existing Session" }
-                    });
+                        if (_sipServiceDirector.Stop(req.Gbid, live.SessionId))
+                        {
+                            PlaySessionRecorder.RecordStop(live.SessionId, "BYE");
+                        }
+                        _sipServiceDirector.RemoveLiveSession(req.Gbid, live.SessionId);
+                        live = _sipServiceDirector.ReserveLiveSession(req.Gbid, out canNegotiate);
+                    }
+                    if (live != null)
+                    {
+                        return RespResult.Sucess(new
+                        {
+                            ipaddr = live.Ipaddr,
+                            port = live.Port,
+                            ssrc = live.Ssrc,
+                            sessionid = live.SessionId,
+                            sequence = live.Sequence,
+                            status = new { code = 200, msg = "Reuse Existing Session" }
+                        });
+                    }
                 }
                 if (!canNegotiate)
                 {
@@ -103,7 +120,10 @@ namespace GB28181.Server.OpenApi.Controllers
                     Port = mediaPort,
                     Ssrc = ssrc,
                     Sequence = sequence,
-                    LastUsed = DateTime.Now
+                    LastUsed = DateTime.Now,
+                    // 记下本次下发给设备的媒体接收地址，复用前据此判断是否需要重新协商
+                    RecvIp = req.Ipaddr,
+                    RecvPort = req.Port
                 });
                 return RespResult.Sucess(new
                 {

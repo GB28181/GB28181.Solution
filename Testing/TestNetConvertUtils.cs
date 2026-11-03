@@ -1,7 +1,11 @@
-﻿using System;
+﻿﻿using System;
 
 using SIPSorcery.Sys;
 using Xunit;
+
+// SIPSorcery 升级为 NuGet 10.0.17 后，NetConvert 在 GB28181 与 SIPSorcery 程序集均存在，
+// 显式指定 SIPSorcery.Sys.NetConvert 消除 CS0433 歧义。
+using NetConvert = SIPSorcery.Sys.NetConvert;
 
 namespace Testing
 {

@@ -368,6 +368,24 @@
         });
 
         $('#deviceId').on('keydown', function (e) { if (e.keyCode === 13) { $('#btnAlarmSub').click(); } });
+
+        /* 从设备详情页进入（带 deviceid）：自动订阅并拉取该设备已上报的报警 / 事件 / 位置；
+         * 同一浏览器会话只订阅一次（sessionStorage 去重），拉取每次进入都执行 */
+        if (GB.qs('deviceid')) {
+            var subKey = 'gb_event_sub_' + GB.qs('deviceid');
+            var subscribed = false;
+            try { subscribed = sessionStorage.getItem(subKey) === '1'; } catch (e) { }
+            setTimeout(function () {
+                if (!subscribed) {
+                    $('#btnAlarmSub').click();
+                    $('#btnEventSub').click();
+                    try { sessionStorage.setItem(subKey, '1'); } catch (e) { }
+                }
+                $('#btnAlarmPull').click();
+                $('#btnVoicePull').click();
+                $('#btnMpPull').click();
+            }, 300);
+        }
     });
 </script>
 </body>

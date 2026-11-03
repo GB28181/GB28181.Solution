@@ -20,6 +20,12 @@ namespace GB28181.Service.Protos.MediaServer
 
         private static string DbPath
         {
+            // 放到 state/（挂载卷）：发布重建容器不丢探查计划
+            get { return Path.Combine(AppContext.BaseDirectory, "state", "schedule.db"); }
+        }
+
+        private static string LegacyDbPath
+        {
             get { return Path.Combine(AppContext.BaseDirectory, "Config", "schedule.db"); }
         }
 
@@ -45,6 +51,17 @@ namespace GB28181.Service.Protos.MediaServer
                 if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
                 {
                     Directory.CreateDirectory(dir);
+                }
+                // 旧版本在 Config/（镜像内）：首次启动迁到 state/ 挂载卷
+                try
+                {
+                    if (!File.Exists(DbPath) && File.Exists(LegacyDbPath))
+                    {
+                        File.Copy(LegacyDbPath, DbPath, false);
+                    }
+                }
+                catch
+                {
                 }
                 SqliteWriteQueue.Run(ConnStr, conn =>
                 {

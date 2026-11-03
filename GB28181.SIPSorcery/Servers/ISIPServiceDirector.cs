@@ -17,6 +17,10 @@ namespace GB28181.Servers
         public uint Ssrc;
         public int Sequence;
         public DateTime LastUsed;
+        /// <summary>本次点播下发给设备的媒体接收 IP（平台侧流媒体地址，用于复用前校验）。</summary>
+        public string RecvIp;
+        /// <summary>本次点播下发给设备的媒体接收端口（平台侧流媒体收流端口，用于复用前校验）。</summary>
+        public int RecvPort;
     }
 
     public interface ISIPServiceDirector

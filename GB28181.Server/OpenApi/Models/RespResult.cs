@@ -1,4 +1,4 @@
-﻿#nullable enable
+﻿﻿#nullable enable
 
 namespace GB28181.Server.OpenApi.Models;
 

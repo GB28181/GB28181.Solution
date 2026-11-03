@@ -120,22 +120,6 @@
 </div>
 
 <div class="card">
-    <div class="card-head"><div class="card-title">媒体接收地址 <span class="sub">回放的 SDP 连接地址取这里，通常填流媒体服务器地址</span></div></div>
-    <div class="card-body">
-        <div class="toolbar" style="margin-bottom:0;border:none;padding:0;background:transparent;">
-            <div class="form-item">
-                <label>媒体 IP MediaIP</label>
-                <input type="text" id="fMediaIp" class="w-220" placeholder="设备把流发到这里" />
-            </div>
-            <div class="form-item">
-                <label>媒体端口 MediaPort</label>
-                <input type="number" id="fMediaPort" class="w-120" min="0" max="65535" placeholder="9000" />
-            </div>
-        </div>
-    </div>
-</div>
-
-<div class="card">
     <div class="card-head"><div class="card-title">数据保留 <span class="sub">清理超期历史数据，控制数据库体积</span></div></div>
     <div class="card-body">
         <div class="toolbar" style="margin-bottom:12px;border:none;padding:0;background:transparent;">
@@ -198,6 +182,10 @@
         function val(id) { return $.trim($('#' + id).val()); }
         function num(id) { var v = parseInt(val(id), 10); return isNaN(v) ? 0 : v; }
 
+        /* 媒体接收地址已由「流媒体服务器」配置统一管理，本页不再显示；
+         * 保存时沿用配置文件里的原值，避免把 gb28181.xml 的 MediaIP/MediaPort 清空。 */
+        var loadedMedia = { ip: '', port: 0 };
+
         function collect() {
             return {
                 localId: val('fLocalId'),
@@ -212,8 +200,8 @@
                 msgEncode: val('fMsgEncode'),
                 keepaliveInterval: num('fKeepInterval'),
                 keepaliveNumber: num('fKeepNumber'),
-                mediaIp: val('fMediaIp'),
-                mediaPort: num('fMediaPort')
+                mediaIp: loadedMedia.ip,
+                mediaPort: loadedMedia.port
             };
         }
 
@@ -254,12 +242,12 @@
             $('#fKeepNumber').val(GB.Api.field(o, ['keepaliveNumber', 'keepalive_number'], ''));
 
             var mediaIp = GB.Api.field(o, ['mediaIp', 'media_ip', 'MediaIp'], '');
-            var mediaPort = GB.Api.field(o, ['mediaPort', 'media_port', 'MediaPort'], '');
-            /* 媒体地址为空时用前端默认值兜底，避免留一个空框 */
+            var mediaPort = parseInt(GB.Api.field(o, ['mediaPort', 'media_port', 'MediaPort'], 0), 10) || 0;
+            /* 页面不再显示，仅记下原值，保存时原样带回 */
             if (!mediaIp && window.APP_CONFIG && APP_CONFIG.media) { mediaIp = APP_CONFIG.media.ipaddr || ''; }
-            if (!mediaPort && window.APP_CONFIG && APP_CONFIG.media) { mediaPort = APP_CONFIG.media.port || ''; }
-            $('#fMediaIp').val(mediaIp);
-            $('#fMediaPort').val(mediaPort);
+            if (!mediaPort && window.APP_CONFIG && APP_CONFIG.media) { mediaPort = APP_CONFIG.media.port || 0; }
+            loadedMedia.ip = mediaIp || '';
+            loadedMedia.port = mediaPort || 0;
 
             $('#pathPill').text('配置文件：' + (GB.Api.field(o, ['configPath', 'config_path'], '—') || '—'));
 
@@ -300,7 +288,6 @@
             if (!(o.remotePort >= 0 && o.remotePort <= 65535)) { return '对端端口必须在 0 - 65535 之间'; }
             if (!(o.keepaliveInterval >= 1000 && o.keepaliveInterval <= 600000)) { return '心跳间隔建议在 1000 - 600000 毫秒之间'; }
             if (!(o.keepaliveNumber >= 1 && o.keepaliveNumber <= 255)) { return '心跳次数必须在 1 - 255 之间'; }
-            if (!(o.mediaPort >= 0 && o.mediaPort <= 65535)) { return '媒体端口必须在 0 - 65535 之间'; }
             return null;
         }
 

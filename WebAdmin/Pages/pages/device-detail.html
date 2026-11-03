@@ -44,6 +44,61 @@
             border-top: 1px dashed var(--border);
         }
         .detail-note { margin-top: 16px; }
+        /* 实时预览在左、云台控制在右 */
+        .detail-split {
+            display: grid;
+            grid-template-columns: minmax(0, 1.7fr) minmax(340px, 1fr);
+            gap: 12px;
+            align-items: start;
+        }
+        .detail-split .preview-player { max-width: 100%; }
+        @media (max-width: 900px) {
+            .detail-split { grid-template-columns: 1fr; }
+        }
+        /* 整体更紧凑：卡片间距、内边距收一档 */
+        .detail-top { margin-bottom: 10px; }
+        .preview-card .card-head,
+        .ptz-card .card-head { padding: 10px 14px; }
+        .preview-card .card-body { padding: 12px 14px; }
+        .preview-controls { gap: 8px; margin-bottom: 10px; }
+        /* 云台卡片：与左侧预览等高（等高后底部留白，不再把页面拉长） */
+        .detail-split { align-items: stretch; }
+        .ptz-card { display: flex; flex-direction: column; }
+        .ptz-body {
+            padding: 10px 12px;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            flex: 1;
+            /* 与左侧预览等高后，把剩余高度均分到各组之间，避免底部留一大块空白 */
+            justify-content: space-between;
+        }
+        /* 方向键盘 + 速度/预置位 并排 */
+        .ptz-main { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; align-items: start; }
+        .ptz-side { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+        .ptz-side .form-item { gap: 4px; }
+        .ptz-side .form-item label,
+        .ptz-drag .form-item label { font-size: 12px; white-space: nowrap; }
+        .ptz-side input,
+        .ptz-drag input { width: 100%; min-width: 0; }
+        .ptz-btns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+        .ptz-btns .btn {
+            width: 100%;
+            height: 28px;
+            padding: 0 6px;
+            font-size: 12px;
+        }
+        .ptz-lens { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+        .ptz-drag { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+        .ptz-drag .form-item { gap: 4px; }
+        .ptz-note { margin: 0; font-size: 11px; line-height: 1.4; }
+        .ptz-card .btn + .btn { margin-left: 0; }
+        .ptz-card .ptz-pad {
+            grid-template-columns: repeat(3, 46px);
+            grid-template-rows: repeat(4, 34px);
+            gap: 6px;
+        }
+        .ptz-card .ptz-pad .btn { width: 46px; height: 34px; }
         .catalog-wrap { max-height: 360px; overflow: auto; }
         @media (max-width: 720px) {
             .preview-controls { flex-direction: column; align-items: stretch; }
@@ -61,11 +116,15 @@
     </div>
     <span class="pill" id="onlinePill">未知</span>
     <div class="grow"></div>
+    <button class="btn btn-plain" id="btnPlayback">录像回放</button>
+    <button class="btn btn-plain" id="btnEvents">事件中心</button>
     <button class="btn btn-plain" id="btnState">查询状态</button>
     <button class="btn btn-primary" id="btnRefreshAll">刷新</button>
 </div>
 
-<!-- ============================== 实时预览（优先） ============================== -->
+<!-- ====================== 实时预览（左） + 云台控制（右） ====================== -->
+<div class="detail-split">
+<!-- 实时预览 -->
 <div class="card preview-card">
     <div class="card-head">
         <div class="card-title">实时预览 <span class="sub" id="previewSub">选择通道后开始</span></div>
@@ -128,49 +187,52 @@
     </div>
 </div>
 
-<!-- ============================== 云台控制 ============================== -->
-<div class="card mt-12">
+<!-- 云台控制 -->
+<div class="card ptz-card">
     <div class="card-head">
         <div class="card-title">云台控制</div>
         <span class="pill" id="ptzTarget">未选择通道</span>
     </div>
-    <div class="card-body" id="ptzExt">
-        <div class="ptz-pad">
-            <span></span>
-            <button class="btn btn-plain" data-ptz="0,4,0" title="上">▲</button>
-            <span></span>
+    <div class="card-body ptz-body" id="ptzExt">
+        <div class="ptz-main">
+            <div class="ptz-pad">
+                <span></span>
+                <button class="btn btn-plain" data-ptz="0,4,0" title="上">▲</button>
+                <span></span>
 
-            <button class="btn btn-plain" data-ptz="4,0,0" title="左">◀</button>
-            <button class="btn btn-plain" data-ptz="0,0,0" title="停止">■</button>
-            <button class="btn btn-plain" data-ptz="-4,0,0" title="右">▶</button>
+                <button class="btn btn-plain" data-ptz="4,0,0" title="左">◀</button>
+                <button class="btn btn-plain" data-ptz="0,0,0" title="停止">■</button>
+                <button class="btn btn-plain" data-ptz="-4,0,0" title="右">▶</button>
 
-            <span></span>
-            <button class="btn btn-plain" data-ptz="0,-4,0" title="下">▼</button>
-            <span></span>
+                <span></span>
+                <button class="btn btn-plain" data-ptz="0,-4,0" title="下">▼</button>
+                <span></span>
 
-            <button class="btn btn-plain" data-ptz="0,0,4" title="放大">＋</button>
-            <span></span>
-            <button class="btn btn-plain" data-ptz="0,0,-4" title="缩小">－</button>
-        </div>
-
-        <div class="form-item mt-12" style="justify-content:center;">
-            <label>速度</label>
-            <input type="number" id="ptzSpeed" class="w-120" value="3" min="1" max="8" />
-        </div>
-
-        <div class="toolbar mt-12">
-            <div class="form-item">
-                <label>预置位编号</label>
-                <input type="number" id="presetNo" class="w-120" value="1" min="1" />
+                <button class="btn btn-plain" data-ptz="0,0,4" title="放大">＋</button>
+                <span></span>
+                <button class="btn btn-plain" data-ptz="0,0,-4" title="缩小">－</button>
             </div>
-            <button class="btn btn-plain" id="btnPresetSet">设置预置位</button>
-            <button class="btn btn-plain" id="btnPresetCall">调用预置位</button>
-            <button class="btn btn-plain" id="btnPresetDel">删除预置位</button>
-            <button class="btn btn-plain" id="btnPresetQuery">查询预置位</button>
-            <select id="presetList" class="w-220"><option value="">（预置位查询结果）</option></select>
+
+            <div class="ptz-side">
+                <div class="form-item">
+                    <label>速度</label>
+                    <input type="number" id="ptzSpeed" value="3" min="1" max="8" />
+                </div>
+                <div class="form-item">
+                    <label>预置位</label>
+                    <input type="number" id="presetNo" value="1" min="1" />
+                </div>
+                <div class="ptz-btns">
+                    <button class="btn btn-plain" id="btnPresetSet">设置</button>
+                    <button class="btn btn-plain" id="btnPresetCall">调用</button>
+                    <button class="btn btn-plain" id="btnPresetDel">删除</button>
+                    <button class="btn btn-plain" id="btnPresetQuery">查询</button>
+                </div>
+                <select id="presetList"><option value="">（预置位结果）</option></select>
+            </div>
         </div>
 
-        <div class="toolbar">
+        <div class="ptz-btns ptz-lens">
             <button class="btn btn-plain" data-cmd="ZoomIn">变倍＋</button>
             <button class="btn btn-plain" data-cmd="ZoomOut">变倍－</button>
             <button class="btn btn-plain" data-cmd="FocusNear">聚焦＋</button>
@@ -182,32 +244,22 @@
             <button class="btn btn-plain" id="btnHomeOff">看守位关</button>
         </div>
 
-        <div class="toolbar" style="margin-bottom:0;">
-            <div class="form-item">
-                <label>拉框中心X</label>
-                <input type="number" id="dzX" class="w-120" value="960" />
-            </div>
-            <div class="form-item">
-                <label>拉框中心Y</label>
-                <input type="number" id="dzY" class="w-120" value="540" />
-            </div>
-            <div class="form-item">
-                <label>长度</label>
-                <input type="number" id="dzLen" class="w-120" value="400" />
-            </div>
-            <div class="form-item">
-                <label>宽度</label>
-                <input type="number" id="dzWid" class="w-120" value="300" />
-            </div>
+        <div class="ptz-drag">
+            <div class="form-item"><label>中心X</label><input type="number" id="dzX" value="960" /></div>
+            <div class="form-item"><label>中心Y</label><input type="number" id="dzY" value="540" /></div>
+            <div class="form-item"><label>长度</label><input type="number" id="dzLen" value="400" /></div>
+            <div class="form-item"><label>宽度</label><input type="number" id="dzWid" value="300" /></div>
             <button class="btn btn-plain" id="btnDragIn">拉框放大</button>
             <button class="btn btn-plain" id="btnDragOut">拉框缩小</button>
         </div>
 
-        <p class="text-secondary mt-12" style="font-size:12px;">
-            云台指令下发到「当前选中的通道」，未选通道时回落到设备编码。设备未注册或通道不存在时会返回失败。
+        <p class="text-secondary ptz-note">
+            云台指令下发到「当前选中的通道」，未选通道时回落到设备编码。
         </p>
     </div>
 </div>
+</div>
+<!-- /.detail-split -->
 
 <!-- ============================== 通道目录 ============================== -->
 <div class="card">
@@ -365,11 +417,10 @@
         $('#ctlDevice').text(deviceId || '—');
         if (cfg.media) {
             var follow = cfg.media.followConsoleHost !== false;
-            /* 媒体地址以当前浏览网址的 IP 为准，不再显示配置里的内网地址 */
+            /* 媒体地址以当前浏览网址的 IP 为准，不再显示配置里的内网地址；
+             * 收流端口直接用配置值（公网与内网同端口），不做端口映射 */
             $('#mediaIp').val(follow ? GB.host() : (cfg.media.ipaddr || ''));
-            $('#mediaPort').val(follow
-                ? (GB.mapPort(cfg.media.port, (cfg.wanPorts || {}).media) || '')
-                : (cfg.media.port || ''));
+            $('#mediaPort').val(cfg.media.port || '');
         }
 
         if (!deviceId) {
@@ -378,6 +429,17 @@
 
         /* ---------------------------------------------------- 顶部 */
         $('#btnBack').on('click', function () { GB.nav('/pages/device.html'); });
+
+        /* 跳转到回放 / 事件页：带上当前通道编码（未选通道时用设备编码），
+         * 目标页面按 deviceid 参数自动加载该摄像头的内容 */
+        function openWithDevice(page) {
+            var target = $.trim($('#channelSel').val()) || deviceId;
+            if (!target) { GB.toast('缺少设备/通道编码'); return; }
+            GB.nav('/pages/' + page + '?deviceid=' + encodeURIComponent(target));
+        }
+        $('#btnPlayback').on('click', function () { openWithDevice('playback.html'); });
+        $('#btnEvents').on('click', function () { openWithDevice('event.html'); });
+
         $('#btnRefreshAll').on('click', function () {
             refreshOnline();
             loadCatalog();
@@ -516,16 +578,14 @@
             if (!ms) { return; }
             var type = String(GB.Api.field(ms, ['type'], '')).toLowerCase();
             var name = GB.Api.field(ms, ['name'], '');
-            var msId = GB.Api.field(ms, ['id'], '');
             var mediaIp = GB.Api.field(ms, ['mediaIp'], '');
             var port = GB.Api.field(ms, ['rtpPort'], 0);
             if (type === 'zlm' || type === 'builtin') {
-                /* 同机部署：收流地址跟随当前访问地址并做内外网端口映射；
-                 * 流媒体单独部署在其它主机：使用清单里配置的地址与端口 */
+                /* 收流端口始终取「流媒体服务器」里配置的收流端口（ZLM 9000 / 内置 9010）；
+                 * 同机部署时收流 IP 跟随当前访问地址，但端口不做内外网映射 */
                 var follow = !(cfg.media && cfg.media.followConsoleHost === false);
-                var wan = GB.wanPortsFor(msId);
                 $('#mediaIp').val(follow ? GB.host() : (mediaIp || GB.host()));
-                if (port) { $('#mediaPort').val(follow ? GB.mapPort(port, wan.media) : port); }
+                if (port) { $('#mediaPort').val(port); }
                 GB.log('#logBox', '当前流媒体服务器：' + name + '（'
                     + (type === 'builtin' ? '内置流媒体' : 'ZLMediaKit') + '），收流 '
                     + $('#mediaIp').val() + ':' + $('#mediaPort').val(), 'ok');
@@ -1149,7 +1209,9 @@
         function setupCommTimer() {
             if (commTimer) { clearInterval(commTimer); commTimer = null; }
             if ($('#autoComm').is(':checked')) {
-                commTimer = setInterval(loadComm, 2000);
+                commTimer = setInterval(function () {
+                    if (!document.hidden) { loadComm(); }
+                }, 2000);
             }
         }
         $('#autoComm').on('change', setupCommTimer);

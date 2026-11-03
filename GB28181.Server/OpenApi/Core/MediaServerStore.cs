@@ -6,6 +6,7 @@ using System.Linq;
 using System.Net.Http;
 using System.Threading.Tasks;
 using GB28181.Logger4Net;
+using GB28181.Server.Services;
 using GB28181.Servers;
 using GB28181.Service.Protos.MediaServer;
 using Newtonsoft.Json;
@@ -321,6 +322,7 @@ namespace GB28181.Server.OpenApi.Core
         public static async Task<MediaStreamListResult> ListStreamsAsync()
         {
             var result = new MediaStreamListResult { Streams = new List<MediaStreamDto>() };
+            var sw = Stopwatch.StartNew();
             ServerConfig cfg;
             lock (_lock)
             {
@@ -331,6 +333,8 @@ namespace GB28181.Server.OpenApi.Core
             if (cfg == null)
             {
                 result.Message = "未配置流媒体服务器";
+                sw.Stop();
+                MediaResponseLog.Record("", "", "", "获取流列表", "", false, (int)sw.ElapsedMilliseconds, result.Message);
                 return result;
             }
 
@@ -338,6 +342,9 @@ namespace GB28181.Server.OpenApi.Core
             if (result.Type != "zlm" && result.Type != "builtin")
             {
                 result.Message = "当前流媒体服务器类型为 " + result.Type + "，暂不支持列出媒体流（仅 ZLMediaKit / 内置流媒体）";
+                sw.Stop();
+                MediaResponseLog.Record(cfg.Id, cfg.Name, result.Type, "获取流列表", cfg.ApiBase, false,
+                    (int)sw.ElapsedMilliseconds, result.Message);
                 return result;
             }
 
@@ -349,6 +356,9 @@ namespace GB28181.Server.OpenApi.Core
                 if (code != 0)
                 {
                     result.Message = "ZLMediaKit 返回 code=" + code;
+                    sw.Stop();
+                    MediaResponseLog.Record(cfg.Id, cfg.Name, result.Type, "获取流列表", cfg.ApiBase, false,
+                        (int)sw.ElapsedMilliseconds, result.Message);
                     return result;
                 }
 
@@ -384,11 +394,17 @@ namespace GB28181.Server.OpenApi.Core
                 result.Streams.AddRange(dedup.Values.OrderByDescending(x => x.CreateStamp));
                 result.Success = true;
                 result.Message = "OK（" + result.Streams.Count + " 条）";
+                sw.Stop();
+                MediaResponseLog.Record(cfg.Id, cfg.Name, result.Type, "获取流列表", cfg.ApiBase, true,
+                    (int)sw.ElapsedMilliseconds, result.Message);
             }
             catch (Exception ex)
             {
                 logger.Warn("ListStreams: " + ex.Message);
                 result.Message = "查询失败：" + ex.Message;
+                sw.Stop();
+                MediaResponseLog.Record(cfg.Id, cfg.Name, result.Type, "获取流列表", cfg.ApiBase, false,
+                    (int)sw.ElapsedMilliseconds, result.Message);
             }
             return result;
         }
@@ -427,6 +443,7 @@ namespace GB28181.Server.OpenApi.Core
             var completed = await Task.WhenAny(task, Task.Delay(ProbeTimeoutMs));
             if (completed != task)
             {
+                MediaResponseLog.Record(s.Id, s.Name, s.Type, "状态探测", s.ApiBase, false, ProbeTimeoutMs, "探测超时");
                 return new MediaServerDto
                 {
                     Id = s.Id ?? string.Empty,
@@ -482,6 +499,8 @@ namespace GB28181.Server.OpenApi.Core
             }
             sw.Stop();
             item.LatencyMs = (int)sw.ElapsedMilliseconds;
+            MediaResponseLog.Record(item.Id, item.Name, item.Type, "状态探测", s.ApiBase, item.Online,
+                item.LatencyMs, item.Message);
             // 当前使用的服务器从离线恢复：设备侧的旧推流在建连中断时已经停了，
             // 清空复用缓存，让下一次点播重新发 INVITE，避免复用死会话导致黑屏。
             bool recovered = false;

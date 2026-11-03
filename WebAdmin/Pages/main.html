@@ -43,9 +43,6 @@
                 <span id="topbarTitle">加载中...</span>
                 <span class="topbar-path" id="topbarPath"></span>
             </div>
-            <div class="topbar-right">
-                <span class="conn-badge" id="connBadge"><span class="dot"></span><span id="connText">检测接口…</span></span>
-            </div>
         </header>
         <iframe id="iframe" class="content-frame" src="about:blank" frameborder="0"></iframe>
     </div>
@@ -92,9 +89,7 @@
                 { name: '设备管理', icon: '📟', url: '/pages/device.html' },
                 { name: '视频广场', icon: '🎥', url: '/pages/video-square.html' },
                 { name: '设备日志', icon: '📜', url: '/pages/device-log.html' },
-                { name: '实时预览', icon: '🎬', url: '/pages/live.html' },
-                { name: '录像回放', icon: '⏱', url: '/pages/playback.html' },
-                { name: '事件中心', icon: '🔔', url: '/pages/event.html' }
+                { name: '操作日志', icon: '📨', url: '/pages/comm.html' }
             ]
         },
         {
@@ -225,29 +220,6 @@
         return (v || cfg.apiPrefix || '/open/v1').replace(/\/+$/, '');
     }
 
-    function probe() {
-        var $badge = $('#connBadge');
-        $badge.removeClass('ok bad');
-        $('#connText').text('检测接口…');
-        /* 用真实接口做探针：KeepAlive 无论会话是否存在都会返回 200，
-         * 既能验证路由可达，也不会产生副作用 */
-        $.ajax({
-            url: apiPrefix() + '/VideoSession/KeepAlive',
-            type: 'POST',
-            contentType: 'application/json; charset=utf-8',
-            dataType: 'json',
-            data: JSON.stringify({ hdr: {}, gbid: '' }),
-            cache: false,
-            timeout: 8000
-        }).done(function () {
-            $badge.addClass('ok');
-            $('#connText').text('接口正常 · ' + apiPrefix());
-        }).fail(function (xhr) {
-            $badge.addClass('bad');
-            $('#connText').text(xhr.status === 0 ? '接口不可达' : ('接口异常 ' + xhr.status));
-        });
-    }
-
     /* ==================== 接口设置 ==================== */
     function openApiModal() {
         $('#apiTip').hide().text('');
@@ -261,7 +233,6 @@
             else { localStorage.removeItem('gb_api_prefix_v1'); }
         } catch (e) { }
         closeApiModal();
-        probe();
         showToast('已保存，正在刷新页面');
         setTimeout(function () { reloadFrame(); }, 400);
     }
@@ -286,8 +257,6 @@
             + (cfg.version ? ' · v' + cfg.version : ''));
 
         renderMenu();
-        probe();
-        if ((cfg.pollIntervalMs || 0) > 0) { setInterval(probe, cfg.pollIntervalMs); }
 
         $(window).on('hashchange', applyHash);
 
@@ -297,7 +266,14 @@
             if (!w || !w.location || w.location.protocol === 'about:') { return; }
             var u = w.location.pathname + w.location.search;
             if (!u || u === '/') { return; }
-            if (hashUrl() !== u) { location.hash = '#' + u; }
+            if (hashUrl() !== u) { location.hash = '#' + u; return; }
+            /* 深链页面（如 pages/device-detail.html）不在菜单表里，
+             * 首次加载时 applyHash 读不到 iframe 标题会导致顶栏空白，这里补一次 */
+            if (!MENU_MAP[u.split('?')[0]]) {
+                var t = '';
+                try { t = w.document.title || ''; } catch (e) { }
+                if (t) { setPage(u, t, ''); }
+            }
         });
 
         $('#btnApi').on('click', openApiModal);

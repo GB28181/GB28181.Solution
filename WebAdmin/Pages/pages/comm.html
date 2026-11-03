@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8" />
+    <title>操作日志</title>
+    <link rel="stylesheet" href="../assets/css/admin.css" />
+    <style>
+        /* 本页紧凑排版 */
+        body { padding: 12px; }
+        .toolbar { padding: 10px 14px; gap: 8px; margin-bottom: 10px; }
+        .card { margin-bottom: 10px; }
+        .card-head { padding: 10px 14px; }
+        table.data th, table.data td { padding: 6px 10px; }
+        .stat-row { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 10px; }
+        .stat { padding: 10px 14px; }
+        .stat .value { margin-top: 2px; font-size: 20px; }
+        .stat .value.small { font-size: 15px; }
+        .stat .value.bad { color: var(--danger); }
+        @media (max-width: 720px) {
+            .stat-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        }
+        .live-pill .dot {
+            display: inline-block;
+            width: 7px;
+            height: 7px;
+            border-radius: 50%;
+            background: #10b981;
+            margin-right: 2px;
+            animation: commPulse 1.4s infinite;
+        }
+        .live-pill.paused { background: #f1f5f9; color: var(--text-secondary); border-color: var(--border); }
+        .live-pill.paused .dot { background: #94a3b8; animation: none; }
+        @keyframes commPulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: .25; }
+        }
+        .log-table { max-height: 460px; overflow: auto; }
+    </style>
+</head>
+<body>
+
+<div class="toolbar">
+    <div class="form-item">
+        <label>设备</label>
+        <select id="deviceSel" class="w-260"><option value="">全部设备</option></select>
+    </div>
+    <div class="form-item">
+        <label>通道</label>
+        <select id="channelSel" class="w-260"><option value="">全部通道</option></select>
+    </div>
+    <div class="form-item">
+        <label>关键字</label>
+        <input type="text" id="keyword" class="w-220" placeholder="操作 / 编码 / 摘要" />
+    </div>
+    <div class="form-item">
+        <label style="font-size:13px;color:var(--text-secondary);">
+            <input type="checkbox" id="autoRefresh" checked /> 自动刷新
+        </label>
+        <select id="intervalSel" class="w-120">
+            <option value="2000">2 秒</option>
+            <option value="5000" selected>5 秒</option>
+            <option value="10000">10 秒</option>
+        </select>
+    </div>
+    <button class="btn btn-primary" id="btnRefresh">立即刷新</button>
+    <div class="grow"></div>
+    <span class="pill brand live-pill" id="livePill">
+        <span class="dot"></span><span id="liveText">实时刷新中</span>
+    </span>
+</div>
+
+<div class="stat-row">
+    <div class="stat">
+        <div class="label">记录总数</div>
+        <div class="value" id="statTotal">0</div>
+    </div>
+    <div class="stat">
+        <div class="label">成功</div>
+        <div class="value ok" id="statOk">0</div>
+    </div>
+    <div class="stat">
+        <div class="label">失败</div>
+        <div class="value" id="statFail">0</div>
+    </div>
+    <div class="stat">
+        <div class="label">最近刷新</div>
+        <div class="value small" id="statTime">—</div>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-head">
+        <div class="card-title">操作日志 <span class="sub">控制台调用平台接口的流水，最新的在前</span></div>
+        <span class="pill" id="listHint">加载中…</span>
+    </div>
+    <div class="table-wrap log-table" id="logWrap">
+        <table class="data">
+            <thead>
+            <tr>
+                <th class="nowrap">时间</th>
+                <th class="nowrap">设备编码</th>
+                <th class="nowrap">通道编码</th>
+                <th class="nowrap">操作</th>
+                <th class="nowrap">结果</th>
+                <th class="nowrap">耗时</th>
+                <th class="nowrap">来源</th>
+                <th>说明</th>
+            </tr>
+            </thead>
+            <tbody id="logBody">
+            <tr><td colspan="8" class="empty">加载中…</td></tr>
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<script src="../assets/common/js/jquery-1.12.4.js"></script>
+<script src="../config/appsettings.js"></script>
+<script src="../assets/js/api.js"></script>
+<script src="../assets/js/page.js"></script>
+<script>
+    $(function () {
+        var LIMIT = 500;
+
+        var state = {
+            logs: [],
+            channels: [],
+            loading: false,
+            timer: null
+        };
+
+        /* ---------------- 设备 / 通道下拉 ---------------- */
+        function loadDevices() {
+            GB.Api.adminGet('/devices').done(function (rep) {
+                var list = (rep && rep.devices) || [];
+                var html = '<option value="">全部设备</option>';
+                list.forEach(function (d) {
+                    var id = d.deviceId || '';
+                    if (!id) { return; }
+                    html += '<option value="' + GB.esc(id) + '">' + GB.esc(id)
+                        + (d.online ? '（在线）' : '（离线）') + '</option>';
+                });
+                $('#deviceSel').html(html);
+
+                /* 支持从设备页带 deviceId 打开：自动选中该设备并刷新 */
+                var preset = GB.qs('deviceId') || GB.qs('deviceid');
+                if (preset && $('#deviceSel option[value="' + preset + '"]').length) {
+                    $('#deviceSel').val(preset);
+                    load();
+                }
+            });
+        }
+
+        function loadChannels() {
+            GB.Api.adminGet('/channels').done(function (rep) {
+                state.channels = (rep && rep.channels) || [];
+                fillChannelSelect();
+            });
+        }
+
+        function fillChannelSelect() {
+            var dev = $('#deviceSel').val();
+            var cur = $('#channelSel').val();
+            var html = '<option value="">全部通道</option>';
+            state.channels.forEach(function (c) {
+                if (dev && c.deviceId !== dev) { return; }
+                var id = c.channelId || '';
+                if (!id) { return; }
+                var name = c.name || '';
+                html += '<option value="' + GB.esc(id) + '">'
+                    + GB.esc(name ? (name + ' · ' + id) : id) + '</option>';
+            });
+            $('#channelSel').html(html);
+            if (cur) { $('#channelSel').val(cur); }
+            if (!$('#channelSel').val()) { $('#channelSel').val(''); }
+        }
+
+        /* ---------------- 渲染 ---------------- */
+        function render() {
+            var kw = $.trim($('#keyword').val()).toLowerCase();
+            var rows = state.logs.filter(function (r) {
+                if (!kw) { return true; }
+                return ((r.deviceId || '') + ' ' + (r.channelId || '') + ' ' + (r.action || '')
+                    + ' ' + (r.detail || '') + ' ' + (r.source || '')).toLowerCase().indexOf(kw) >= 0;
+            });
+
+            var ok = 0, fail = 0;
+            state.logs.forEach(function (r) { if (r.success === true) { ok++; } else { fail++; } });
+
+            var $wrap = $('#logWrap');
+            var top = $wrap.scrollTop();
+            if (!rows.length) {
+                $('#logBody').html('<tr><td colspan="8" class="empty">'
+                    + (state.logs.length ? '没有匹配的记录' : '暂无操作记录（在平台上执行点播、云台、查询等操作后出现）')
+                    + '</td></tr>');
+            } else {
+                var html = '';
+                rows.forEach(function (r) {
+                    var result = r.success === true
+                        ? '<span class="pill on">成功</span>'
+                        : '<span class="pill off">失败</span>';
+                    html += '<tr>' +
+                        '<td class="mono nowrap">' + GB.esc(r.time || '') + '</td>' +
+                        '<td class="mono nowrap">' + GB.esc(r.deviceId || '—') + '</td>' +
+                        '<td class="mono nowrap">' + GB.esc(r.channelId || '—') + '</td>' +
+                        '<td class="nowrap">' + GB.esc(r.action || '') + '</td>' +
+                        '<td class="nowrap">' + result + '</td>' +
+                        '<td class="mono nowrap">' + GB.esc(r.latencyMs) + ' ms</td>' +
+                        '<td class="mono nowrap">' + GB.esc(r.source || '—') + '</td>' +
+                        '<td>' + GB.esc(r.detail || '') + '</td>' +
+                        '</tr>';
+                });
+                $('#logBody').html(html);
+            }
+            $wrap.scrollTop(top);
+
+            $('#statTotal').text(state.logs.length);
+            $('#statOk').text(ok);
+            $('#statFail').text(fail).toggleClass('bad', fail > 0);
+            $('#listHint').text('共 ' + state.logs.length + ' 条'
+                + (kw ? '，匹配 ' + rows.length + ' 条' : ''));
+        }
+
+        /* ---------------- 加载 ---------------- */
+        function load() {
+            if (state.loading) { return; }
+            state.loading = true;
+            $('#btnRefresh').prop('disabled', true);
+
+            var qs = '/oplogs?limit=' + LIMIT
+                + '&deviceId=' + encodeURIComponent($('#deviceSel').val() || '')
+                + '&channelId=' + encodeURIComponent($('#channelSel').val() || '');
+
+            GB.Api.adminGet(qs)
+                .done(function (rep) {
+                    state.logs = (rep && rep.logs) || [];
+                    render();
+                    $('#statTime').text((rep && rep.serverTime) || new Date().toLocaleTimeString());
+                    $('#livePill').removeClass('paused');
+                    $('#liveText').text('实时刷新中');
+                })
+                .fail(function (xhr) {
+                    $('#livePill').addClass('paused');
+                    $('#liveText').text('连接异常');
+                    GB.toast('读取操作日志失败：' + GB.Api.errText(xhr));
+                })
+                .always(function () {
+                    state.loading = false;
+                    $('#btnRefresh').prop('disabled', false);
+                });
+        }
+
+        /* ---------------- 实时轮询 ---------------- */
+        function schedule() {
+            if (state.timer) { clearTimeout(state.timer); state.timer = null; }
+            if (!$('#autoRefresh').is(':checked')) {
+                $('#livePill').addClass('paused');
+                $('#liveText').text('已暂停');
+                return;
+            }
+            var ms = parseInt($('#intervalSel').val(), 10) || 5000;
+            state.timer = setTimeout(function () {
+                if (!document.hidden) { load(); }
+                schedule();
+            }, ms);
+        }
+
+        $('#keyword').on('input', render);
+        $('#deviceSel').on('change', function () { fillChannelSelect(); load(); });
+        $('#channelSel').on('change', load);
+        $('#btnRefresh').on('click', load);
+        $('#intervalSel').on('change', schedule);
+        $('#autoRefresh').on('change', function () {
+            if (this.checked) { load(); }
+            schedule();
+        });
+
+        loadDevices();
+        loadChannels();
+        load();
+        schedule();
+    });
+</script>
+</body>
+</html>

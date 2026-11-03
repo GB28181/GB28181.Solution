@@ -153,6 +153,9 @@ namespace GB28181.Service
 
             app.UseRouting();
 
+            // 操作日志：记录控制台对 /open/v1/* 的调用流水（旁路，不改变业务行为）
+            app.UseMiddleware<GB28181.Server.WebAdmin.OperationLogMiddleware>();
+
             // app.UseAuthorization();
 
             app.UseEndpoints(endpoints =>

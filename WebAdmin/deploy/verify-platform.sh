@@ -11,7 +11,7 @@ docker ps -a --filter name=gb28181-test-web --format '{{.Names}} | {{.Status}} |
 
 echo
 echo "=== console static (served by GB28181.WebAdmin) ==="
-for p in / /main.html /pages/overview.html /pages/device.html /pages/live.html /pages/playback.html \
+for p in / /main.html /pages/overview.html /pages/device.html /pages/comm.html /pages/playback.html \
          /pages/event.html /pages/media.html \
          /assets/css/shell.css /assets/css/admin.css /assets/js/api.js /assets/js/page.js \
          /assets/common/js/jquery-1.12.4.js /config/appsettings.js /wiki/ /favicon.ico; do

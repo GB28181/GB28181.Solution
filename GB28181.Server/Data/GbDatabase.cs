@@ -5,21 +5,29 @@ using Microsoft.Data.Sqlite;
 namespace GB28181.Server.Data
 {
     /// <summary>
-    /// 平台业务库（SQLite：Config/gb28181.db）。
+    /// 平台业务库（SQLite：state/gb28181.db）。
     ///
-    /// 与流媒体探查计划库（Config/schedule.db）分开存放：那个库由探查任务独占，
-    /// 这个库存设备/通道/注册记录，服务重启后控制台仍能看到历史。
+    /// 放在 state/ 下是因为该目录在容器里是挂载卷（docker-compose 的 ./state:/app/state），
+    /// 重新发布/重建容器不会丢设备、位置树、名称与标签等控制台维护的数据。
+    /// 旧版本放在 Config/ 下，首次启动会自动迁移过去。
+    /// 与流媒体探查计划库（Config/schedule.db）分开存放：那个库由探查任务独占。
     /// 迁移用 schema_version 表记录已应用的版本，保证同一份建表 SQL 不会重复执行。
     /// </summary>
     internal static class GbDatabase
     {
         /// <summary>当前 schema 版本，新增表/字段时 +1 并追加一段迁移 SQL</summary>
-        internal const int SchemaVersion = 5;
+        internal const int SchemaVersion = 7;
 
         private static readonly object _lock = new object();
         private static bool _created;
 
         internal static string DbPath
+        {
+            get { return Path.Combine(AppContext.BaseDirectory, "state", "gb28181.db"); }
+        }
+
+        /// <summary>旧路径（镜像内 Config/）：仅用于首次启动时迁移到挂载卷</summary>
+        private static string LegacyDbPath
         {
             get { return Path.Combine(AppContext.BaseDirectory, "Config", "gb28181.db"); }
         }
@@ -42,6 +50,19 @@ namespace GB28181.Server.Data
                 if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
                 {
                     Directory.CreateDirectory(dir);
+                }
+
+                // 旧版本把库放在 Config/（镜像内，重建容器即丢）：首次启动迁到 state/ 挂载卷
+                try
+                {
+                    if (!File.Exists(DbPath) && File.Exists(LegacyDbPath))
+                    {
+                        File.Copy(LegacyDbPath, DbPath, false);
+                    }
+                }
+                catch
+                {
+                    // 迁移失败不阻断启动，后续会新建空库
                 }
 
                 SqliteWriteQueue.Run(ConnStr, conn =>
@@ -77,7 +98,15 @@ CREATE TABLE IF NOT EXISTS schema_version (
                     {
                         ApplyMigration(conn, 5, V5);
                     }
-                    // 后续版本在这里继续 if (current < 6) ApplyMigration(conn, 6, V6);
+                    if (current < 6)
+                    {
+                        ApplyMigration(conn, 6, V6);
+                    }
+                    if (current < 7)
+                    {
+                        ApplyMigration(conn, 7, V7);
+                    }
+                    // 后续版本在这里继续 if (current < 8) ApplyMigration(conn, 8, V8);
                 });
 
                 _created = true;
@@ -225,6 +254,49 @@ CREATE TABLE IF NOT EXISTS gb_system_config (
 ALTER TABLE gb_device ADD COLUMN reported_version TEXT NULL;
 ALTER TABLE gb_device ADD COLUMN effective_version TEXT NULL;
 ALTER TABLE gb_device ADD COLUMN effective_version_source TEXT NULL;
+";
+
+        /// <summary>
+        /// v6：设备位置树（gb_location）+ 设备扩展字段（名称 alias / 所属位置 location_id / 标签 tags）。
+        /// 这三个字段由控制台维护，不参与 SIP 注册流程。
+        /// </summary>
+        private const string V6 = @"
+CREATE TABLE IF NOT EXISTS gb_location (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  parent_id  INTEGER NULL,
+  name       TEXT NOT NULL,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_gb_location_parent ON gb_location(parent_id);
+
+ALTER TABLE gb_device ADD COLUMN alias TEXT NULL;
+ALTER TABLE gb_device ADD COLUMN location_id INTEGER NULL;
+ALTER TABLE gb_device ADD COLUMN tags TEXT NULL;
+";
+
+        /// <summary>
+        /// v7：操作日志落库（控制台接口调用流水），保留 30 天，可查历史。
+        /// </summary>
+        private const string V7 = @"
+CREATE TABLE IF NOT EXISTS gb_operation_log (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  time        TEXT NOT NULL,
+  device_id   TEXT NULL,
+  channel_id  TEXT NULL,
+  action      TEXT NULL,
+  method      TEXT NULL,
+  status_code INTEGER NULL,
+  success     INTEGER NOT NULL DEFAULT 1,
+  latency_ms  INTEGER NULL,
+  source      TEXT NULL,
+  detail      TEXT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_gb_oplog_time ON gb_operation_log(time);
+CREATE INDEX IF NOT EXISTS idx_gb_oplog_device ON gb_operation_log(device_id, time);
 ";
     }
 }

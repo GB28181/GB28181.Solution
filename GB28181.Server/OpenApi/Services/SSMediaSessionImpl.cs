@@ -84,15 +84,41 @@ namespace GB28181.Service.Protos.Video
                 LiveSessionInfo live = _sipServiceDirector.ReserveLiveSession(request.Gbid, out bool canNegotiate);
                 if (live != null)
                 {
-                    logger.Info("StartLive: 复用已有会话，通道=" + request.Gbid + "，sessionid=" + live.SessionId);
-                    return Task.FromResult(new StartLiveReply
+                    /* 复用前必须校验媒体接收地址：切换流媒体服务器（内置 9010 ↔ ZLM 9000）或改收流端口后，
+                       设备仍在往旧地址推流；此时复用会让新服务器上一路流都没有（表现为黑屏）。
+                       只有接收地址一致才复用，否则结束旧会话重新协商。 */
+                    bool sameTarget = string.Equals(live.RecvIp ?? string.Empty, request.Ipaddr ?? string.Empty,
+                                                    StringComparison.OrdinalIgnoreCase)
+                                      && live.RecvPort == request.Port;
+                    if (!sameTarget)
                     {
-                        Ipaddr = live.Ipaddr,
-                        Port = live.Port,
-                        Ssrc = live.Ssrc,
-                        Hdr = new Header { Sessionid = live.SessionId, Sequence = live.Sequence },
-                        Status = new Status { Code = 200, Msg = "Reuse Existing Session" }
-                    });
+                        logger.Info("StartLive: 媒体接收地址已变化（" + live.RecvIp + ":" + live.RecvPort + " → "
+                                    + request.Ipaddr + ":" + request.Port + "），结束旧会话后重新协商，通道=" + request.Gbid);
+                        if (_sipServiceDirector.Stop(request.Gbid, live.SessionId))
+                        {
+                            PlaySessionRecorder.RecordStop(live.SessionId, "BYE");
+                        }
+                        // 无论设备是否应答 BYE，都要摘掉缓存，否则下次仍然被复用
+                        _sipServiceDirector.RemoveLiveSession(request.Gbid, live.SessionId);
+                        // 重新占位；并发情况下若另一路刚好协商完成，则直接复用它的结果
+                        live = _sipServiceDirector.ReserveLiveSession(request.Gbid, out canNegotiate);
+                    }
+                    else
+                    {
+                        logger.Info("StartLive: 复用已有会话，通道=" + request.Gbid + "，sessionid=" + live.SessionId);
+                    }
+
+                    if (live != null)
+                    {
+                        return Task.FromResult(new StartLiveReply
+                        {
+                            Ipaddr = live.Ipaddr,
+                            Port = live.Port,
+                            Ssrc = live.Ssrc,
+                            Hdr = new Header { Sessionid = live.SessionId, Sequence = live.Sequence },
+                            Status = new Status { Code = 200, Msg = "Reuse Existing Session" }
+                        });
+                    }
                 }
                 if (!canNegotiate)
                 {
@@ -164,7 +190,10 @@ namespace GB28181.Service.Protos.Video
                     Port = resReply.Port,
                     Ssrc = resReply.Ssrc,
                     Sequence = resReply.Hdr == null ? 0 : resReply.Hdr.Sequence,
-                    LastUsed = DateTime.Now
+                    LastUsed = DateTime.Now,
+                    // 记下本次下发给设备的媒体接收地址，后续复用前据此判断是否需要重新协商
+                    RecvIp = request.Ipaddr,
+                    RecvPort = request.Port
                 });
                 logger.Debug("StartLive: resReply=" + resReply.ToString());
                 return Task.FromResult(resReply);

@@ -20,18 +20,18 @@
             docs: '',
             api: '',
             hook: '',
-            deploy: '无需部署。选中「当前使用」后，服务端自动监听：UDP 23044（设备 PS/RTP 收流）、TCP 8038（HTTP 与 WebRTC 信令）、' +
+            deploy: '无需部署。选中「当前使用」后，服务端自动监听：UDP 9010（设备 PS/RTP 收流）、TCP 8038（HTTP 与 WebRTC 信令）、' +
                     'UDP 23046（WebRTC 媒体，rtcp-mux 单端口，落在公网 23000-23050）。',
-            cfg: '内置流媒体使用独立端口（8038 / 23044 / 23046），与 ZLMediaKit（8037 / 9000 / 22805）互不冲突，可以同时运行；' +
+            cfg: '内置流媒体使用独立端口（8038 / 9010 / 23046），与 ZLMediaKit（8037 / 9000 / 22805）互不冲突，可以同时运行；' +
                  '「收流 IP」仅用于补充 WebRTC 候选地址，外网访问时服务端会自动使用浏览器访问的主机名/IP。',
             play: 'WebRTC 走 /index/api/webrtc?app=rtp&stream=<流名>&type=play（页面已内置，无需第三方库）；' +
                   'GB28181 场景 <流名> = 本次点播返回 SSRC 的 8 位大写十六进制。',
-            defaults: { apiBase: 'http://{host}:8038', secret: '', rtpPort: 23044,
+            defaults: { apiBase: 'http://{host}:8038', secret: '', rtpPort: 9010,
                         playBase: 'http://{host}:8038', app: 'rtp' },
-            role: '本平台内置的收流与播放能力：RTP 23044 收流 → PS 解复用 → H.264 → WebRTC；' +
+            role: '本平台内置的收流与播放能力：RTP 9010 收流 → PS 解复用 → H.264 → WebRTC；' +
                   '使用独立端口，可与 ZLMediaKit 同时运行。',
             note: '① 内置与 ZLMediaKit 已使用不同端口，可同时运行，切换「当前使用」无需停容器；' +
-                  '② 外网播放需映射：内置 8038→23008/tcp、RTP 23044/udp、WebRTC 23046/udp（公网 23000-23050）；ZLM 8037→8037/tcp、9000→22804/udp、22805→22805/udp；' +
+                  '② 收流端口不做内外网映射（FastTunnel 同端口转发）：内置 8038/tcp、9010/udp、23046/udp；ZLM 8037/tcp、9000/udp、22805/udp；' +
                   '③ 内置能力为轻量实现，只支持 H.264 视频的 WebRTC 播放（FLV/HLS 等由第三方流媒体提供）。',
             probe: '探测接口：/index/api/getMediaList（与 ZLMediaKit 同形）'
         },

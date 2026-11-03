@@ -128,7 +128,11 @@ Step "7/8" "upload and extract to $Target`:$RemoteDir"
 & scp -o BatchMode=yes -o StrictHostKeyChecking=no $Pkg "${Target}:/tmp/gb28181-test.tar.gz"
 if ($LASTEXITCODE -ne 0) { throw "scp failed" }
 
+# Replaced app dirs must be wiped first: tar extraction only overwrites, so files
+# removed from the package (e.g. a deleted page) would otherwise stay in the image.
+# state/ recordings/ logs/ are runtime data and are left untouched.
 $remoteCmd = "set -e; mkdir -p $RemoteDir; cd $RemoteDir; " +
+             "rm -rf server webadmin; " +
              "tar -xzf /tmp/gb28181-test.tar.gz; rm -f /tmp/gb28181-test.tar.gz; " +
              "echo EXTRACT_OK; ls -1 $RemoteDir"
 $out = & ssh -o BatchMode=yes -o StrictHostKeyChecking=no $Target $remoteCmd

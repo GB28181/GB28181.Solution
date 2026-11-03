@@ -20,6 +20,17 @@ namespace GB28181.Servers
         public string Summary { get; set; }
     }
 
+    /// <summary>跨设备的通讯记录（带设备编码，供「通讯记录」页统一展示）。</summary>
+    public sealed class DeviceCommRecord
+    {
+        public string DeviceId { get; set; }
+        public string Time { get; set; }
+        public string Direction { get; set; }
+        public string Method { get; set; }
+        public string CmdType { get; set; }
+        public string Summary { get; set; }
+    }
+
     /// <summary>
     /// 已注册设备的运行信息（供控制台「设备管理」列表使用）。
     /// </summary>
@@ -54,6 +65,8 @@ namespace GB28181.Servers
     public static class DeviceCommRegistry
     {
         private const int MaxEntriesPerDevice = 300;
+        /// <summary>跨设备汇总记录上限，「通讯记录」页从这里取数</summary>
+        private const int MaxRecentEntries = 2000;
         private const int KeepaliveLogIntervalSeconds = 60;
         /// <summary>超过这个时间没有任何消息，判定为离线（心跳周期通常 5~60 秒）</summary>
         private const int OnlineWindowSeconds = 180;
@@ -72,6 +85,9 @@ namespace GB28181.Servers
         public static event Action<string, string, DeviceCommEntry> CommEntryAdded;
 
         private static readonly object _sync = new object();
+        /// <summary>跨设备通讯记录（新的在后），与 per-device 日志同步写入</summary>
+        private static readonly object _recentSync = new object();
+        private static readonly List<DeviceCommRecord> _recent = new List<DeviceCommRecord>();
         private static readonly Dictionary<string, DeviceRuntime> _devices =
             new Dictionary<string, DeviceRuntime>(StringComparer.OrdinalIgnoreCase);
         /// <summary>远端地址(ip:port) → 设备编码，用于给平台主动下发的请求归户</summary>
@@ -191,6 +207,8 @@ namespace GB28181.Servers
                 Add(rt, entry);
             }
 
+            AddRecent(deviceId, entry);
+
             // 交给上层（持久化）落库；只做入队，不在 SIP 线程写磁盘
             RaiseCommEntryAdded(deviceId, remoteEP, entry);
 
@@ -227,6 +245,7 @@ namespace GB28181.Servers
                 };
                 Add(rt, outEntry);
             }
+            AddRecent(deviceId, outEntry);
             RaiseCommEntryAdded(deviceId, remoteEP, outEntry);
         }
 
@@ -424,6 +443,19 @@ namespace GB28181.Servers
             lock (rt.Lock) { return rt.Entries.Count; }
         }
 
+        /// <summary>跨设备通讯记录（新的在前）</summary>
+        public static List<DeviceCommRecord> QueryAll(int limit)
+        {
+            if (limit <= 0 || limit > MaxRecentEntries) { limit = 200; }
+            lock (_recentSync)
+            {
+                int skip = Math.Max(0, _recent.Count - limit);
+                var list = _recent.GetRange(skip, _recent.Count - skip);
+                list.Reverse();
+                return list;
+            }
+        }
+
         /// <summary>按远端地址反查设备编码（平台主动下发时用）</summary>
         public static string ResolveByEndpoint(string remoteEP)
         {
@@ -508,6 +540,29 @@ namespace GB28181.Servers
             if (rt.Entries.Count > MaxEntriesPerDevice)
             {
                 rt.Entries.RemoveRange(0, rt.Entries.Count - MaxEntriesPerDevice);
+            }
+        }
+
+        /// <summary>写入跨设备汇总缓冲，超出上限丢最旧</summary>
+        private static void AddRecent(string deviceId, DeviceCommEntry entry)
+        {
+            if (entry == null) { return; }
+            var record = new DeviceCommRecord
+            {
+                DeviceId = deviceId ?? "",
+                Time = entry.Time,
+                Direction = entry.Direction,
+                Method = entry.Method,
+                CmdType = entry.CmdType,
+                Summary = entry.Summary
+            };
+            lock (_recentSync)
+            {
+                _recent.Add(record);
+                if (_recent.Count > MaxRecentEntries)
+                {
+                    _recent.RemoveRange(0, _recent.Count - MaxRecentEntries);
+                }
             }
         }
 

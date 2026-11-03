@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using GB28181.Server.Data;
+using GB28181.Server.Services;
 using GB28181.Servers;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -22,26 +23,43 @@ namespace GB28181.Server.WebAdmin
     {
         public static void MapWebAdminApi(this IEndpointRouteBuilder endpoints)
         {
-            // 设备列表：SIP 注册表（内存）+ 已落库的通道数
+            // 设备列表：SIP 注册表（内存）+ 已落库的通道数 + 控制台维护的名称/位置/标签
             endpoints.MapGet("/admin/api/devices", () =>
             {
                 Dictionary<string, int> channelCounts = DeviceRepository.GetChannelCounts();
+                Dictionary<string, DeviceProfile> profiles = DeviceProfileRepository.LoadProfiles();
+                Dictionary<long, string> locationNames = DeviceProfileRepository.LoadLocations()
+                    .ToDictionary(l => l.Id, l => l.Name);
                 var devices = DeviceCommRegistry.Snapshot()
                     .OrderByDescending(d => d.Online)
                     .ThenBy(d => d.DeviceId, StringComparer.OrdinalIgnoreCase)
-                    .Select(d => new
+                    .Select(d =>
                     {
-                        deviceId = d.DeviceId ?? "",
-                        remoteEp = d.RemoteEP ?? "",
-                        online = d.Online,
-                        lastRegister = d.LastRegister ?? "",
-                        lastKeepalive = d.LastKeepalive ?? "",
-                        lastMessage = d.LastMessage ?? "",
-                        logCount = d.LogCount,
-                        channelCount = channelCounts.TryGetValue(d.DeviceId ?? "", out int count) ? count : 0,
-                        reportedVersion = d.ReportedVersion ?? "",
-                        effectiveVersion = d.EffectiveVersion ?? "",
-                        effectiveVersionSource = d.EffectiveVersionSource ?? ""
+                        DeviceProfile profile;
+                        profiles.TryGetValue(d.DeviceId ?? "", out profile);
+                        string locationName = "";
+                        if (profile != null && profile.LocationId.HasValue)
+                        {
+                            locationNames.TryGetValue(profile.LocationId.Value, out locationName);
+                        }
+                        return new
+                        {
+                            deviceId = d.DeviceId ?? "",
+                            alias = profile == null ? "" : (profile.Alias ?? ""),
+                            locationId = profile == null ? (long?)null : profile.LocationId,
+                            locationName = locationName ?? "",
+                            tags = profile == null ? "" : (profile.Tags ?? ""),
+                            remoteEp = d.RemoteEP ?? "",
+                            online = d.Online,
+                            lastRegister = d.LastRegister ?? "",
+                            lastKeepalive = d.LastKeepalive ?? "",
+                            lastMessage = d.LastMessage ?? "",
+                            logCount = d.LogCount,
+                            channelCount = channelCounts.TryGetValue(d.DeviceId ?? "", out int count) ? count : 0,
+                            reportedVersion = d.ReportedVersion ?? "",
+                            effectiveVersion = d.EffectiveVersion ?? "",
+                            effectiveVersionSource = d.EffectiveVersionSource ?? ""
+                        };
                     })
                     .ToList();
 
@@ -90,6 +108,33 @@ namespace GB28181.Server.WebAdmin
                 return Results.Json(result);
             });
 
+            // 通讯记录：设备 SIP 通讯（全部设备合并）+ 流媒体服务器响应，供页面实时轮询
+            endpoints.MapGet("/admin/api/comm/logs", (int? limit) =>
+            {
+                int take = limit.GetValueOrDefault(300);
+                if (take <= 0) { take = 300; }
+                if (take > 1000) { take = 1000; }
+
+                return Results.Json(new
+                {
+                    deviceLogs = DeviceCommRegistry.QueryAll(take),
+                    mediaLogs = MediaResponseLog.Query(take),
+                    serverTime = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss")
+                });
+            });
+
+            // 操作日志：控制台调用平台接口的流水（可按设备 / 通道 / 关键字过滤）
+            endpoints.MapGet("/admin/api/oplogs", (string deviceId, string channelId, string keyword, int? limit) =>
+            {
+                int take = limit.GetValueOrDefault(200);
+                return Results.Json(new
+                {
+                    logs = OperationLogStore.Query(deviceId, channelId, keyword, take),
+                    total = OperationLogStore.Count(),
+                    serverTime = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss")
+                });
+            });
+
             // 系统配置「数据保留期」：信令追溯 / 注册流水的清理天数（0 = 不清理）
             endpoints.MapGet("/admin/api/system-settings", () =>
             {
@@ -116,6 +161,90 @@ namespace GB28181.Server.WebAdmin
                 }
                 return Results.Json(new { success = true, message = "已保存" });
             });
+
+            // ---------------- 设备位置树 ----------------
+            endpoints.MapGet("/admin/api/locations", () =>
+            {
+                List<LocationRecord> locations = DeviceProfileRepository.LoadLocations();
+                var list = locations.Select(l => new
+                {
+                    id = l.Id,
+                    parentId = l.ParentId,
+                    name = l.Name,
+                    sortOrder = l.SortOrder
+                }).ToList();
+                return Results.Json(new { locations = list, total = list.Count });
+            });
+
+            endpoints.MapPost("/admin/api/locations", (LocationRequest req) =>
+            {
+                if (req == null) { return Results.Json(new { success = false, message = "请求体为空" }); }
+                try
+                {
+                    long id = DeviceProfileRepository.SaveLocation(req.Id, req.ParentId, req.Name);
+                    return Results.Json(new { success = true, id, message = "已保存" });
+                }
+                catch (Exception ex)
+                {
+                    return Results.Json(new { success = false, message = ex.Message });
+                }
+            });
+
+            endpoints.MapDelete("/admin/api/locations/{id:long}", (long id) =>
+            {
+                try
+                {
+                    int removed = DeviceProfileRepository.DeleteLocation(id);
+                    return Results.Json(new
+                    {
+                        success = true,
+                        removed,
+                        message = removed > 0
+                            ? "已删除 " + removed + " 个位置，相关设备已移到「未设位置」"
+                            : "位置不存在"
+                    });
+                }
+                catch (Exception ex)
+                {
+                    return Results.Json(new { success = false, message = ex.Message });
+                }
+            });
+
+            // ---------------- 设备扩展信息（名称 / 所属位置 / 标签） ----------------
+            endpoints.MapPost("/admin/api/devices/{deviceId}/profile", (string deviceId, DeviceProfileRequest req) =>
+            {
+                try
+                {
+                    DeviceProfileRepository.UpdateProfile(deviceId,
+                        req == null ? "" : req.Alias,
+                        req == null ? (long?)null : req.LocationId,
+                        req == null ? "" : req.Tags);
+                    return Results.Json(new { success = true, message = "已保存" });
+                }
+                catch (Exception ex)
+                {
+                    return Results.Json(new { success = false, message = ex.Message });
+                }
+            });
+
+            // 给模拟器生成的设备批量打「虚拟设备」标签（通道名形如 Channel 1/2 的设备）
+            endpoints.MapPost("/admin/api/devices/tag-virtual", () =>
+            {
+                try
+                {
+                    int changed = DeviceProfileRepository.TagSimulatedDevices();
+                    return Results.Json(new
+                    {
+                        success = true,
+                        changed,
+                        message = changed > 0 ? "已为 " + changed + " 台模拟设备打上「虚拟设备」标签" : "没有需要打标的模拟设备"
+                    });
+                }
+                catch (Exception ex)
+                {
+                    return Results.Json(new { success = false, message = ex.Message });
+                }
+            });
         }
 
         /// <summary>读取系统配置整数；未设置或非法时用默认值</summary>
@@ -133,4 +262,10 @@ namespace GB28181.Server.WebAdmin
 
     /// <summary>数据保留期配置请求体；只提交有值的字段</summary>
     public sealed record SystemSettingRequest(int? SipTraceRetentionDays, int? RegistrationRetentionDays);
+
+    /// <summary>位置新增 / 编辑请求体（id=0 表示新增，parentId 为空表示根节点）</summary>
+    public sealed record LocationRequest(long Id, long? ParentId, string Name);
+
+    /// <summary>设备扩展信息请求体：名称 / 所属位置 / 标签</summary>
+    public sealed record DeviceProfileRequest(string Alias, long? LocationId, string Tags);
 }

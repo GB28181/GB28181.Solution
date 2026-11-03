@@ -161,27 +161,6 @@ a { text-decoration: none; }
 .topbar-title { font-size: 15px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .topbar-path { font-size: 12px; color: var(--text-secondary); margin-left: 10px; font-weight: 400; }
 
-.topbar-right { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
-
-.conn-badge {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    height: 26px;
-    padding: 0 10px;
-    border-radius: 999px;
-    font-size: 12px;
-    background: #f1f5f9;
-    color: var(--text-secondary);
-    border: 1px solid var(--border);
-}
-
-.conn-badge .dot { width: 7px; height: 7px; border-radius: 50%; background: #94a3b8; }
-.conn-badge.ok { background: #ecfdf5; color: #065f46; border-color: #a7f3d0; }
-.conn-badge.ok .dot { background: #10b981; }
-.conn-badge.bad { background: #fef2f2; color: #991b1b; border-color: #fecaca; }
-.conn-badge.bad .dot { background: #ef4444; }
-
 /* ===== 侧边栏底部操作 ===== */
 .sidebar-actions {
     padding: 12px 16px;

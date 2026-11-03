@@ -162,6 +162,19 @@
         var cfg = window.APP_CONFIG || {};
         var rows = [];
         var session = null;
+        var ACTIVE_MS = null;   // 当前使用的流媒体服务器（收流端口以它为准）
+
+        /* 回放/下载的收流地址：端口取「流媒体服务器」里配置的收流端口（ZLM 9000 / 内置 9010），
+         * 不做内外网端口映射；同机部署时 IP 跟随当前访问地址 */
+        function collectMedia() {
+            var follow = !(cfg.media && cfg.media.followConsoleHost === false);
+            var msIp = ACTIVE_MS ? (GB.Api.field(ACTIVE_MS, ['mediaIp'], '') || '') : '';
+            var msPort = ACTIVE_MS ? (GB.Api.field(ACTIVE_MS, ['rtpPort'], 0) || 0) : 0;
+            return {
+                ip: follow ? GB.host() : (msIp || (cfg.media && cfg.media.ipaddr) || ''),
+                port: msPort || ((cfg.media && cfg.media.port) || 0)
+            };
+        }
 
         /* 回放控制类型：0=暂停 1=继续 2=跳转 3=倍速 */
         var PB = { PAUSE: 0, RESUME: 1, MOVETO: 2, SCALE: 3 };
@@ -258,11 +271,10 @@
             var id = gbid();
             if (!id) { GB.toast('请填写设备编码'); return; }
 
-            var follow = !(cfg.media && cfg.media.followConsoleHost === false);
-            var ip = (cfg.media && cfg.media.ipaddr) || '';
-            var port = follow ? GB.mapPort((cfg.media && cfg.media.port) || 0, (cfg.wanPorts || {}).media)
-                              : ((cfg.media && cfg.media.port) || 0);
-            if (!ip || !port) { GB.toast('请先在 config/appsettings.js 配置 media.ipaddr / port'); return; }
+            var media = collectMedia();
+            var ip = media.ip;
+            var port = media.port;
+            if (!ip || !port) { GB.toast('请先在「流媒体服务器」里配置收流端口'); return; }
 
             GB.log('#logBox', '调用 StartPlayback：' + id + '，' + begin + ' ~ ' + end);
             GB.Api.startPlayback({ gbid: id, ipaddr: ip, port: port, beginTime: begin, endTime: end })
@@ -351,11 +363,10 @@
             var id = gbid();
             if (!id) { GB.toast('请填写设备编码'); return; }
 
-            var follow = !(cfg.media && cfg.media.followConsoleHost === false);
-            var ip = (cfg.media && cfg.media.ipaddr) || '';
-            var port = follow ? GB.mapPort((cfg.media && cfg.media.port) || 0, (cfg.wanPorts || {}).media)
-                              : ((cfg.media && cfg.media.port) || 0);
-            if (!ip || !port) { GB.toast('请先在 config/appsettings.js 配置 media.ipaddr / port'); return; }
+            var media = collectMedia();
+            var ip = media.ip;
+            var port = media.port;
+            if (!ip || !port) { GB.toast('请先在「流媒体服务器」里配置收流端口'); return; }
 
             GB.log('#logBox', '调用 StartDownload：' + id + '，' + begin + ' ~ ' + end);
             GB.Api.startDownload({ gbid: id, ipaddr: ip, port: port, beginTime: begin, endTime: end })
@@ -454,6 +465,18 @@
         setPbState('未开始');
         setDlState('未开始');
         render();
+
+        /* 从设备详情页进入（带 deviceid）：自动检索该摄像头最近 24 小时的录像 */
+        if (GB.qs('deviceid')) {
+            search();
+        }
+
+        /* 取当前使用的流媒体服务器：回放/下载的收流端口以它配置的收流端口为准 */
+        GB.Api.getActiveMediaServer().done(function (reply) {
+            ACTIVE_MS = reply || null;
+        }).fail(function (xhr) {
+            GB.log('#logBox', GB.fail(xhr, '读取流媒体服务器配置失败，收流端口回退到 config/appsettings.js'), 'err');
+        });
     });
 </script>
 </body>
