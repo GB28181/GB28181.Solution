@@ -1,18 +1,19 @@
 {
-  "//": "燕子摄像头/NVR 模拟器 —— 默认配置。可被命令行参数覆盖。",
+  "//": "GB28181 角色测试设备组 —— 每台设备只负责一类测试项，名称即测试用途，便于定向测试与记录对比。",
+  "//ps": "H264/H265 码流文件由部署脚本在目标主机用 ffmpeg 生成到 media/ 目录",
 
   "platform": {
-    "host": "127.0.0.1",
+    "host": "192.168.197.31",
     "port": 5061,
     "id": "34020000002000000001"
   },
 
-  "localIp": "127.0.0.1",
+  "localIp": "192.168.197.31",
 
   "//encoding": "与平台配置里的 MsgEncode 保持一致；平台默认 GB2312，发 UTF-8 会显示成乱码",
   "encoding": "gb2312",
 
-  "//allowSourceChange": "默认 false：只认配置的平台地址（避免同机多个模拟器互相带偏）；平台经 NAT/代理换端口时设为 true",
+  "//allowSourceChange": "平台与模拟器同机、端口固定，保持 false 避免多设备互相带偏",
   "allowSourceChange": false,
 
   "registerIntervalSeconds": 60,
@@ -20,19 +21,22 @@
   "keepaliveIntervalSeconds": 5,
 
   "media": {
-    "ip": "127.0.0.1",
+    "ip": "192.168.197.31",
     "port": 9000,
     "rtpPayloadType": 96
   },
 
-  "//stream": "psFile 留空则只跑信令；填入 MPEG-PS 文件后，收到 INVITE 就按码率循环发流",
+  "//stream": "全局默认码流；设备可用 psFile 覆盖（H265 设备必须覆盖）。psFiles 非空时每次点播按顺序轮换一个文件",
   "stream": {
     "enabled": true,
-    "psFile": "",
+    "psFile": "media/sample-h264.ps",
+    "psFiles": [
+      "media/sample-h264.ps",
+      "media/sample-guangzhou.ps"
+    ],
     "durationSeconds": 3
   },
 
-  "//tsPush": "可选：把 MPEG-TS 裸流以 UDP 推给 SRS 的 stream_caster(mpegts_over_udp) 收流口",
   "tsPush": {
     "enabled": false,
     "host": "",
@@ -41,37 +45,279 @@
     "durationSeconds": 3
   },
 
-  "//alarm": "autoIntervalSeconds > 0 时按该周期自动上报报警；0 表示只在键盘按 a 时上报",
+  "//alarm": "全局默认 0；只有「事件/报警」角色设备用 alarmIntervalSeconds 单独开启",
   "alarm": {
     "autoIntervalSeconds": 0
   },
 
   "devices": [
     {
-      "deviceId": "34020000001320000001",
-      "name": "燕子模拟摄像机一",
-      "localPort": 5062,
-      "ssrc": "0100000001",
-      "address": "测试安装地址",
+      "deviceId": "34020000001320000031",
+      "name": "模拟测试01-H264实时点播",
+      "localPort": 5064,
+      "ssrc": "0100000031",
+      "address": "角色测试设备组",
       "manufacturer": "SwallowSim",
-      "model": "SW-SIM-IPC",
+      "model": "SIM-H264",
       "firmware": "2.0.0",
       "channels": [
-        { "id": "34020000001320000001", "name": "通道一" }
+        { "id": "34020000001310000031", "name": "H264通道" }
       ]
     },
     {
-      "deviceId": "34020000001320000002",
-      "name": "燕子模拟 NVR",
-      "localPort": 5063,
-      "ssrc": "0100000002",
-      "address": "测试安装地址",
+      "deviceId": "34020000001320000032",
+      "name": "模拟测试02-H265转码点播",
+      "localPort": 5065,
+      "ssrc": "0100000032",
+      "address": "角色测试设备组",
       "manufacturer": "SwallowSim",
-      "model": "SW-SIM-NVR",
+      "model": "SIM-H265",
+      "firmware": "2.0.0",
+      "psFile": "media/sample-h265.ps",
+      "psFiles": [
+        "media/sample-h265.ps",
+        "media/sample-guangzhou-h265.ps"
+      ],
+      "channels": [
+        { "id": "34020000001310000032", "name": "H265通道" }
+      ]
+    },
+    {
+      "deviceId": "34020000001320000033",
+      "name": "模拟测试03-录像回放与控制",
+      "localPort": 5066,
+      "ssrc": "0100000033",
+      "address": "角色测试设备组",
+      "manufacturer": "SwallowSim",
+      "model": "SIM-PLAYBACK",
       "firmware": "2.0.0",
       "channels": [
-        { "id": "34020000001320000011", "name": "NVR 通道一" },
-        { "id": "34020000001320000012", "name": "NVR 通道二" }
+        { "id": "34020000001310000033", "name": "回放通道" }
+      ]
+    },
+    {
+      "deviceId": "34020000001320000034",
+      "name": "模拟测试04-录像下载",
+      "localPort": 5067,
+      "ssrc": "0100000034",
+      "address": "角色测试设备组",
+      "manufacturer": "SwallowSim",
+      "model": "SIM-DOWNLOAD",
+      "firmware": "2.0.0",
+      "channels": [
+        { "id": "34020000001310000034", "name": "下载通道" }
+      ]
+    },
+    {
+      "deviceId": "34020000001320000035",
+      "name": "模拟测试05-事件上报(移动侦测)",
+      "localPort": 5068,
+      "ssrc": "0100000035",
+      "address": "角色测试设备组",
+      "manufacturer": "SwallowSim",
+      "model": "SIM-EVENT",
+      "firmware": "2.0.0",
+      "alarmIntervalSeconds": 30,
+      "channels": [
+        { "id": "34020000001310000035", "name": "事件通道" }
+      ]
+    },
+    {
+      "deviceId": "34020000001320000036",
+      "name": "模拟测试06-报警上报(外部报警)",
+      "localPort": 5069,
+      "ssrc": "0100000036",
+      "address": "角色测试设备组",
+      "manufacturer": "SwallowSim",
+      "model": "SIM-ALARM",
+      "firmware": "2.0.0",
+      "alarmIntervalSeconds": 45,
+      "channels": [
+        { "id": "34020000001310000036", "name": "报警通道" }
+      ]
+    },
+    {
+      "deviceId": "34020000001320000037",
+      "name": "模拟测试07-云台控制/预置位",
+      "localPort": 5070,
+      "ssrc": "0100000037",
+      "address": "角色测试设备组",
+      "manufacturer": "SwallowSim",
+      "model": "SIM-PTZ",
+      "firmware": "2.0.0",
+      "channels": [
+        { "id": "34020000001310000037", "name": "云台通道" }
+      ]
+    },
+    {
+      "deviceId": "34020000001320000038",
+      "name": "模拟测试08-目录订阅通知",
+      "localPort": 5071,
+      "ssrc": "0100000038",
+      "address": "角色测试设备组",
+      "manufacturer": "SwallowSim",
+      "model": "SIM-CATALOG",
+      "firmware": "2.0.0",
+      "channels": [
+        { "id": "34020000001310000038", "name": "目录通道" }
+      ]
+    },
+    {
+      "deviceId": "34020000001320000039",
+      "name": "模拟测试09-移动位置订阅",
+      "localPort": 5072,
+      "ssrc": "0100000039",
+      "address": "角色测试设备组",
+      "manufacturer": "SwallowSim",
+      "model": "SIM-POSITION",
+      "firmware": "2.0.0",
+      "channels": [
+        { "id": "34020000001310000039", "name": "位置通道" }
+      ]
+    },
+    {
+      "deviceId": "34020000001320000040",
+      "name": "模拟测试10-设备信息/状态/配置",
+      "localPort": 5073,
+      "ssrc": "0100000040",
+      "address": "角色测试设备组",
+      "manufacturer": "SwallowSim",
+      "model": "SIM-INFO",
+      "firmware": "2.0.0",
+      "channels": [
+        { "id": "34020000001310000040", "name": "信息通道" }
+      ]
+    },
+    {
+      "deviceId": "34020000001320000041",
+      "name": "模拟测试11-多通道NVR",
+      "localPort": 5074,
+      "ssrc": "0100000041",
+      "address": "角色测试设备组",
+      "manufacturer": "SwallowSim",
+      "model": "SIM-NVR",
+      "firmware": "2.0.0",
+      "channels": [
+        { "id": "34020000001310000041", "name": "NVR通道一" },
+        { "id": "34020000001310000042", "name": "NVR通道二" },
+        { "id": "34020000001310000043", "name": "NVR通道三" }
+      ]
+    },
+    {
+      "deviceId": "34020000001320000042",
+      "name": "模拟测试12-语音广播对讲",
+      "localPort": 5075,
+      "ssrc": "0100000042",
+      "address": "角色测试设备组",
+      "manufacturer": "SwallowSim",
+      "model": "SIM-AUDIO",
+      "firmware": "2.0.0",
+      "channels": [
+        { "id": "34020000001310000044", "name": "对讲通道" }
+      ]
+    },
+    {
+      "deviceId": "34020000001320000043",
+      "name": "模拟测试13-布防撤防报警复位",
+      "localPort": 5076,
+      "ssrc": "0100000043",
+      "address": "角色测试设备组",
+      "manufacturer": "SwallowSim",
+      "model": "SIM-ARM",
+      "firmware": "2.0.0",
+      "channels": [
+        { "id": "34020000001310000045", "name": "布防通道" }
+      ]
+    },
+    {
+      "deviceId": "34020000001320000051",
+      "name": "模拟测试2022-01-基础协议",
+      "localPort": 5077,
+      "ssrc": "0100000051",
+      "address": "GB/T 28181-2022 测试设备组",
+      "manufacturer": "SwallowSim",
+      "model": "SIM-2022-IPC",
+      "firmware": "2022.0",
+      "gbVersion": "3.0",
+      "channels": [
+        { "id": "34020000001310000051", "name": "2022基础通道" }
+      ]
+    },
+    {
+      "deviceId": "34020000001320000052",
+      "name": "模拟测试2022-02-H265点播",
+      "localPort": 5078,
+      "ssrc": "0100000052",
+      "address": "GB/T 28181-2022 测试设备组",
+      "manufacturer": "SwallowSim",
+      "model": "SIM-2022-H265",
+      "firmware": "2022.0",
+      "gbVersion": "3.0",
+      "psFile": "media/sample-h265.ps",
+      "psFiles": [
+        "media/sample-h265.ps",
+        "media/sample-guangzhou-h265.ps"
+      ],
+      "channels": [
+        { "id": "34020000001310000052", "name": "2022-H265通道" }
+      ]
+    },
+    {
+      "deviceId": "34020000001320000053",
+      "name": "模拟测试2022-03-GB18030中文",
+      "localPort": 5079,
+      "ssrc": "0100000053",
+      "address": "GB/T 28181-2022 测试设备组",
+      "manufacturer": "SwallowSim",
+      "model": "SIM-2022-GB18030",
+      "firmware": "2022.0",
+      "gbVersion": "3.0",
+      "encoding": "gb18030",
+      "channels": [
+        { "id": "34020000001310000053", "name": "2022中文通道【测试】" }
+      ]
+    },
+    {
+      "deviceId": "34020000001320000054",
+      "name": "模拟测试2022-04-精准云台",
+      "localPort": 5080,
+      "ssrc": "0100000054",
+      "address": "GB/T 28181-2022 测试设备组",
+      "manufacturer": "SwallowSim",
+      "model": "SIM-2022-PTZ",
+      "firmware": "2022.0",
+      "gbVersion": "3.0",
+      "channels": [
+        { "id": "34020000001310000054", "name": "2022云台通道" }
+      ]
+    },
+    {
+      "deviceId": "34020000001320000055",
+      "name": "模拟测试2022-05-事件上报",
+      "localPort": 5081,
+      "ssrc": "0100000055",
+      "address": "GB/T 28181-2022 测试设备组",
+      "manufacturer": "SwallowSim",
+      "model": "SIM-2022-EVENT",
+      "firmware": "2022.0",
+      "gbVersion": "3.0",
+      "alarmIntervalSeconds": 30,
+      "channels": [
+        { "id": "34020000001310000055", "name": "2022事件通道" }
+      ]
+    },
+    {
+      "deviceId": "34020000001320000056",
+      "name": "模拟测试2022-06-录像检索",
+      "localPort": 5082,
+      "ssrc": "0100000056",
+      "address": "GB/T 28181-2022 测试设备组",
+      "manufacturer": "SwallowSim",
+      "model": "SIM-2022-RECORD",
+      "firmware": "2022.0",
+      "gbVersion": "3.0",
+      "channels": [
+        { "id": "34020000001310000056", "name": "2022录像通道" }
       ]
     }
   ]

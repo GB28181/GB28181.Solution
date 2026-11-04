@@ -6,6 +6,7 @@ using System.Linq;
 using System.Net.Http;
 using System.Threading.Tasks;
 using GB28181.Logger4Net;
+using GB28181.Server.Data;
 using GB28181.Server.Services;
 using GB28181.Servers;
 using GB28181.Service.Protos.MediaServer;
@@ -62,6 +63,9 @@ namespace GB28181.Server.OpenApi.Core
         {
             get { return Path.Combine(AppContext.BaseDirectory, "Config", "mediaServers.json"); }
         }
+
+        /// <summary>数据库里的配置键（权威数据；json 仅作为兼容与人工查看的镜像）</summary>
+        private const string DbConfigKey = "media_servers";
 
         /// <summary>启动时注入单例点播会话管理器（后台探查是静态入口，拿不到 DI）。</summary>
         public static void SetSipServiceDirector(ISIPServiceDirector director)
@@ -793,6 +797,27 @@ namespace GB28181.Server.OpenApi.Core
         private static Store LoadStore()
         {
             EnsureDefaultConfig();
+
+            /* 1) 数据库为准（state 挂载卷，重新发布/重建容器不丢） */
+            try
+            {
+                string json = DeviceRepository.GetConfig(DbConfigKey, "");
+                if (!string.IsNullOrWhiteSpace(json))
+                {
+                    var store = JsonConvert.DeserializeObject<Store>(json);
+                    if (store != null)
+                    {
+                        store.Servers = store.Servers ?? new List<ServerConfig>();
+                        return store;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                logger.Warn("读取数据库中的流媒体服务器清单失败: " + ex.Message);
+            }
+
+            /* 2) 升级兼容：库里没有时，把 Config/mediaServers.json 导入库，之后以库为准 */
             try
             {
                 if (File.Exists(ConfigPath))
@@ -801,6 +826,16 @@ namespace GB28181.Server.OpenApi.Core
                     if (store != null)
                     {
                         store.Servers = store.Servers ?? new List<ServerConfig>();
+                        try
+                        {
+                            SaveStore(store);
+                            logger.Info("已将 Config/mediaServers.json 导入数据库");
+                        }
+                        catch (Exception ex)
+                        {
+                            // 导入失败只影响持久化；已解析的清单仍返回给调用方，避免被当成空清单覆盖
+                            logger.Warn("导入 mediaServers.json 到数据库失败（本次仍使用文件清单）: " + ex.Message);
+                        }
                         return store;
                     }
                 }
@@ -812,11 +847,19 @@ namespace GB28181.Server.OpenApi.Core
             return new Store { ActiveId = string.Empty, Servers = new List<ServerConfig>() };
         }
 
-        /// <summary>首次运行（文件不存在）时写入一份默认清单，保证页面开箱有内容；幂等。</summary>
+        /// <summary>首次运行（数据库与文件都没有）时写入一份默认清单，保证页面开箱有内容；幂等。</summary>
         private static void EnsureDefaultConfig()
         {
             lock (_lock)
             {
+                try
+                {
+                    if (!string.IsNullOrWhiteSpace(DeviceRepository.GetConfig(DbConfigKey, ""))) { return; }
+                }
+                catch
+                {
+                    // 读库失败时继续按文件判断
+                }
                 if (File.Exists(ConfigPath))
                 {
                     return;
@@ -860,12 +903,33 @@ namespace GB28181.Server.OpenApi.Core
 
         private static void SaveStore(Store store)
         {
-            var dir = Path.GetDirectoryName(ConfigPath);
-            if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
+            string json = JsonConvert.SerializeObject(store, Formatting.Indented);
+
+            // 权威数据落库（state 挂载卷）：重新发布/重建容器都不会被包里的默认值覆盖
+            try
             {
-                Directory.CreateDirectory(dir);
+                DeviceRepository.SetConfig(DbConfigKey, json);
             }
-            File.WriteAllText(ConfigPath, JsonConvert.SerializeObject(store, Formatting.Indented));
+            catch (Exception ex)
+            {
+                logger.Error("写入数据库中的流媒体服务器清单失败: " + ex.Message);
+                throw;
+            }
+
+            // 同时保留一份 json 便于人工查看；文件写失败不影响业务（库里已有）
+            try
+            {
+                var dir = Path.GetDirectoryName(ConfigPath);
+                if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
+                {
+                    Directory.CreateDirectory(dir);
+                }
+                File.WriteAllText(ConfigPath, json);
+            }
+            catch (Exception ex)
+            {
+                logger.Warn("写入 mediaServers.json 失败（数据库已保存）: " + ex.Message);
+            }
         }
 
         private static void SyncActiveFlag(Store store)

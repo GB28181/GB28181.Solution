@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using GB28181.Server.Data;
 using GB28181.Server.Services;
+using GB28181.Server.WebAdmin.Security;
 using GB28181.Servers;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -23,47 +24,69 @@ namespace GB28181.Server.WebAdmin
     {
         public static void MapWebAdminApi(this IEndpointRouteBuilder endpoints)
         {
-            // 设备列表：SIP 注册表（内存）+ 已落库的通道数 + 控制台维护的名称/位置/标签
+            // 设备列表：以 gb_device 数据表为清单主体，内存注册表只覆盖实时状态
             endpoints.MapGet("/admin/api/devices", () =>
             {
                 Dictionary<string, int> channelCounts = DeviceRepository.GetChannelCounts();
                 Dictionary<string, DeviceProfile> profiles = DeviceProfileRepository.LoadProfiles();
                 Dictionary<long, string> locationNames = DeviceProfileRepository.LoadLocations()
                     .ToDictionary(l => l.Id, l => l.Name);
-                var devices = DeviceCommRegistry.Snapshot()
+                List<PersistedDevice> persisted = DeviceRepository.LoadDevices();
+                Dictionary<string, DeviceRuntimeInfo> runtime = DeviceCommRegistry.Snapshot()
+                    .ToDictionary(d => d.DeviceId ?? "", d => d, StringComparer.OrdinalIgnoreCase);
+
+                var rows = new List<DeviceRow>();
+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+                foreach (PersistedDevice device in persisted)
+                {
+                    if (string.IsNullOrEmpty(device.DeviceId)) { continue; }
+                    runtime.TryGetValue(device.DeviceId, out DeviceRuntimeInfo live);
+                    rows.Add(BuildDeviceRow(device, live, profiles, locationNames, channelCounts));
+                    seen.Add(device.DeviceId);
+                }
+
+                // 刚注册、还没来得及落库的设备也显示，避免列表短暂缺一台
+                foreach (DeviceRuntimeInfo live in runtime.Values)
+                {
+                    if (live == null || string.IsNullOrEmpty(live.DeviceId) || seen.Contains(live.DeviceId)) { continue; }
+                    rows.Add(BuildDeviceRow(null, live, profiles, locationNames, channelCounts));
+                }
+
+                var devices = rows
                     .OrderByDescending(d => d.Online)
                     .ThenBy(d => d.DeviceId, StringComparer.OrdinalIgnoreCase)
-                    .Select(d =>
-                    {
-                        DeviceProfile profile;
-                        profiles.TryGetValue(d.DeviceId ?? "", out profile);
-                        string locationName = "";
-                        if (profile != null && profile.LocationId.HasValue)
-                        {
-                            locationNames.TryGetValue(profile.LocationId.Value, out locationName);
-                        }
-                        return new
-                        {
-                            deviceId = d.DeviceId ?? "",
-                            alias = profile == null ? "" : (profile.Alias ?? ""),
-                            locationId = profile == null ? (long?)null : profile.LocationId,
-                            locationName = locationName ?? "",
-                            tags = profile == null ? "" : (profile.Tags ?? ""),
-                            remoteEp = d.RemoteEP ?? "",
-                            online = d.Online,
-                            lastRegister = d.LastRegister ?? "",
-                            lastKeepalive = d.LastKeepalive ?? "",
-                            lastMessage = d.LastMessage ?? "",
-                            logCount = d.LogCount,
-                            channelCount = channelCounts.TryGetValue(d.DeviceId ?? "", out int count) ? count : 0,
-                            reportedVersion = d.ReportedVersion ?? "",
-                            effectiveVersion = d.EffectiveVersion ?? "",
-                            effectiveVersionSource = d.EffectiveVersionSource ?? ""
-                        };
-                    })
                     .ToList();
 
                 return Results.Json(new { devices, total = devices.Count });
+            });
+
+            // 删除设备：移除内存注册表 + 设备/通道/注册/信令/点播记录。
+            // GB28181 设备是自注册的：若设备仍在线并继续心跳，会在下一次心跳后重新出现。
+            endpoints.MapDelete("/admin/api/devices/{deviceId}", (HttpContext context, string deviceId) =>
+            {
+                IResult denied = RequirePagePermission(context, "/pages/device.html");
+                if (denied != null) { return denied; }
+                if (string.IsNullOrWhiteSpace(deviceId))
+                {
+                    return Results.Json(new { success = false, message = "缺少设备编码" });
+                }
+
+                bool online = DeviceCommRegistry.Snapshot().Any(d =>
+                    string.Equals(d.DeviceId, deviceId, StringComparison.OrdinalIgnoreCase) && d.Online);
+                bool removed = DeviceCommRegistry.Remove(deviceId);
+                int rows = DeviceRepository.DeleteDevice(deviceId);
+
+                return Results.Json(new
+                {
+                    success = true,
+                    removed,
+                    rows,
+                    online,
+                    message = online
+                        ? "已删除；设备仍在线，下一次心跳后可能重新注册"
+                        : "已删除"
+                });
             });
 
             // 通道列表：直接读 gb_channel，不向设备发指令
@@ -101,9 +124,12 @@ namespace GB28181.Server.WebAdmin
 
             // 视频广场「刷新目录」：向在线设备下发 Catalog 查询
             endpoints.MapPost("/admin/api/channels/refresh", async (
+                HttpContext context,
                 WebAdminChannelRefreshService refreshService,
                 CancellationToken cancellationToken) =>
             {
+                IResult denied = RequirePagePermission(context, "/pages/device.html");
+                if (denied != null) { return denied; }
                 ChannelRefreshOutcome result = await refreshService.RefreshAsync(cancellationToken);
                 return Results.Json(result);
             });
@@ -145,8 +171,10 @@ namespace GB28181.Server.WebAdmin
                 });
             });
 
-            endpoints.MapPost("/admin/api/system-settings", (SystemSettingRequest req) =>
+            endpoints.MapPost("/admin/api/system-settings", (HttpContext context, SystemSettingRequest req) =>
             {
+                IResult denied = RequirePagePermission(context, "/pages/platform.html");
+                if (denied != null) { return denied; }
                 if (req == null)
                 {
                     return Results.Json(new { success = false, message = "请求体为空" });
@@ -176,8 +204,10 @@ namespace GB28181.Server.WebAdmin
                 return Results.Json(new { locations = list, total = list.Count });
             });
 
-            endpoints.MapPost("/admin/api/locations", (LocationRequest req) =>
+            endpoints.MapPost("/admin/api/locations", (HttpContext context, LocationRequest req) =>
             {
+                IResult denied = RequirePagePermission(context, "/pages/device.html");
+                if (denied != null) { return denied; }
                 if (req == null) { return Results.Json(new { success = false, message = "请求体为空" }); }
                 try
                 {
@@ -190,8 +220,10 @@ namespace GB28181.Server.WebAdmin
                 }
             });
 
-            endpoints.MapDelete("/admin/api/locations/{id:long}", (long id) =>
+            endpoints.MapDelete("/admin/api/locations/{id:long}", (HttpContext context, long id) =>
             {
+                IResult denied = RequirePagePermission(context, "/pages/device.html");
+                if (denied != null) { return denied; }
                 try
                 {
                     int removed = DeviceProfileRepository.DeleteLocation(id);
@@ -211,8 +243,10 @@ namespace GB28181.Server.WebAdmin
             });
 
             // ---------------- 设备扩展信息（名称 / 所属位置 / 标签） ----------------
-            endpoints.MapPost("/admin/api/devices/{deviceId}/profile", (string deviceId, DeviceProfileRequest req) =>
+            endpoints.MapPost("/admin/api/devices/{deviceId}/profile", (HttpContext context, string deviceId, DeviceProfileRequest req) =>
             {
+                IResult denied = RequirePagePermission(context, "/pages/device.html");
+                if (denied != null) { return denied; }
                 try
                 {
                     DeviceProfileRepository.UpdateProfile(deviceId,
@@ -228,8 +262,10 @@ namespace GB28181.Server.WebAdmin
             });
 
             // 给模拟器生成的设备批量打「虚拟设备」标签（通道名形如 Channel 1/2 的设备）
-            endpoints.MapPost("/admin/api/devices/tag-virtual", () =>
+            endpoints.MapPost("/admin/api/devices/tag-virtual", (HttpContext context) =>
             {
+                IResult denied = RequirePagePermission(context, "/pages/device.html");
+                if (denied != null) { return denied; }
                 try
                 {
                     int changed = DeviceProfileRepository.TagSimulatedDevices();
@@ -245,6 +281,100 @@ namespace GB28181.Server.WebAdmin
                     return Results.Json(new { success = false, message = ex.Message });
                 }
             });
+        }
+
+        /// <summary>
+        /// 写接口的页面权限校验：超级管理员直接放行；其它角色须具备对应菜单权限（如设备管理页）。
+        /// 未登录返回 401，无权限返回 403；通过返回 null。
+        /// </summary>
+        private static IResult RequirePagePermission(HttpContext context, string pagePath)
+        {
+            UserRecord user = null;
+            if (context.Request.Cookies.TryGetValue(UserStore.CookieName, out string token))
+            {
+                user = UserStore.GetSessionUser(token);
+            }
+            if (user == null)
+            {
+                return Results.Json(new { success = false, message = "未登录或会话已过期" },
+                    statusCode: StatusCodes.Status401Unauthorized);
+            }
+            if (UserStore.IsAdmin(user)) { return null; }
+
+            RoleRecord role = UserStore.GetRole(user.RoleCode);
+            return UserStore.HasPermission(role, pagePath)
+                ? null
+                : Results.Json(new { success = false, message = "没有操作权限" },
+                    statusCode: StatusCodes.Status403Forbidden);
+        }
+
+        /// <summary>
+        /// 组装一行设备：数据表提供清单与持久化字段，内存注册表（live）覆盖实时在线/心跳/日志。
+        /// </summary>
+        private static DeviceRow BuildDeviceRow(PersistedDevice persisted, DeviceRuntimeInfo live,
+            Dictionary<string, DeviceProfile> profiles, Dictionary<long, string> locationNames,
+            Dictionary<string, int> channelCounts)
+        {
+            string deviceId = persisted?.DeviceId ?? live?.DeviceId ?? "";
+            profiles.TryGetValue(deviceId, out DeviceProfile profile);
+
+            string locationName = "";
+            if (profile != null && profile.LocationId.HasValue)
+            {
+                locationNames.TryGetValue(profile.LocationId.Value, out locationName);
+            }
+
+            return new DeviceRow
+            {
+                DeviceId = deviceId,
+                Alias = profile?.Alias ?? "",
+                LocationId = profile?.LocationId,
+                LocationName = locationName ?? "",
+                Tags = profile?.Tags ?? "",
+                RemoteEp = live != null ? (live.RemoteEP ?? "") : (persisted?.RemoteEp ?? ""),
+                Online = live != null ? live.Online : (persisted != null && persisted.Online),
+                LastRegister = live != null ? (live.LastRegister ?? "") : FmtTime(persisted?.LastRegister),
+                FirstRegister = persisted?.FirstRegister ?? "",
+                LastKeepalive = live != null ? (live.LastKeepalive ?? "") : FmtTime(persisted?.LastKeepalive),
+                LastMessage = live != null ? (live.LastMessage ?? "") : FmtTime(persisted?.LastMessage),
+                OnlineSince = live != null ? (live.OnlineSince ?? "") : (persisted?.OnlineSince ?? ""),
+                LogCount = live?.LogCount ?? 0,
+                ChannelCount = channelCounts.TryGetValue(deviceId, out int count) ? count : 0,
+                ReportedVersion = live != null && !string.IsNullOrEmpty(live.ReportedVersion)
+                    ? live.ReportedVersion : (persisted?.ReportedVersion ?? ""),
+                EffectiveVersion = live != null && !string.IsNullOrEmpty(live.EffectiveVersion)
+                    ? live.EffectiveVersion : (persisted?.EffectiveVersion ?? ""),
+                EffectiveVersionSource = live != null && !string.IsNullOrEmpty(live.EffectiveVersionSource)
+                    ? live.EffectiveVersionSource : (persisted?.EffectiveVersionSource ?? "")
+            };
+        }
+
+        private static string FmtTime(DateTime? value)
+        {
+            if (!value.HasValue || value.Value == DateTime.MinValue) { return ""; }
+            return value.Value.ToString("yyyy-MM-dd HH:mm:ss");
+        }
+
+        /// <summary>控制台设备列表的一行（JSON 序列化为 camelCase）。</summary>
+        private sealed class DeviceRow
+        {
+            public string DeviceId { get; set; }
+            public string Alias { get; set; }
+            public long? LocationId { get; set; }
+            public string LocationName { get; set; }
+            public string Tags { get; set; }
+            public string RemoteEp { get; set; }
+            public bool Online { get; set; }
+            public string LastRegister { get; set; }
+            public string FirstRegister { get; set; }
+            public string LastKeepalive { get; set; }
+            public string LastMessage { get; set; }
+            public string OnlineSince { get; set; }
+            public int LogCount { get; set; }
+            public int ChannelCount { get; set; }
+            public string ReportedVersion { get; set; }
+            public string EffectiveVersion { get; set; }
+            public string EffectiveVersionSource { get; set; }
         }
 
         /// <summary>读取系统配置整数；未设置或非法时用默认值</summary>

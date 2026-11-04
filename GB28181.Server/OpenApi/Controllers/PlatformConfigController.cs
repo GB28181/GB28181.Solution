@@ -5,6 +5,7 @@ using System.IO;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Xml;
+using GB28181.Server.OpenApi.Core;
 using GB28181.Server.OpenApi.Models;
 using Microsoft.AspNetCore.Mvc;
 
@@ -39,40 +40,33 @@ namespace GB28181.Server.OpenApi.Controllers
             {
                 try
                 {
-                    if (!System.IO.File.Exists(ConfigFilePath))
+                    PlatformConfigData data = PlatformConfigStore.Load() ?? PlatformConfigStore.ImportFromXml();
+                    if (data == null)
                     {
-                        return RespResult.Faild("配置文件不存在：" + ConfigFilePath, ResponseCode.NOT_FOUND);
+                        return RespResult.Faild("平台配置不存在：数据库中无记录，且配置文件不存在或缺少 <sipaccount> 节点（" + ConfigFilePath + "）",
+                            ResponseCode.NOT_FOUND);
                     }
 
-                    var doc = new XmlDocument();
-                    doc.Load(ConfigFilePath);
-
-                    var node = FirstAccount(doc);
-                    if (node == null)
-                    {
-                        return RespResult.Faild("配置文件里没有 <sipaccount> 节点：" + ConfigFilePath, ResponseCode.NOT_FOUND);
-                    }
-
-                    string localId = Text(node, "LocalID");
+                    string localId = data.LocalId ?? "";
                     bool restartRequired = IsRestartRequired();
                     return RespResult.Sucess(new
                     {
                         success = true,
-                        message = restartRequired ? "配置文件比当前进程启动时间新：改动尚未生效，请重启服务端" : "已读取当前配置",
+                        message = restartRequired ? "配置比当前进程启动时间新：改动尚未生效，请重启服务端" : "已读取当前配置",
                         localId,
-                        localIp = Text(node, "LocalIP"),
-                        localPort = IntValue(node, "LocalPort", 5061),
-                        remotePort = IntValue(node, "RemotePort", 5060),
-                        authentication = BoolValue(node, "Authentication", false),
-                        sipUsername = Text(node, "SIPUsername"),
-                        sipPassword = Text(node, "SIPPassword"),
-                        msgProtocol = Text(node, "MsgProtocol"),
-                        streamProtocol = Text(node, "StreamProtocol"),
-                        msgEncode = Text(node, "MsgEncode"),
-                        keepaliveInterval = IntValue(node, "KeepaliveInterval", 5000),
-                        keepaliveNumber = IntValue(node, "KeepaliveNumber", 3),
-                        mediaIp = Text(node, "MediaIP"),
-                        mediaPort = IntValue(node, "MediaPort", 0),
+                        localIp = data.LocalIp,
+                        localPort = data.LocalPort,
+                        remotePort = data.RemotePort,
+                        authentication = data.Authentication,
+                        sipUsername = data.SipUsername,
+                        sipPassword = data.SipPassword,
+                        msgProtocol = data.MsgProtocol,
+                        streamProtocol = data.StreamProtocol,
+                        msgEncode = data.MsgEncode,
+                        keepaliveInterval = data.KeepaliveInterval,
+                        keepaliveNumber = data.KeepaliveNumber,
+                        mediaIp = data.MediaIp,
+                        mediaPort = data.MediaPort,
                         sipDomain = localId.Length >= 10 ? localId.Substring(0, 10) : "",
                         configPath = ConfigFilePath,
                         restartRequired
@@ -99,56 +93,31 @@ namespace GB28181.Server.OpenApi.Controllers
                         return RespResult.Faild(invalid, ResponseCode.DATA_ERROR);
                     }
 
-                    if (!System.IO.File.Exists(ConfigFilePath))
+                    var data = new PlatformConfigData
                     {
-                        return RespResult.Faild("配置文件不存在：" + ConfigFilePath, ResponseCode.NOT_FOUND);
-                    }
-
-                    var doc = new XmlDocument();
-                    doc.Load(ConfigFilePath);
-
-                    var node = FirstAccount(doc);
-                    if (node == null)
-                    {
-                        return RespResult.Faild("配置文件里没有 <sipaccount> 节点：" + ConfigFilePath, ResponseCode.NOT_FOUND);
-                    }
-
-                    SetValue(doc, node, "LocalID", request.LocalId.Trim());
-                    SetValue(doc, node, "LocalIP", request.LocalIp.Trim());
-                    SetValue(doc, node, "LocalPort", request.LocalPort.ToString(CultureInfo.InvariantCulture));
-                    SetValue(doc, node, "RemotePort", request.RemotePort.ToString(CultureInfo.InvariantCulture));
-                    SetValue(doc, node, "Authentication", request.Authentication ? "true" : "false");
-                    SetValue(doc, node, "SIPUsername", request.SipUsername ?? "");
-                    SetValue(doc, node, "SIPPassword", request.SipPassword ?? "");
-                    SetValue(doc, node, "MsgProtocol", Normalize(request.MsgProtocol, "UDP"));
-                    SetValue(doc, node, "StreamProtocol", Normalize(request.StreamProtocol, "UDP"));
-                    SetValue(doc, node, "MsgEncode", Normalize(request.MsgEncode, "GB2312"));
-                    SetValue(doc, node, "KeepaliveInterval", request.KeepaliveInterval.ToString(CultureInfo.InvariantCulture));
-                    SetValue(doc, node, "KeepaliveNumber", request.KeepaliveNumber.ToString(CultureInfo.InvariantCulture));
-                    SetValue(doc, node, "MediaIP", request.MediaIp ?? "");
-                    SetValue(doc, node, "MediaPort", request.MediaPort.ToString(CultureInfo.InvariantCulture));
-
-                    // 备份后再写，格式保持可读（缩进 + UTF-8 BOM，与原文件一致）
-                    var backupPath = ConfigFilePath + "." + DateTime.Now.ToString("yyyyMMddHHmmss", CultureInfo.InvariantCulture) + ".bak";
-                    System.IO.File.Copy(ConfigFilePath, backupPath, true);
-
-                    var settings = new XmlWriterSettings
-                    {
-                        Indent = true,
-                        IndentChars = "  ",
-                        Encoding = new UTF8Encoding(true),
-                        OmitXmlDeclaration = true
+                        LocalId = request.LocalId.Trim(),
+                        LocalIp = request.LocalIp.Trim(),
+                        LocalPort = request.LocalPort,
+                        RemotePort = request.RemotePort,
+                        Authentication = request.Authentication,
+                        SipUsername = request.SipUsername ?? "",
+                        SipPassword = request.SipPassword ?? "",
+                        MsgProtocol = Normalize(request.MsgProtocol, "UDP"),
+                        StreamProtocol = Normalize(request.StreamProtocol, "UDP"),
+                        MsgEncode = Normalize(request.MsgEncode, "GB2312"),
+                        KeepaliveInterval = request.KeepaliveInterval,
+                        KeepaliveNumber = request.KeepaliveNumber,
+                        MediaIp = request.MediaIp ?? "",
+                        MediaPort = request.MediaPort
                     };
-                    using (var writer = XmlWriter.Create(ConfigFilePath, settings))
-                    {
-                        doc.Save(writer);
-                    }
+                    string backupPath = PlatformConfigStore.Save(data);
 
                     return RespResult.Sucess(new
                     {
                         success = true,
-                        message = "已保存到 " + ConfigFilePath + "（备份：" + Path.GetFileName(backupPath) +
-                                   "）。SIP 通道在服务端启动时绑定，请重启服务端后生效。",
+                        message = "已保存到数据库（platform_config），并回写到 " + ConfigFilePath +
+                                   (string.IsNullOrEmpty(backupPath) ? "" : "（备份：" + Path.GetFileName(backupPath) + "）") +
+                                   "。SIP 通道在服务端启动时绑定，请重启服务端后生效。",
                         restartRequired = true,
                         backupPath
                     });
@@ -200,39 +169,6 @@ namespace GB28181.Server.OpenApi.Controllers
             return null;
         }
 
-        /// <summary>第一个 sipaccount 节点（兼容 xml 结构微调）</summary>
-        private static XmlNode FirstAccount(XmlDocument doc)
-        {
-            var node = doc.SelectSingleNode("/sipaccounts/sipaccount");
-            if (node != null)
-            {
-                return node;
-            }
-            return doc.DocumentElement != null ? doc.DocumentElement.FirstChild : null;
-        }
-
-        private static string Text(XmlNode parent, string name)
-        {
-            var el = parent.SelectSingleNode(name);
-            if (el == null || el.InnerText == null)
-            {
-                return "";
-            }
-            return el.InnerText.Trim();
-        }
-
-        private static int IntValue(XmlNode parent, string name, int fallback)
-        {
-            int v;
-            return int.TryParse(Text(parent, name), NumberStyles.Integer, CultureInfo.InvariantCulture, out v) ? v : fallback;
-        }
-
-        private static bool BoolValue(XmlNode parent, string name, bool fallback)
-        {
-            bool v;
-            return bool.TryParse(Text(parent, name), out v) ? v : fallback;
-        }
-
         private static string Normalize(string value, string fallback)
         {
             if (string.IsNullOrEmpty(value))
@@ -240,18 +176,6 @@ namespace GB28181.Server.OpenApi.Controllers
                 return fallback;
             }
             return value.Trim();
-        }
-
-        /// <summary>写入子元素；不存在则创建（保留文件里既有的注释节点）</summary>
-        private static void SetValue(XmlDocument doc, XmlNode parent, string name, string value)
-        {
-            var el = parent.SelectSingleNode(name);
-            if (el == null)
-            {
-                el = doc.CreateElement(name);
-                parent.AppendChild(el);
-            }
-            el.InnerText = value ?? "";
         }
 
         /// <summary>配置文件是否比进程启动时间新 —— 即「改过但还没重启」。</summary>

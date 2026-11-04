@@ -447,10 +447,11 @@ namespace GB28181.BuiltInMedia
             }
 
             byte b0 = es[nalStart];
-            int hevcType = (b0 >> 1) & 0x3F;
-            if (hevcType == 32)
+            // 只把 HEVC 的 VPS（0x40，nal_unit_type=32 且 layer_id=0）当作强证据。
+            // 不能用 (b0 >> 1) & 0x3F == 32：H.264 的普通 P 片 NAL 头是 0x41，
+            // 右移后同样是 32，会把所有以 P 片开头的 H.264 流误判成 HEVC。
+            if (b0 == 0x40)
             {
-                // VPS（0x40）：HEVC 独有
                 return VideoCodecKind.Hevc;
             }
             if (b0 == 0x67 || b0 == 0x27 || b0 == 0x47)

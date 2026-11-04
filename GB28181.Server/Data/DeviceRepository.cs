@@ -21,6 +21,12 @@ namespace GB28181.Server.Data
         public string EffectiveVersion { get; set; }
         /// <summary>有效版本来源：override / register / history / platform / default</summary>
         public string EffectiveVersionSource { get; set; }
+        /// <summary>首次注册时间（原样文本），控制台用于显示设备创建时间</summary>
+        public string FirstRegister { get; set; }
+        /// <summary>最近一次「离线后重新上线」的时间（原样文本）</summary>
+        public string OnlineSince { get; set; }
+        /// <summary>最近一次落库时的在线状态（内存注册表缺失时兜底）</summary>
+        public bool Online { get; set; }
     }
 
     /// <summary>gb_play_session 表里处于 PLAYING 的一行（会话对账用）</summary>
@@ -80,7 +86,7 @@ namespace GB28181.Server.Data
             using (SqliteCommand cmd = conn.CreateCommand())
             {
                 cmd.CommandText = @"SELECT device_id, remote_ep, last_register, last_keepalive, last_message,
-       reported_version, effective_version, effective_version_source FROM gb_device;";
+       reported_version, effective_version, effective_version_source, first_register, online, online_since FROM gb_device;";
                 using (SqliteDataReader reader = cmd.ExecuteReader())
                 {
                     while (reader.Read())
@@ -94,12 +100,48 @@ namespace GB28181.Server.Data
                             LastMessage = ParseTime(reader.IsDBNull(4) ? null : reader.GetString(4)),
                             ReportedVersion = reader.IsDBNull(5) ? "" : reader.GetString(5),
                             EffectiveVersion = reader.IsDBNull(6) ? "" : reader.GetString(6),
-                            EffectiveVersionSource = reader.IsDBNull(7) ? "" : reader.GetString(7)
+                            EffectiveVersionSource = reader.IsDBNull(7) ? "" : reader.GetString(7),
+                            FirstRegister = reader.IsDBNull(8) ? "" : reader.GetString(8),
+                            Online = !reader.IsDBNull(9) && reader.GetInt64(9) != 0,
+                            OnlineSince = reader.IsDBNull(10) ? "" : reader.GetString(10)
                         });
                     }
                 }
             }
             return list;
+        }
+
+        /// <summary>
+        /// 删除一台设备的全部平台侧记录：设备行（含名称/位置/标签）、通道、注册历史、信令追溯、点播会话。
+        /// 操作日志（gb_operation_log）保留，作为审计记录。
+        /// </summary>
+        internal static int DeleteDevice(string deviceId)
+        {
+            if (string.IsNullOrWhiteSpace(deviceId)) { return 0; }
+            string id = deviceId.Trim();
+            GbDatabase.Ensure();
+            return SqliteWriteQueue.Run(GbDatabase.ConnStr, conn =>
+            {
+                int total = 0;
+                string[] statements =
+                {
+                    "DELETE FROM gb_channel WHERE device_id=$id;",
+                    "DELETE FROM gb_registration WHERE device_id=$id;",
+                    "DELETE FROM gb_sip_trace WHERE device_id=$id;",
+                    "DELETE FROM gb_play_session WHERE device_id=$id;",
+                    "DELETE FROM gb_device WHERE device_id=$id;"
+                };
+                foreach (string sql in statements)
+                {
+                    using (SqliteCommand cmd = conn.CreateCommand())
+                    {
+                        cmd.CommandText = sql;
+                        cmd.Parameters.AddWithValue("$id", id);
+                        total += cmd.ExecuteNonQuery();
+                    }
+                }
+                return total;
+            });
         }
 
         /// <summary>写入/更新一台设备的运行状态（时间只前进不后退，空值不覆盖已有值）。写操作统一走串行写队列。</summary>
@@ -113,11 +155,12 @@ namespace GB28181.Server.Data
                 using (SqliteCommand cmd = conn.CreateCommand())
                 {
                     cmd.CommandText = @"
-INSERT INTO gb_device(device_id, remote_ep, online, first_register, last_register, last_keepalive, last_message, reported_version, effective_version, effective_version_source, updated_at)
-VALUES($id, $ep, $online, $lr, $lr, $lk, $lm, $rv, $ev, $vs, $now)
+INSERT INTO gb_device(device_id, remote_ep, online, online_since, first_register, last_register, last_keepalive, last_message, reported_version, effective_version, effective_version_source, updated_at)
+VALUES($id, $ep, $online, $os, $lr, $lr, $lk, $lm, $rv, $ev, $vs, $now)
 ON CONFLICT(device_id) DO UPDATE SET
   remote_ep        = CASE WHEN excluded.remote_ep IS NULL OR excluded.remote_ep = '' THEN gb_device.remote_ep ELSE excluded.remote_ep END,
   online           = excluded.online,
+  online_since     = CASE WHEN excluded.online_since IS NULL OR excluded.online_since = '' THEN gb_device.online_since ELSE excluded.online_since END,
   first_register   = COALESCE(gb_device.first_register, excluded.first_register),
   last_register    = CASE WHEN excluded.last_register IS NULL THEN gb_device.last_register ELSE excluded.last_register END,
   last_keepalive   = CASE WHEN excluded.last_keepalive IS NULL THEN gb_device.last_keepalive ELSE excluded.last_keepalive END,
@@ -129,6 +172,7 @@ ON CONFLICT(device_id) DO UPDATE SET
                     cmd.Parameters.AddWithValue("$id", info.DeviceId);
                     cmd.Parameters.Add("$ep", SqliteType.Text).Value = string.IsNullOrEmpty(info.RemoteEP) ? (object)DBNull.Value : info.RemoteEP;
                     cmd.Parameters.AddWithValue("$online", info.Online ? 1 : 0);
+                    cmd.Parameters.Add("$os", SqliteType.Text).Value = Text(info.OnlineSince);
                     cmd.Parameters.Add("$lr", SqliteType.Text).Value = Text(info.LastRegister);
                     cmd.Parameters.Add("$lk", SqliteType.Text).Value = Text(info.LastKeepalive);
                     cmd.Parameters.Add("$lm", SqliteType.Text).Value = Text(info.LastMessage);
@@ -415,6 +459,41 @@ ORDER BY device_id, name, channel_id;";
                 }
             }
             return list;
+        }
+
+        /// <summary>
+        /// 按通道编码反查所属设备编码（持久化表；查不到时按 GB28181 编码规则把 131 段换成 132 推算）。
+        /// 供 SIP 侧在目录缓存为空（例如服务刚重启、还没查过目录）时兜底解析通道归属。
+        /// </summary>
+        internal static string ResolveDeviceOfChannel(string channelId)
+        {
+            if (string.IsNullOrWhiteSpace(channelId)) { return null; }
+            try
+            {
+                using (SqliteConnection conn = GbDatabase.Open())
+                using (SqliteCommand cmd = conn.CreateCommand())
+                {
+                    cmd.CommandText = "SELECT device_id FROM gb_channel WHERE channel_id = $c LIMIT 1;";
+                    cmd.Parameters.AddWithValue("$c", channelId.Trim());
+                    object value = cmd.ExecuteScalar();
+                    if (value != null && value != DBNull.Value)
+                    {
+                        string deviceId = Convert.ToString(value);
+                        if (!string.IsNullOrEmpty(deviceId)) { return deviceId; }
+                    }
+                }
+            }
+            catch
+            {
+                // 读库失败时退回编码规则推算
+            }
+
+            string id = channelId.Trim();
+            if (id.Length == 20 && id.Substring(10, 3) == "131")
+            {
+                return id.Substring(0, 10) + "132" + id.Substring(13);
+            }
+            return null;
         }
 
         /// <summary>通道总数与最近一次落库时间（控制台刷新目录后用于提示）</summary>

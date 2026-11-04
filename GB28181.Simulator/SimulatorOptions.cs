@@ -27,6 +27,8 @@ namespace GB28181.Simulator
         public bool Enabled { get; set; } = true;
         /// <summary>MPEG-PS 码流文件；留空则只跑信令</summary>
         public string PsFile { get; set; } = "";
+        /// <summary>可选：多个 PS 文件，点播时随机选择并循环切换；留空则用 psFile</summary>
+        public List<string> PsFiles { get; set; } = new List<string>();
         /// <summary>码流文件对应时长（秒），用于推算发送码率</summary>
         public double DurationSeconds { get; set; } = 3;
     }
@@ -65,7 +67,34 @@ namespace GB28181.Simulator
         public string Manufacturer { get; set; } = "SwallowSim";
         public string Model { get; set; } = "SW-SIM-IPC";
         public string Firmware { get; set; } = "2.0.0";
+
+        /// <summary>
+        /// 本设备 XML 报文编码（如 gb18030）。留空则使用全局 encoding；
+        /// 2022 版标准要求支持 GB18030，可用该字段让单台设备按 GB18030 收发。
+        /// </summary>
+        public string Encoding { get; set; } = "";
+
+        /// <summary>
+        /// REGISTER 里声明的 X-GB-Ver 协议版本标识（留空表示不声明，平台按 2016 兼容）。
+        /// 3.0 = GB/T 28181-2022；2.0 = GB/T 28181-2016。
+        /// </summary>
+        public string GbVersion { get; set; } = "";
         public List<ChannelOptions> Channels { get; set; } = new List<ChannelOptions>();
+
+        /// <summary>
+        /// 本设备专用的 MPEG-PS 码流文件（相对路径按程序目录解析）。
+        /// 留空则使用全局 stream.psFile；用于同一进程内区分 H.264 / H.265 测试设备。
+        /// </summary>
+        public string PsFile { get; set; } = "";
+
+        /// <summary>可选：本设备多个 PS 文件，点播时随机选择；优先于 PsFile</summary>
+        public List<string> PsFiles { get; set; } = new List<string>();
+
+        /// <summary>
+        /// 本设备自动上报报警的周期（秒）。0 = 跟随全局 alarm.autoIntervalSeconds；
+        /// 负数 = 本设备不自动上报（仍可手动按键 a 触发）。
+        /// </summary>
+        public int AlarmIntervalSeconds { get; set; }
     }
 
     /// <summary>模拟器完整配置（simulator.json + 命令行覆盖）</summary>

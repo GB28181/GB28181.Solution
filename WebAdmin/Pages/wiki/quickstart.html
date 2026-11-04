@@ -118,7 +118,7 @@
             <g class="dg-neutral">
               <rect x="60" y="288" width="600" height="56" rx="8"/>
               <text class="dg-th" x="80" y="312">④ 平台侧配置接入参数</text>
-              <text class="dg-ts" x="80" y="332">控制台「系统设置 → 平台配置」：LocalID / LocalIP / SIP 端口 / 媒体接收地址</text>
+              <text class="dg-ts" x="80" y="332">控制台「系统管理 → 平台配置」：LocalID / LocalIP / SIP 端口 / 媒体接收地址</text>
             </g>
             <path class="dg-arr" d="M360 346 V360" marker-end="url(#dgArrow)"/>
 
@@ -154,7 +154,7 @@
             <tbody>
               <tr><td>① 选设备</td><td>采购 / 使用者</td><td>拿到设备的 20 位编码与「平台接入」配置页入口，厂商确认支持 GB/T 28181-2016</td><td>第 2 节</td></tr>
               <tr><td>② 部署平台</td><td>运维</td><td>浏览器打开 <code>http://&lt;平台IP&gt;:60501/</code> 能进控制台，右上角接口状态变绿</td><td>第 3 节</td></tr>
-              <tr><td>③ 装流媒体服务器</td><td>运维</td><td>控制台「系统设置 → 流媒体服务器」里探测显示<strong>在线</strong>，并设为「当前使用」</td><td>第 4 节</td></tr>
+              <tr><td>③ 装流媒体服务器</td><td>运维</td><td>控制台「系统管理 → 流媒体服务器」里探测显示<strong>在线</strong>，并设为「当前使用」</td><td>第 4 节</td></tr>
               <tr><td>④ 平台配接入参数</td><td>运维</td><td>平台配置页的 LocalID / LocalIP / 媒体地址填好并保存（需重启服务端）</td><td>第 5 节</td></tr>
               <tr><td>⑤ 配摄像头</td><td>现场 / 集成</td><td>控制台「设备管理 → 查询目录」能列出该设备的通道</td><td>第 6 节</td></tr>
               <tr><td>⑥ 点播出图</td><td>使用者</td><td>实时预览页能看到画面（或播放器里能打开 FLV / WebRTC 地址）</td><td>第 7 节</td></tr>
@@ -283,7 +283,7 @@
           <ol>
             <li><strong>装流媒体服务器</strong>：建议<strong>与平台同机</strong>起步，网络最简单（省去跨机端口与路由问题）；</li>
             <li><strong>确认收流端口</strong>：ZLMediaKit 默认 RTP 收流端口 <code>9000/udp</code>（可在其 config 里改）；</li>
-            <li><strong>在控制台登记</strong>：系统设置 → 流媒体服务器 → 填 API 地址、Secret、收流地址（媒体 IP + 端口）、播放基址、应用名，保存后点「探测」确认<strong>在线</strong>，再「设为当前使用」。</li>
+            <li><strong>在控制台登记</strong>：系统管理 → 流媒体服务器 → 填 API 地址、Secret、收流地址（媒体 IP + 端口）、播放基址、应用名，保存后点「探测」确认<strong>在线</strong>，再「设为当前使用」。</li>
           </ol>
         </div>
 
@@ -304,7 +304,7 @@
           <h2 class="section-title">第四步：平台侧配置接入参数</h2>
         </div>
         <p class="section-lead">
-          位置：控制台<strong>系统设置 → 平台配置</strong>（也可以直接改服务端 <code>Config/gb28181.xml</code>）。
+          位置：控制台<strong>系统管理 → 平台配置</strong>（也可以直接改服务端 <code>Config/gb28181.xml</code>）。
           这一页决定「平台用什么身份、在哪个地址端口上被设备注册」。
         </p>
 
@@ -747,9 +747,9 @@
             </p>
           </div>
           <div class="card">
-            <h3 class="card-title">接口接入说明</h3>
+            <h3 class="card-title">接口文档</h3>
             <p class="card-text">
-              要把视频接进自己的系统时看这份：调用约定、40 个接口清单。<a href="api.html">打开接口接入说明</a>
+              要把视频接进自己的系统时看这份：两套接口的调用约定、完整清单与一键连通性测试。<a href="api-doc.html">打开接口文档</a>
             </p>
           </div>
           <div class="card">
@@ -777,7 +777,7 @@
 <footer class="footer">
   <div class="footer-inner">
     <span>GB28181 视频监控平台 · 新手上手指南</span>
-    <span>v2.0.0（2026-10-17）　·　配套：<a href="manual.html">使用手册</a>　·　<a href="api.html">接口接入说明</a>　·　<a href="index.html">系统说明</a></span>
+    <span>v2.0.0（2026-10-17）　·　配套：<a href="manual.html">使用手册</a>　·　<a href="api-doc.html">接口文档</a>　·　<a href="index.html">系统说明</a></span>
     <span>开源地址：<a href="https://gitee.com/GB28181/GB28181.Solution" target="_blank" rel="noopener">gitee.com/GB28181/GB28181.Solution</a></span>
   </div>
 </footer>

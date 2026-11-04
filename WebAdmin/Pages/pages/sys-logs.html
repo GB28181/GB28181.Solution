@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8" />
+    <title>操作日志</title>
+    <link rel="stylesheet" href="../assets/css/admin.css" />
+    <style>
+        .pager { display: flex; align-items: center; gap: 8px; justify-content: flex-end; padding: 12px 16px; }
+        .pager .info { font-size: 13px; color: var(--text-secondary); margin-right: 6px; }
+        .ua { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--text-secondary); }
+        .detail-cell { max-width: 360px; word-break: break-all; }
+    </style>
+</head>
+<body>
+
+<div class="toolbar">
+    <div class="form-item">
+        <label>操作类型</label>
+        <select id="actionSel" class="w-160"><option value="">全部</option></select>
+    </div>
+    <div class="form-item">
+        <label>结果</label>
+        <select id="resultSel" class="w-120">
+            <option value="">全部</option>
+            <option value="成功">成功</option>
+            <option value="失败">失败</option>
+        </select>
+    </div>
+    <div class="form-item">
+        <label>起</label>
+        <input type="date" id="startDate" class="w-160" />
+    </div>
+    <div class="form-item">
+        <label>止</label>
+        <input type="date" id="endDate" class="w-160" />
+    </div>
+    <div class="form-item">
+        <label>关键字</label>
+        <input type="text" id="keyword" class="w-220" placeholder="用户 / 操作 / 详情 / IP" />
+    </div>
+    <button class="btn btn-primary" id="btnSearch">查询</button>
+    <button class="btn btn-plain" id="btnReset">重置</button>
+</div>
+
+<div class="alert info">
+    <div>
+        系统操作日志记录控制台的登录 / 登出、账号与角色的增删改等后台操作（含来源 IP 与浏览器），
+        数据保留 180 天。页面轮询、点播等业务接口的调用流水见「设备日志」。
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-head">
+        <div class="card-title">系统操作日志 <span class="sub">最新的在前</span></div>
+        <span class="pill" id="listHint">加载中…</span>
+    </div>
+    <div class="table-wrap">
+        <table class="data">
+            <thead>
+            <tr>
+                <th class="nowrap">时间</th>
+                <th class="nowrap">用户</th>
+                <th class="nowrap">操作</th>
+                <th class="nowrap">结果</th>
+                <th class="nowrap">IP</th>
+                <th>客户端</th>
+                <th>详情</th>
+            </tr>
+            </thead>
+            <tbody id="tbody">
+            <tr><td colspan="7" class="empty">加载中…</td></tr>
+            </tbody>
+        </table>
+    </div>
+    <div class="pager">
+        <span class="info" id="pageInfo">—</span>
+        <select id="pageSize" class="w-120">
+            <option value="20" selected>每页 20 条</option>
+            <option value="50">每页 50 条</option>
+            <option value="100">每页 100 条</option>
+        </select>
+        <button class="btn btn-plain" id="btnPrev">上一页</button>
+        <button class="btn btn-plain" id="btnNext">下一页</button>
+    </div>
+</div>
+
+<script src="../assets/common/js/jquery-1.12.4.js"></script>
+<script src="../config/appsettings.js"></script>
+<script src="../assets/js/api.js"></script>
+<script src="../assets/js/page.js"></script>
+<script>
+    $(function () {
+        var page = 1;
+        var pageSize = 20;
+        var total = 0;
+
+        function query() {
+            return {
+                keyword: $.trim($('#keyword').val()),
+                action: $('#actionSel').val(),
+                result: $('#resultSel').val(),
+                startDate: $('#startDate').val(),
+                endDate: $('#endDate').val(),
+                page: page,
+                pageSize: pageSize
+            };
+        }
+
+        function loadActions() {
+            GB.Api.listSysLogActions().done(function (rep) {
+                var actions = (rep && rep.actions) || [];
+                var html = '<option value="">全部</option>';
+                actions.forEach(function (a) {
+                    html += '<option value="' + GB.esc(a) + '">' + GB.esc(a) + '</option>';
+                });
+                $('#actionSel').html(html);
+            }).fail(function () { /* 下拉失败不影响列表 */ });
+        }
+
+        function renderPager() {
+            var pages = Math.max(1, Math.ceil(total / pageSize));
+            $('#pageInfo').text('第 ' + page + ' / ' + pages + ' 页，共 ' + total + ' 条');
+            $('#btnPrev').prop('disabled', page <= 1);
+            $('#btnNext').prop('disabled', page >= pages);
+        }
+
+        function load() {
+            var q = query();
+            GB.Api.listSysLogs(q).done(function (rep) {
+                var logs = (rep && rep.logs) || [];
+                total = (rep && rep.total) || 0;
+                $('#listHint').text('共 ' + total + ' 条');
+
+                var $tb = $('#tbody');
+                if (!logs.length) {
+                    $tb.html('<tr><td colspan="7" class="empty">没有符合条件的记录</td></tr>');
+                    renderPager();
+                    return;
+                }
+
+                var html = '';
+                logs.forEach(function (r) {
+                    var ok = r.result === '成功';
+                    var resultHtml = ok
+                        ? '<span class="pill on">成功</span>'
+                        : '<span class="pill off">' + GB.esc(r.result || '失败') + '</span>';
+                    var who = r.displayName
+                        ? GB.esc(r.displayName) + '<span class="text-secondary" style="font-size:12px;"> · ' + GB.esc(r.username || '') + '</span>'
+                        : GB.esc(r.username || '—');
+                    html += '<tr>' +
+                        '<td class="mono nowrap">' + GB.esc(r.time || '') + '</td>' +
+                        '<td class="nowrap">' + who + '</td>' +
+                        '<td class="nowrap">' + GB.esc(r.actionName || r.action || '') + '</td>' +
+                        '<td class="nowrap">' + resultHtml + '</td>' +
+                        '<td class="mono nowrap">' + GB.esc(r.ip || '—') + '</td>' +
+                        '<td><div class="ua" title="' + GB.esc(r.userAgent || '') + '">' + GB.esc(r.userAgent || '—') + '</div></td>' +
+                        '<td class="detail-cell">' + GB.esc(r.detail || '') + '</td>' +
+                        '</tr>';
+                });
+                $tb.html(html);
+                renderPager();
+            }).fail(function (xhr) {
+                if (xhr.status === 401) { location.replace('/login.html?redirect=' + encodeURIComponent('/pages/sys-logs.html')); return; }
+                GB.toast('读取操作日志失败：' + GB.Api.errText(xhr));
+            });
+        }
+
+        function search() { page = 1; load(); }
+
+        $('#btnSearch').on('click', search);
+        $('#keyword').on('keydown', function (e) { if (e.keyCode === 13) { search(); } });
+        $('#btnReset').on('click', function () {
+            $('#keyword').val('');
+            $('#actionSel').val('');
+            $('#resultSel').val('');
+            $('#startDate').val('');
+            $('#endDate').val('');
+            search();
+        });
+        $('#pageSize').on('change', function () { pageSize = Number($(this).val()) || 20; search(); });
+        $('#btnPrev').on('click', function () { if (page > 1) { page--; load(); } });
+        $('#btnNext').on('click', function () { page++; load(); });
+
+        loadActions();
+        load();
+    });
+</script>
+</body>
+</html>

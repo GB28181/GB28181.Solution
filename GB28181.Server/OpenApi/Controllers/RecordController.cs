@@ -39,6 +39,12 @@ namespace GB28181.Server.OpenApi.Controllers
                     return RespResult.Faild("缺少 deviceid", ResponseCode.DATA_ERROR);
                 }
 
+                // 设备未注册时直接给出原因，避免调用方等满 10 秒后拿到空结果（不能假回成功）
+                if (_sipServiceDirector.GetTargetMonitorService(req.Deviceid) == null)
+                {
+                    return RespResult.Faild("设备未注册或不可寻址: " + req.Deviceid, ResponseCode.NOT_FOUND);
+                }
+
                 // 时间参数统一解析：既接受日期时间字符串，也接受 Unix 秒
                 DateTime begin, end;
                 try
@@ -79,6 +85,11 @@ namespace GB28181.Server.OpenApi.Controllers
                     {
                         continue;
                     }
+                    // 设备可能忽略查询时间段、返回范围外的当前录像文件，这里按时间段过滤
+                    if (!GbTimeHelper.IsRangeOverlap(item.StartTime, item.EndTime, begin, end))
+                    {
+                        continue;
+                    }
                     items.Add(new
                     {
                         deviceId = item.DeviceID ?? string.Empty,
@@ -98,7 +109,8 @@ namespace GB28181.Server.OpenApi.Controllers
                     sn = recordInfo.SN,
                     deviceId = recordInfo.DeviceID ?? string.Empty,
                     name = recordInfo.Name ?? string.Empty,
-                    sumNum = recordInfo.SumNum,
+                    // 以过滤后的实际条数为准，避免「总数 N、明细 0」的自相矛盾
+                    sumNum = items.Count,
                     recordItems = items
                 });
             }

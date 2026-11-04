@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <RootNamespace>VideoVision</RootNamespace>
+    <Description>GB28181 视频内容识别模块（VideoVision）：YOLO 检测、ByteTrack 跟踪、虚拟线/ROI 计数、AI 大模型识别</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Logger4Net\Logger4Net.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.31.1" />
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+    <!-- OpenCvSharp 4.10：runtime.win 供本机开发，runtime.linux-x64 供服务器部署（runtime.linux 最新仅到 4.10） -->
+    <PackageReference Include="OpenCvSharp4" Version="4.10.0.20240616" />
+    <PackageReference Include="OpenCvSharp4.runtime.win" Version="4.10.0.20240717" />
+    <PackageReference Include="OpenCvSharp4.runtime.linux-x64" Version="4.10.0.20240717" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="Models\yolov8n.onnx" Condition="Exists('Models\yolov8n.onnx')">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+  </ItemGroup>
+
+</Project>

@@ -584,7 +584,11 @@ namespace GB28181.Servers
             return null;
         }
 
-        /// <summary>遍历目录缓存，返回包含指定通道（DeviceID）的父设备编码；找不到返回 null。</summary>
+        /// <summary>
+        /// 通道编码 → 父设备编码。
+        /// 先遍历目录缓存（SIP 上报）；缓存未命中（典型：服务重启后还没查过目录）时，
+        /// 用服务端注入的持久化解析器兜底，避免按通道编码点播/控制报「设备未注册」。
+        /// </summary>
         private string ResolveChannelParent(string channelId)
         {
             foreach (string deviceId in _sipCoreMessageService.NodeMonitorService.Keys)
@@ -603,7 +607,29 @@ namespace GB28181.Servers
                     }
                 }
             }
+
+            Func<string, string> resolver = _channelDeviceResolver;
+            if (resolver != null)
+            {
+                try
+                {
+                    string parent = resolver(channelId);
+                    if (!string.IsNullOrEmpty(parent)) { return parent; }
+                }
+                catch (Exception ex)
+                {
+                    logger.Warn("ResolveChannelParent 兜底解析失败: " + ex.Message);
+                }
+            }
             return null;
+        }
+
+        /// <summary>通道 → 设备 的持久化兜底解析器（由服务端在启动时注入；可为 null）</summary>
+        private Func<string, string> _channelDeviceResolver;
+
+        public void SetChannelDeviceResolver(Func<string, string> resolver)
+        {
+            _channelDeviceResolver = resolver;
         }
         /// <summary>
         /// Real Video Request

@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8" />
+    <title>用户管理</title>
+    <link rel="stylesheet" href="../assets/css/admin.css" />
+</head>
+<body>
+
+<div class="toolbar">
+    <div class="form-item">
+        <label>关键字</label>
+        <input type="text" id="keyword" class="w-220" placeholder="用户名 / 显示名" />
+    </div>
+    <button class="btn btn-primary" id="btnSearch">查询</button>
+    <div class="grow"></div>
+    <button class="btn btn-primary" id="btnNew">新增用户</button>
+    <button class="btn btn-plain" id="btnRefresh">刷新</button>
+</div>
+
+<div class="stat-row">
+    <div class="stat">
+        <div class="label">用户总数</div>
+        <div class="value" id="statTotal">0</div>
+    </div>
+    <div class="stat">
+        <div class="label">已启用</div>
+        <div class="value ok" id="statEnabled">0</div>
+    </div>
+    <div class="stat">
+        <div class="label">已停用</div>
+        <div class="value bad" id="statDisabled">0</div>
+    </div>
+</div>
+
+<div class="alert info">
+    <div>
+        控制台账号用于登录本后台。超级管理员 <code>admin</code> 为内置账号，不可删除、不可停用；
+        密码采用 PBKDF2 加盐哈希存储，忘记密码可由管理员在此重置。
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-head">
+        <div class="card-title">用户列表</div>
+        <span class="pill" id="listHint">加载中…</span>
+    </div>
+    <div class="table-wrap">
+        <table class="data">
+            <thead>
+            <tr>
+                <th class="nowrap">用户名</th>
+                <th class="nowrap">显示名</th>
+                <th class="nowrap">角色</th>
+                <th class="nowrap">状态</th>
+                <th class="nowrap">最近登录</th>
+                <th class="nowrap">操作</th>
+            </tr>
+            </thead>
+            <tbody id="tbody">
+            <tr><td colspan="6" class="empty">加载中…</td></tr>
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<!-- 新增 / 编辑用户 -->
+<div class="modal-mask" id="userModal">
+    <div class="modal-card">
+        <div class="modal-head" id="modalTitle">新增用户</div>
+        <div class="modal-body">
+            <div class="field">
+                <label>用户名</label>
+                <input type="text" id="fUsername" placeholder="登录用户名，创建后不可修改" autocomplete="off" />
+            </div>
+            <div class="field">
+                <label>密码</label>
+                <input type="password" id="fPassword" placeholder="至少 6 位；编辑时留空表示不修改" autocomplete="new-password" />
+            </div>
+            <div class="field">
+                <label>显示名</label>
+                <input type="text" id="fDisplayName" placeholder="用于界面显示，如：运维小明" autocomplete="off" />
+            </div>
+            <div class="field">
+                <label>角色</label>
+                <select id="fRole"></select>
+                <div class="hint">角色决定可访问的菜单与账号管理权限，可在「角色管理」中维护。</div>
+            </div>
+            <div class="field field-inline">
+                <input type="checkbox" id="fEnabled" checked />
+                <label for="fEnabled" style="margin:0;">启用该账号</label>
+            </div>
+        </div>
+        <div class="modal-foot">
+            <button type="button" class="btn btn-plain" id="btnCancel">取消</button>
+            <button type="button" class="btn btn-primary" id="btnSave">保存</button>
+        </div>
+    </div>
+</div>
+
+<script src="../assets/common/js/jquery-1.12.4.js"></script>
+<script src="../config/appsettings.js"></script>
+<script src="../assets/js/api.js"></script>
+<script src="../assets/js/page.js"></script>
+<script>
+    $(function () {
+        var users = [];
+        var roles = [];
+        var editingId = 0;
+
+        function fillRoles(selected) {
+            var html = '';
+            roles.forEach(function (r) {
+                html += '<option value="' + GB.esc(r.code) + '">' + GB.esc(r.name)
+                    + (r.enabled ? '' : '（已停用）') + '</option>';
+            });
+            $('#fRole').html(html);
+            if (selected) { $('#fRole').val(selected); }
+        }
+
+        function loadRoles(cb) {
+            GB.Api.listRoles().done(function (rep) {
+                roles = (rep && rep.roles) || [];
+                fillRoles();
+                if (cb) { cb(); }
+            }).fail(function (xhr) { GB.toast('加载角色失败：' + GB.Api.errText(xhr)); });
+        }
+
+        function render() {
+            var enabled = 0;
+            users.forEach(function (u) { if (u.enabled) { enabled++; } });
+
+            $('#statTotal').text(users.length);
+            $('#statEnabled').text(enabled);
+            $('#statDisabled').text(users.length - enabled);
+            $('#listHint').text('共 ' + users.length + ' 个账号');
+
+            var $tb = $('#tbody');
+            if (!users.length) {
+                $tb.html('<tr><td colspan="6" class="empty">暂无账号</td></tr>');
+                return;
+            }
+
+            var html = '';
+            users.forEach(function (u) {
+                var status = u.enabled
+                    ? '<span class="pill on">启用</span>'
+                    : '<span class="pill off">停用</span>';
+                html += '<tr>' +
+                    '<td class="mono nowrap">' + GB.esc(u.username) + '</td>' +
+                    '<td>' + GB.esc(u.displayName || '') + '</td>' +
+                    '<td class="nowrap">' + GB.esc(u.roleName || u.roleCode || '—') + '</td>' +
+                    '<td class="nowrap">' + status + '</td>' +
+                    '<td class="mono nowrap">' + GB.esc(u.lastLoginAt || '—') + '</td>' +
+                    '<td class="actions nowrap">' +
+                    '<button class="btn btn-plain" data-edit="' + u.id + '">编辑</button>' +
+                    '<button class="btn btn-plain" data-del="' + u.id + '">删除</button>' +
+                    '</td></tr>';
+            });
+            $tb.html(html);
+        }
+
+        function load() {
+            GB.Api.listUsers($.trim($('#keyword').val())).done(function (rep) {
+                users = (rep && rep.users) || [];
+                render();
+            }).fail(function (xhr) {
+                if (xhr.status === 403) {
+                    $('#tbody').html('<tr><td colspan="6" class="empty">没有账号管理权限，请联系超级管理员</td></tr>');
+                    return;
+                }
+                GB.toast('加载用户失败：' + GB.Api.errText(xhr));
+            });
+        }
+
+        function openModal(user) {
+            editingId = user ? user.id : 0;
+            $('#modalTitle').text(user ? '编辑用户' : '新增用户');
+            $('#fUsername').val(user ? user.username : '').prop('disabled', !!user);
+            $('#fPassword').val('').attr('placeholder', user ? '留空表示不修改密码' : '至少 6 位');
+            $('#fDisplayName').val(user ? user.displayName : '');
+            $('#fEnabled').prop('checked', user ? user.enabled : true);
+            $('#fEnabled').prop('disabled', !!user && user.username === 'admin');
+            fillRoles(user ? user.roleCode : '');
+            $('#userModal').addClass('show');
+            if (!user) { $('#fUsername').focus(); } else { $('#fPassword').focus(); }
+        }
+
+        function closeModal() { $('#userModal').removeClass('show'); }
+
+        $('#btnNew').on('click', function () { openModal(null); });
+        $('#btnCancel').on('click', closeModal);
+        $('#userModal').on('click', function (e) { if (e.target === this) { closeModal(); } });
+
+        $('#btnSave').on('click', function () {
+            var username = $.trim($('#fUsername').val());
+            var password = $('#fPassword').val();
+            var displayName = $.trim($('#fDisplayName').val());
+            var roleCode = $('#fRole').val();
+            var enabled = $('#fEnabled').is(':checked');
+
+            if (!editingId && !username) { GB.toast('请输入用户名'); return; }
+            if (!editingId && (!password || password.length < 6)) { GB.toast('密码至少 6 位'); return; }
+            if (editingId && password && password.length < 6) { GB.toast('密码至少 6 位'); return; }
+            if (!roleCode) { GB.toast('请选择角色'); return; }
+
+            var $btn = $(this).prop('disabled', true).text('保存中…');
+            var body = {
+                username: username,
+                password: password,
+                displayName: displayName,
+                roleCode: roleCode,
+                enabled: enabled
+            };
+            var req = editingId ? GB.Api.updateUser(editingId, body) : GB.Api.createUser(body);
+            req.done(function (rep) {
+                if (!rep || rep.success !== true) {
+                    GB.toast((rep && rep.message) || '保存失败');
+                    return;
+                }
+                closeModal();
+                load();
+                GB.toast(editingId ? '已保存' : '已创建');
+            }).fail(function (xhr) {
+                GB.toast('保存失败：' + GB.Api.errText(xhr));
+            }).always(function () {
+                $btn.prop('disabled', false).text('保存');
+            });
+        });
+
+        $('#tbody').on('click', 'button[data-edit]', function () {
+            var id = Number($(this).data('edit'));
+            for (var i = 0; i < users.length; i++) {
+                if (users[i].id === id) { openModal(users[i]); return; }
+            }
+        });
+
+        $('#tbody').on('click', 'button[data-del]', function () {
+            var id = Number($(this).data('del'));
+            var target = null;
+            for (var i = 0; i < users.length; i++) {
+                if (users[i].id === id) { target = users[i]; break; }
+            }
+            if (!target) { return; }
+            if (!confirm('确认删除用户「' + target.username + '」？删除后该账号将无法登录。')) { return; }
+            GB.Api.deleteUser(id).done(function (rep) {
+                if (!rep || rep.success !== true) { GB.toast((rep && rep.message) || '删除失败'); return; }
+                load();
+                GB.toast('已删除');
+            }).fail(function (xhr) { GB.toast('删除失败：' + GB.Api.errText(xhr)); });
+        });
+
+        $('#btnSearch').on('click', load);
+        $('#btnRefresh').on('click', function () { $('#keyword').val(''); load(); });
+        $('#keyword').on('keydown', function (e) { if (e.keyCode === 13) { load(); } });
+
+        loadRoles(function () { load(); });
+    });
+</script>
+</body>
+</html>

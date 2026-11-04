@@ -33,6 +33,7 @@
         <div class="sidebar-actions">
             <a href="javascript:;" class="sidebar-btn" id="btnApi"><span class="icon">⚙</span>接口设置</a>
             <a href="javascript:;" class="sidebar-btn" id="btnReload"><span class="icon">⟳</span>重新加载</a>
+            <a href="javascript:;" class="sidebar-btn" id="btnLogout"><span class="icon">⏻</span>退出登录</a>
         </div>
         <div class="sidebar-footer" id="sideFooter">&copy; 2026</div>
     </aside>
@@ -88,14 +89,16 @@
                 { name: '平台概览', icon: '📊', url: '/pages/overview.html' },
                 { name: '设备管理', icon: '📟', url: '/pages/device.html' },
                 { name: '视频广场', icon: '🎥', url: '/pages/video-square.html' },
-                { name: '设备日志', icon: '📜', url: '/pages/device-log.html' },
-                { name: '操作日志', icon: '📨', url: '/pages/comm.html' }
+                { name: '设备日志', icon: '📜', url: '/pages/device-log.html' }
             ]
         },
         {
-            name: '系统设置', icon: '⚙', open: false, children: [
+            name: '系统管理', icon: '⚙', open: false, children: [
                 { name: '平台配置', icon: '🧩', url: '/pages/platform.html' },
-                { name: '流媒体服务器', icon: '🖥', url: '/pages/media.html' }
+                { name: '流媒体服务器', icon: '🖥', url: '/pages/media.html' },
+                { name: '用户管理', icon: '👤', url: '/pages/user-manage.html' },
+                { name: '角色管理', icon: '🛡', url: '/pages/role-manage.html' },
+                { name: '操作日志', icon: '📨', url: '/pages/sys-logs.html' }
             ]
         },
         {
@@ -103,7 +106,6 @@
                 { name: '新手上手指南', icon: '🚀', url: '/wiki/quickstart.html' },
                 { name: '系统说明', icon: '📘', url: '/wiki/index.html' },
                 { name: '使用手册', icon: '📗', url: '/wiki/manual.html' },
-                { name: '接口接入说明', icon: '🔌', url: '/wiki/api.html' },
                 { name: '接口文档', icon: '🧪', url: '/wiki/api-doc.html' }
             ]
         }
@@ -168,13 +170,33 @@
         }
     }
 
+    /* ==================== 菜单权限过滤 ==================== */
+    /* CURRENT_PERMS 为当前账号可访问的菜单路径；null 表示还没拿到（不过滤，避免首屏空白） */
+    var CURRENT_PERMS = null;
+
+    function visibleMenus() {
+        if (!CURRENT_PERMS) { return MENUS; }
+        return MENUS.map(function (top) {
+            if (!top.children) { return top; }
+            /* 只过滤业务页面（/pages/*）：帮助文档等公共页面不受角色权限限制 */
+            var children = top.children.filter(function (child) {
+                var url = child.url.split('?')[0];
+                if (url.indexOf('/pages/') !== 0) { return true; }
+                return CURRENT_PERMS.indexOf(url) >= 0;
+            });
+            return { name: top.name, icon: top.icon, open: top.open, children: children };
+        }).filter(function (top) {
+            return !top.children || top.children.length > 0;
+        });
+    }
+
     /* ==================== 渲染菜单 ==================== */
     function renderMenu() {
         var $nav = $('#sidebarNav');
         MENU_MAP = {};
         firstUrl = firstTitle = firstPath = null;
 
-        MENUS.forEach(function (top) {
+        visibleMenus().forEach(function (top) {
             var children = top.children || [];
             if (children.length) {
                 var $group = $('<div class="nav-group' + (top.open ? ' open' : '') + '">');
@@ -247,6 +269,42 @@
         } else { location.reload(); }
     }
 
+    /* ==================== 当前登录用户 ==================== */
+    function gotoLogin() {
+        location.replace('/login.html?redirect=' + encodeURIComponent('/main.html'));
+    }
+
+    function loadCurrentUser(done) {
+        $.ajax({ url: '/admin/api/auth/me', type: 'GET', dataType: 'json' })
+            .done(function (rep) {
+                if (!rep || rep.success !== true || !rep.user) { gotoLogin(); return; }
+                applyCurrentUser(rep);
+                done();
+            })
+            .fail(function (xhr) {
+                if (xhr.status === 401) { gotoLogin(); return; }
+                /* 接口异常时仍渲染菜单，避免整页空白 */
+                done();
+            });
+    }
+
+    function applyCurrentUser(rep) {
+        var u = rep.user || {};
+        var name = u.displayName || u.username || '';
+        var perms = rep.permissions || [];
+        CURRENT_PERMS = perms;
+
+        $('#userName').text(name || '未命名用户');
+        $('#userAvatar').text(name ? name.charAt(0) : '?');
+        var roleText = u.roleName || u.roleCode || '';
+        $('.user-profile .user-role').text(rep.isAdmin ? (roleText + ' · 全部权限') : roleText);
+    }
+
+    function logout() {
+        $.ajax({ url: '/admin/api/auth/logout', type: 'POST', contentType: 'application/json; charset=utf-8', data: '{}' })
+            .always(function () { location.replace('/login.html'); });
+    }
+
     /* ==================== 初始化 ==================== */
     $(function () {
         var site = cfg.siteName || '视频监控平台';
@@ -256,7 +314,7 @@
         $('#sideFooter').html('&copy; ' + new Date().getFullYear() + ' ' + (cfg.copyright || '')
             + (cfg.version ? ' · v' + cfg.version : ''));
 
-        renderMenu();
+        loadCurrentUser(function () { renderMenu(); });
 
         $(window).on('hashchange', applyHash);
 
@@ -282,6 +340,9 @@
         $('#apiOk').on('click', function () { saveApi($.trim($('#apiPrefix').val())); });
         $('#apiModal').on('click', function (e) { if (e.target === this) { closeApiModal(); } });
         $('#btnReload').on('click', reloadFrame);
+        $('#btnLogout').on('click', function () {
+            if (confirm('确认退出登录？')) { logout(); }
+        });
 
         $(document).on('keydown', function (e) {
             if (e.keyCode === 27) { closeApiModal(); }

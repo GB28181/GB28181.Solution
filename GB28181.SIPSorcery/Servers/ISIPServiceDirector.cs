@@ -28,6 +28,13 @@ namespace GB28181.Servers
         Queue<NotifyCatalog.Item> NotifyCatalogItem { get; }
         ISIPMonitorCore GetTargetMonitorService(string gbid);
 
+        /// <summary>
+        /// 通道编码 → 所属设备编码 的兜底解析器。
+        /// 目录缓存（SIP 上报）在服务重启后是空的，此时按通道编码点播/控制会解析不到设备；
+        /// 服务端启动时把「从持久化数据查通道归属」的实现注入进来，缓存未命中时用它兜底。
+        /// </summary>
+        void SetChannelDeviceResolver(Func<string, string> resolver);
+
         // ---- 设备异步上报结果缓存（AppCache：滑动过期自动清理，无需外部移除）----
 
         /// <summary>目录查询响应缓存读取（key=设备编码）</summary>

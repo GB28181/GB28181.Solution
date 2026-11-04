@@ -81,7 +81,7 @@ VALUES($t, $d, $c, $a, $m, $s, $ok, $l, $src, $dtl);";
                 {
                     using (SqliteCommand del = conn.CreateCommand())
                     {
-                        del.CommandText = "DELETE FROM gb_operation_log WHERE time < datetime('now', ?1);";
+                        del.CommandText = "DELETE FROM gb_operation_log WHERE time < datetime('now', 'localtime', ?1);";
                         del.Parameters.AddWithValue("?1", "-" + RetentionDays + " days");
                         del.ExecuteNonQuery();
                     }

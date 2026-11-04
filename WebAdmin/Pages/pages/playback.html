@@ -217,11 +217,22 @@
 
             GB.Api.recordQuery({ deviceid: id, beginTime: begin, endTime: end, type: 'all' })
                 .done(function (reply) {
+                    // success=false 表示设备没响应检索（未注册/超时），不能当成「没有录像」
+                    var ok = GB.Api.field(reply, ['success', 'Success'], true);
+                    var msg = GB.Api.field(reply, ['message', 'Message'], '');
+                    if (ok === false) {
+                        rows = [];
+                        render();
+                        var reason = msg || '设备未响应录像检索';
+                        GB.log('#logBox', '检索失败：' + reason, 'err');
+                        GB.toast('检索失败：' + reason);
+                        return;
+                    }
                     var parsed = GB.Api.recordItems(reply);
                     rows = parsed.items || [];
                     GB.log('#logBox', '检索到 ' + rows.length + ' 条录像', 'ok');
                     render();
-                    if (!rows.length) { GB.toast('该时间段没有录像（也可能设备未响应检索）'); }
+                    if (!rows.length) { GB.toast('所选时间段没有录像'); }
                 })
                 .fail(function (xhr) {
                     rows = [];

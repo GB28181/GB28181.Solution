@@ -358,7 +358,7 @@ namespace StreamingKit.Wave.Wave {
                 // Get all available output devices and their info.                
                 int devicesCount = WavMethods.waveInGetNumDevs();
                 for (int i = 0; i < devicesCount; i++) {
-                    WAVEOUTCAPS pwoc = new WAVEOUTCAPS();
+                    WAVEINCAPS pwoc = new WAVEINCAPS();
                     if (WavMethods.waveInGetDevCaps((uint)i, ref pwoc, Marshal.SizeOf(pwoc)) == MMSYSERR.NOERROR) {
                         retVal.Add(new WavInDevice(i, pwoc.szPname, pwoc.wChannels));
                     }

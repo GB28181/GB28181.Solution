@@ -14,7 +14,7 @@ package GrpcPlatformConfig;
 //
 // 注意：SIP 通道在服务端启动时绑定 UDP 端口，保存后必须重启服务端才会生效，
 // 因此写接口会返回 restart_required 与备份文件路径。
-// 服务说明：PlatformConfig —— 平台接入配置服务。供控制台「系统设置 → 平台配置」读写服务端
+// 服务说明：PlatformConfig —— 平台接入配置服务。供控制台「系统管理 → 平台配置」读写服务端
 // Config/gb28181.xml（平台自身 SIP 接入身份与地址），由 GrpcHttpApi 转码为 REST。
 service PlatformConfig {
 

@@ -1,0 +1,761 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8" />
+    <title>视频内容识别</title>
+    <link rel="stylesheet" href="../assets/css/admin.css" />
+    <style>
+        .detail-top { margin-bottom: 12px; }
+        .tabbar { display: flex; gap: 8px; margin-bottom: 12px; border-bottom: 1px solid var(--border); }
+        .tab {
+            padding: 8px 18px; cursor: pointer; border: none; background: transparent;
+            color: var(--text-secondary); font-size: 14px; font-weight: 600;
+            border-bottom: 2px solid transparent; border-radius: 4px 4px 0 0;
+        }
+        .tab.active { color: var(--brand, #2563eb); border-bottom-color: var(--brand, #2563eb); }
+
+        .vision-split { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(300px, 1fr); gap: 12px; align-items: start; }
+        @media (max-width: 900px) { .vision-split { grid-template-columns: 1fr; } }
+
+        .canvas-wrap { position: relative; background: #111; border-radius: 6px; overflow: hidden; }
+        .canvas-wrap canvas { width: 100%; display: block; }
+        .canvas-wrap .placeholder {
+            position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+            color: #888; font-size: 14px; text-align: center; line-height: 1.8;
+        }
+        .controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 10px; }
+        .controls label { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; cursor: pointer; }
+
+        .metrics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 12px; }
+        .metric {
+            background: var(--bg-2, #f1f5f9); border-radius: 6px; padding: 10px 8px; text-align: center;
+        }
+        .metric b { display: block; font-size: 22px; color: var(--brand, #2563eb); }
+        .metric span { font-size: 12px; color: var(--text-secondary); }
+
+        .llm-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px 14px; padding: 10px; background: var(--bg-2, #f1f5f9); border-radius: 6px; margin-bottom: 12px; }
+        .llm-form .form-item { margin: 0; }
+
+        .llm-results { display: flex; flex-direction: column; gap: 10px; max-height: 480px; overflow: auto; }
+        .llm-item {
+            border: 1px solid var(--border); border-radius: 6px; padding: 10px 12px;
+            display: grid; grid-template-columns: 120px minmax(0, 1fr) auto; gap: 10px; align-items: start;
+        }
+        .llm-item .thumb { width: 120px; height: 72px; object-fit: cover; border-radius: 4px; background: #222; }
+        .llm-item .meta { font-size: 12px; color: var(--text-secondary); margin-bottom: 4px; }
+        .llm-item .content { font-size: 13px; white-space: pre-wrap; word-break: break-all; }
+        .llm-item .badge { font-size: 11px; padding: 2px 8px; border-radius: 10px; }
+        .badge-ok { background: #d1fae5; color: #065f46; }
+        .badge-err { background: #fde2e2; color: #b91c1c; }
+    </style>
+</head>
+<body>
+
+<div class="toolbar detail-top">
+    <button class="btn btn-plain" id="btnBack">← 返回设备详情</button>
+    <div class="form-item">
+        <label>设备编码</label>
+        <input type="text" id="deviceId" class="w-220" readonly />
+    </div>
+    <div class="form-item">
+        <label>通道</label>
+        <select id="channelSel" class="w-260"><option value="">查询目录后选择</option></select>
+    </div>
+    <div class="grow"></div>
+    <span class="pill" id="taskPill">未运行</span>
+</div>
+
+<div class="tabbar">
+    <button class="tab active" data-tab="opencv">OpenCV 检测</button>
+    <button class="tab" data-tab="llm">AI 大模型识别</button>
+</div>
+
+<!-- ===================== OpenCV 检测 ===================== -->
+<div id="tab-opencv" class="tab-panel">
+    <div class="vision-split">
+        <div class="card">
+            <div class="card-head">
+                <div class="card-title">实时画面 <span class="sub" id="liveSub">开始识别后显示检测画面</span></div>
+                <span class="pill" id="livePill">未开始</span>
+            </div>
+            <div class="card-body">
+                <div class="controls">
+                    <label><input type="checkbox" id="chkLine" /> 虚拟线（进/出统计）</label>
+                    <label><input type="checkbox" id="chkRegion" /> 划定区域（滞留/拥挤）</label>
+                    <button class="btn btn-plain" id="btnClearZone">清除所画</button>
+                    <div class="grow"></div>
+                    <button class="btn btn-primary" id="btnStart">开始识别</button>
+                    <button class="btn btn-danger" id="btnStop" disabled>停止</button>
+                </div>
+                <div class="canvas-wrap" id="canvasWrap">
+                    <canvas id="cv" width="640" height="360"></canvas>
+                    <div class="placeholder" id="cvPlaceholder">尚未开始识别<br/>勾选「虚拟线 / 划定区域」后可在画面上点击绘制</div>
+                </div>
+            </div>
+        </div>
+        <div class="card">
+            <div class="card-head"><div class="card-title">实时指标</div></div>
+            <div class="card-body">
+                <div class="metrics">
+                    <div class="metric"><b id="mCount">0</b><span>当前人数</span></div>
+                    <div class="metric"><b id="mEnter">0</b><span>进入</span></div>
+                    <div class="metric"><b id="mLeave">0</b><span>离开</span></div>
+                    <div class="metric"><b id="mRegion">0</b><span>滞留</span></div>
+                    <div class="metric"><b id="mCrowd">0.0</b><span>拥挤度</span></div>
+                    <div class="metric"><b id="mFps">0</b><span>FPS</span></div>
+                </div>
+                <div class="form-item">
+                    <label>置信度</label>
+                    <input type="number" id="inpConf" min="0.1" max="0.95" step="0.05" value="0.5" class="w-120" />
+                    <label style="margin-left:14px;">检测间隔</label>
+                    <select id="selSample" class="w-120">
+                        <option value="1">每帧</option>
+                        <option value="2" selected>每2帧</option>
+                        <option value="3">每3帧</option>
+                        <option value="5">每5帧</option>
+                    </select>
+                </div>
+                <p class="text-secondary" style="font-size:12px;margin-top:8px;">
+                    虚拟线方向 A→B，其左侧为「正向侧」，目标从正向侧穿到另一侧记「进入」，反向记「离开」。
+                    区域与线均可不画；都不画时只统计全画面人数。
+                </p>
+            </div>
+        </div>
+    </div>
+
+    <div class="card" style="margin-top:12px;">
+        <div class="card-head">
+            <div class="card-title">检测目标</div>
+            <span class="pill" id="targetPill">0 个</span>
+        </div>
+        <div class="card-body">
+            <table class="table">
+                <thead>
+                    <tr><th>#</th><th>类别</th><th>置信度</th><th>X</th><th>Y</th><th>宽</th><th>高</th></tr>
+                </thead>
+                <tbody id="targetBody"><tr><td colspan="7" class="empty">尚未开始识别</td></tr></tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<!-- ===================== AI 大模型识别 ===================== -->
+<div id="tab-llm" class="tab-panel" style="display:none;">
+    <div class="card">
+        <div class="card-head">
+            <div class="card-title">模型配置</div>
+            <button class="btn btn-plain" id="btnLlmNew">新增配置</button>
+        </div>
+        <div class="card-body">
+            <div class="llm-form" id="llmForm" style="display:none;">
+                <div class="form-item"><label>名称</label><input id="llmName" class="w-160" placeholder="如：通义千问 VL" /></div>
+                <div class="form-item"><label>API 地址</label><input id="llmBase" style="min-width:240px;" placeholder="https://dashscope.aliyuncs.com/compatible-mode/v1" /></div>
+                <div class="form-item"><label>API Key</label><input id="llmKey" style="min-width:200px;" placeholder="sk-...（本地 Ollama 可留空）" /></div>
+                <div class="form-item"><label>模型名</label><input id="llmModel" class="w-200" placeholder="qwen-vl-max / glm-4v / llava" /></div>
+                <div class="form-item" style="grid-column:1/-1;"><label>系统提示词</label><input id="llmPrompt" style="min-width:300px;" /></div>
+                <div class="form-item"><label>超时(秒)</label><input id="llmTimeout" type="number" value="60" class="w-100" /></div>
+                <div class="form-item"><label>启用</label><input id="llmEnabled" type="checkbox" checked /></div>
+                <div class="form-item" style="align-self:end;">
+                    <button class="btn btn-primary" id="btnLlmSave">保存</button>
+                    <button class="btn btn-plain" id="btnLlmCancel">取消</button>
+                </div>
+            </div>
+            <table class="table">
+                <thead>
+                    <tr><th>名称</th><th>模型</th><th>API 地址</th><th>状态</th><th>操作</th></tr>
+                </thead>
+                <tbody id="llmBody"><tr><td colspan="5" class="empty">暂无配置，点「新增配置」添加（支持 OpenAI 兼容协议）</td></tr></tbody>
+            </table>
+        </div>
+    </div>
+
+    <div class="card" style="margin-top:12px;">
+        <div class="card-head"><div class="card-title">识别操作</div></div>
+        <div class="card-body">
+            <div class="form-item">
+                <label>选择模型</label>
+                <select id="llmSel" class="w-260"><option value="">请先添加并启用配置</option></select>
+                <button class="btn btn-primary" id="btnLlmRun">识别当前画面</button>
+                <label style="margin-left:14px;">定时</label>
+                <select id="llmInterval" class="w-100">
+                    <option value="0">关闭</option><option value="5">5秒</option>
+                    <option value="10">10秒</option><option value="30">30秒</option>
+                </select>
+            </div>
+            <p class="text-secondary" style="font-size:12px;margin-top:8px;">
+                识别前自动抓取当前画面帧（识别任务未运行时临时点播抓帧后释放）。
+            </p>
+        </div>
+    </div>
+
+    <div class="card" style="margin-top:12px;">
+        <div class="card-head">
+            <div class="card-title">识别结果</div>
+            <span class="pill" id="llmResultPill">0 条</span>
+        </div>
+        <div class="card-body">
+            <div id="llmResults" class="llm-results"><div class="empty">暂无识别结果</div></div>
+        </div>
+    </div>
+</div>
+
+<script src="../assets/common/js/jquery-1.12.4.js"></script>
+<script src="../config/appsettings.js"></script>
+<script src="../assets/js/api.js"></script>
+<script src="../assets/js/page.js"></script>
+<script>
+$(function () {
+    var cfg = window.APP_CONFIG || {};
+    var deviceId = GB.qs('deviceid') || cfg.defaultDeviceId || '';
+    var wantedChannel = GB.qs('channel') || '';
+    var running = false;          // 识别任务是否在跑
+    var snapTimer = null;         // 快照刷新定时器
+    var statusTimer = null;       // 状态轮询定时器
+    var llmTimer = null;          // LLM 定时识别
+    var llmConfigs = [];          // 大模型配置列表
+    var zone = null;              // 已画的 虚拟线/区域（归一化 0~1）
+    var drawMode = '';            // 'line' | 'region' | ''
+    var linePts = [];             // 正在画的线点（最多2）
+    var regionPts = [];           // 正在画的区域点
+
+    $('#deviceId').val(deviceId);
+
+    /* ---------------- 响应解析 ---------------- */
+    function data(rep) {
+        return rep && rep.respCode === '200' ? rep.data : null;
+    }
+    function fail(rep, tag) {
+        var msg = (rep && rep.respMsg) || '请求失败';
+        if (tag) { msg = tag + '：' + msg; }
+        GB.toast(msg);
+        return null;
+    }
+
+    /* ---------------- 顶部 ---------------- */
+    $('#btnBack').on('click', function () { GB.nav('/pages/device-detail.html?deviceid=' + encodeURIComponent(deviceId)); });
+    $('#channelSel').on('change', function () { deviceId = $.trim($(this).val()) || deviceId; });
+
+    /* ---------------- Tab 切换 ---------------- */
+    $('.tab').on('click', function () {
+        $('.tab').removeClass('active');
+        $(this).addClass('active');
+        $('.tab-panel').hide();
+        var name = $(this).data('tab');
+        $('#tab-' + name).show();
+        if (name === 'llm') {
+            loadLlmConfigs();
+        } else {
+            // 切离大模型 Tab：停止定时识别，避免后台继续调用外部 API
+            if (llmTimer) { clearInterval(llmTimer); llmTimer = null; }
+            $('#llmInterval').val('0');
+        }
+    });
+
+    /* ---------------- 目录加载 ---------------- */
+    /** 数据库通道（gb_channel）→ 目录行，字段名对齐 catalogItems 的 DeviceID/Name */
+    function dbChannelRows(reply) {
+        var list = GB.Api.field(reply, ['channels', 'Channels'], []) || [];
+        return list.map(function (c) {
+            return {
+                DeviceID: GB.Api.field(c, ['channelId', 'ChannelId'], ''),
+                DeviceId: GB.Api.field(c, ['deviceId', 'DeviceId'], ''),
+                Name: GB.Api.field(c, ['name', 'Name'], '')
+            };
+        });
+    }
+
+    function renderChannels(rows) {
+        if (!rows.length) { return false; }
+        var opts = '';
+        rows.forEach(function (it) {
+            var id = GB.Api.field(it, ['deviceID', 'DeviceID'], '');
+            var name = GB.Api.field(it, ['name', 'Name'], '');
+            if (!id) { return; }
+            opts += '<option value="' + GB.esc(id) + '">' + GB.esc(id + (name ? ' - ' + name : '')) + '</option>';
+        });
+        if (!opts) { return false; }
+        $('#channelSel').html(opts);
+        // 优先按 URL 里的 channel 选中，其次按传入的 deviceid 本身（可能直接是通道编码）
+        var def = wantedChannel;
+        if (!def || !$('#channelSel option[value="' + def + '"]').length) { def = deviceId; }
+        if (def && $('#channelSel option[value="' + def + '"]').length) { $('#channelSel').val(def); }
+        deviceId = $.trim($('#channelSel').val()) || deviceId;
+        return true;
+    }
+
+    /** 优先取平台已落库的通道（不发 SIP），数据库没有时再实时查一次目录 */
+    function loadCatalog() {
+        if (!deviceId) { return; }
+        GB.Api.getChannels(deviceId).done(function (rep) {
+            if (renderChannels(dbChannelRows(rep))) { return; }
+            // deviceid 也可能给的是通道编码：取全部通道后按「所属设备」或通道自身匹配
+            GB.Api.getChannels('').done(function (allRep) {
+                var all = dbChannelRows(allRep);
+                var parent = deviceId;
+                all.forEach(function (r) { if (r.DeviceID === deviceId && r.DeviceId) { parent = r.DeviceId; } });
+                var rows = all.filter(function (r) { return r.DeviceId === parent || r.DeviceID === parent; });
+                if (renderChannels(rows)) { return; }
+                queryCatalogFromDevice();
+            }).fail(function () { queryCatalogFromDevice(); });
+        }).fail(function () { queryCatalogFromDevice(); });
+    }
+
+    function queryCatalogFromDevice() {
+        if (!deviceId) { return; }
+        GB.Api.catalogQuery(deviceId).done(function (rep) {
+            if (renderChannels(GB.Api.catalogItems(rep))) { return; }
+            GB.toast('该设备暂无可用通道');
+        }).fail(function (xhr) { GB.fail(xhr, '通道加载失败'); });
+    }
+    if (deviceId) { loadCatalog(); }
+
+    /* ---------------- Canvas 画 虚拟线 / 区域 ---------------- */
+    var cv = document.getElementById('cv');
+    var ctx = cv.getContext('2d');
+
+    function drawCanvas(baseImg) {
+        ctx.clearRect(0, 0, cv.width, cv.height);
+        if (baseImg) {
+            ctx.drawImage(baseImg, 0, 0, cv.width, cv.height);
+        } else {
+            ctx.fillStyle = '#111';
+            ctx.fillRect(0, 0, cv.width, cv.height);
+        }
+        // 已保存的线/区域
+        if (zone) {
+            if (zone.enableLine && zone.lineStart && zone.lineEnd) {
+                drawLine(zone.lineStart, zone.lineEnd, '#ffc800', 3, true);
+            }
+            if (zone.enableRegion && zone.region && zone.region.length >= 3) {
+                drawRegion(zone.region, 'rgba(120,60,20,0.25)', 'rgba(60,140,240,1)');
+            }
+        }
+        // 正在画的点
+        if (drawMode === 'line' && linePts.length === 1) {
+            dot(linePts[0], '#ffc800');
+        }
+        if (drawMode === 'region' && regionPts.length) {
+            drawRegion(regionPts, 'rgba(120,60,20,0.25)', 'rgba(60,140,240,1)');
+        }
+        if (drawMode === 'region' && regionPts.length > 1) {
+            var last = regionPts[regionPts.length - 1];
+            ctx.fillStyle = '#f0f0f0';
+            ctx.beginPath();
+            ctx.arc(last.x * cv.width, last.y * cv.height, 5, 0, Math.PI * 2);
+            ctx.fill();
+        }
+    }
+
+    function dot(p, color) {
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.arc(p.x * cv.width, p.y * cv.height, 5, 0, Math.PI * 2);
+        ctx.fill();
+    }
+    function drawLine(a, b, color, width, labels) {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = width;
+        ctx.beginPath();
+        ctx.moveTo(a.x * cv.width, a.y * cv.height);
+        ctx.lineTo(b.x * cv.width, b.y * cv.height);
+        ctx.stroke();
+        if (labels) {
+            ctx.fillStyle = color;
+            ctx.font = 'bold 16px sans-serif';
+            ctx.fillText('A', a.x * cv.width - 8, a.y * cv.height - 8);
+            ctx.fillText('B', b.x * cv.width - 8, b.y * cv.height - 8);
+        }
+    }
+    function drawRegion(pts, fill, stroke) {
+        ctx.beginPath();
+        ctx.moveTo(pts[0].x * cv.width, pts[0].y * cv.height);
+        for (var i = 1; i < pts.length; i++) {
+            ctx.lineTo(pts[i].x * cv.width, pts[i].y * cv.height);
+        }
+        ctx.closePath();
+        ctx.fillStyle = fill;
+        ctx.fill();
+        ctx.strokeStyle = stroke;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+    }
+
+    $('#cv').on('click', function (e) {
+        if (drawMode === '') { return; }
+        var rect = cv.getBoundingClientRect();
+        var nx = (e.clientX - rect.left) / rect.width;
+        var ny = (e.clientY - rect.top) / rect.height;
+        nx = Math.max(0, Math.min(1, nx));
+        ny = Math.max(0, Math.min(1, ny));
+
+        if (drawMode === 'line') {
+            linePts.push({ x: nx, y: ny });
+            if (linePts.length === 2) {
+                if (!zone) { zone = {}; }
+                zone.enableLine = true;
+                zone.lineStart = linePts[0];
+                zone.lineEnd = linePts[1];
+                linePts = [];
+                drawMode = '';
+                GB.toast('虚拟线已设置');
+                loadSnapshotForCanvas();
+            } else {
+                loadSnapshotForCanvas();
+            }
+        } else if (drawMode === 'region') {
+            regionPts.push({ x: nx, y: ny });
+            if (regionPts.length >= 3) {
+                // 回到起点附近闭合
+                var first = regionPts[0];
+                if (Math.abs(nx - first.x) < 0.05 && Math.abs(ny - first.y) < 0.05) {
+                    regionPts.pop();
+                }
+                if (regionPts.length >= 3) {
+                    if (!zone) { zone = {}; }
+                    zone.enableRegion = true;
+                    zone.region = regionPts.slice();
+                    regionPts = [];
+                    drawMode = '';
+                    GB.toast('区域已设置');
+                }
+            }
+            loadSnapshotForCanvas();
+        }
+    });
+
+    $('#chkLine').on('change', function () {
+        if ($(this).is(':checked')) {
+            drawMode = 'line';
+            GB.toast('在画面上点两次，设置虚拟线 A→B');
+        } else {
+            if (zone) { zone.enableLine = false; }
+            drawMode = '';
+            loadSnapshotForCanvas();
+        }
+    });
+    $('#chkRegion').on('change', function () {
+        if ($(this).is(':checked')) {
+            drawMode = 'region';
+            GB.toast('在画面上依次点击围成区域，最后点击起点附近闭合');
+        } else {
+            if (zone) { zone.enableRegion = false; }
+            drawMode = '';
+            loadSnapshotForCanvas();
+        }
+    });
+    $('#btnClearZone').on('click', function () {
+        zone = null; linePts = []; regionPts = []; drawMode = '';
+        $('#chkLine').prop('checked', false);
+        $('#chkRegion').prop('checked', false);
+        loadSnapshotForCanvas();
+        GB.toast('已清除');
+    });
+
+    function loadSnapshotForCanvas() {
+        if (!running) { drawCanvas(null); return; }
+        var img = new Image();
+        img.crossOrigin = 'anonymous';
+        img.onload = function () { drawCanvas(img); };
+        img.onerror = function () { /* 快照暂不可用（任务刚停/断流），保留当前画布 */ };
+        img.src = GB.Api.visionSnapshotUrl(deviceId) + '&t=' + Date.now();
+    }
+
+    /* ---------------- 开始 / 停止 识别 ---------------- */
+    function buildZone() {
+        if (!zone) { return null; }
+        var z = { enableLine: !!zone.enableLine, enableRegion: !!zone.enableRegion };
+        if (z.enableLine && zone.lineStart && zone.lineEnd) {
+            z.lineStart = zone.lineStart;
+            z.lineEnd = zone.lineEnd;
+        }
+        if (z.enableRegion && zone.region && zone.region.length >= 3) {
+            z.region = zone.region;
+        }
+        if (!z.enableLine && !z.enableRegion) { return null; }
+        return z;
+    }
+
+    $('#btnStart').on('click', function () {
+        if (running) { return; }
+        var gbid = $.trim($('#channelSel').val()) || deviceId;
+        if (!gbid) { GB.toast('请先选择通道'); return; }
+        var $btn = $(this).prop('disabled', true).text('启动中…');
+        GB.Api.visionStart({
+            deviceId: gbid,
+            confidence: parseFloat($('#inpConf').val()) || 0.5,
+            sampleEvery: parseInt($('#selSample').val(), 10) || 2,
+            zone: buildZone()
+        }).done(function (rep) {
+            var d = data(rep);
+            if (!d) { fail(rep, '启动识别失败'); $btn.prop('disabled', false).text('开始识别'); return; }
+            deviceId = gbid;
+            running = true;
+            setTaskState('running', '运行中');
+            $('#btnStart').prop('disabled', true).text('开始识别');
+            $('#btnStop').prop('disabled', false);
+            $('#cvPlaceholder').hide();
+            startPolling();
+            GB.toast('识别已启动');
+        }).fail(function (xhr) {
+            GB.fail(xhr, '启动识别失败');
+            $btn.prop('disabled', false).text('开始识别');
+        });
+    });
+
+    $('#btnStop').on('click', function () {
+        GB.Api.visionStop(deviceId).done(function (rep) {
+            if (!data(rep)) { fail(rep, '停止失败'); return; }
+            stopPolling();
+            running = false;
+            setTaskState('stopped', '已停止');
+            $('#btnStart').prop('disabled', false);
+            $('#btnStop').prop('disabled', true);
+            $('#cvPlaceholder').show();
+            GB.toast('识别已停止');
+        }).fail(function (xhr) { GB.fail(xhr, '停止失败'); });
+    });
+
+    function setTaskState(cls, text) {
+        var $p = $('#taskPill').removeClass('on off brand').text(text);
+        if (cls === 'running') { $p.addClass('on'); }
+        if (cls === 'stopped') { $p.addClass('off'); }
+    }
+
+    function startPolling() {
+        stopPolling();
+        statusTimer = setInterval(pollStatus, 2000);
+        snapTimer = setInterval(loadSnapshotForCanvas, 500);
+        pollStatus();
+        loadSnapshotForCanvas();
+    }
+    function stopPolling() {
+        if (statusTimer) { clearInterval(statusTimer); statusTimer = null; }
+        if (snapTimer) { clearInterval(snapTimer); snapTimer = null; }
+    }
+
+    function pollStatus() {
+        GB.Api.visionStatus(deviceId).done(function (rep) {
+            var d = data(rep);
+            if (!d) {
+                // 任务已不存在：页面自己停了
+                if (running) {
+                    running = false;
+                    setTaskState('stopped', '已停止');
+                    $('#btnStart').prop('disabled', false);
+                    $('#btnStop').prop('disabled', true);
+                    $('#cvPlaceholder').show();
+                    stopPolling();
+                }
+                return;
+            }
+            if (d.status === 'error') {
+                // 任务异常结束（断流重连耗尽等）：停止轮询并提示
+                running = false;
+                setTaskState('stopped', '已结束');
+                $('#btnStart').prop('disabled', false);
+                $('#btnStop').prop('disabled', true);
+                $('#cvPlaceholder').show();
+                stopPolling();
+                $('#livePill').text('异常').removeClass('on off').addClass('off');
+                $('#liveSub').text(d.error || '识别任务异常结束');
+                GB.toast('识别任务已结束：' + (d.error || '未知原因'));
+                return;
+            }
+            var m = d.metrics || {};
+            $('#mCount').text(m.currentCount || 0);
+            $('#mEnter').text(m.enterCount || 0);
+            $('#mLeave').text(m.leaveCount || 0);
+            $('#mRegion').text(m.regionCount || 0);
+            var crowd = (m.crowdLevel === undefined || m.crowdLevel === null || isNaN(m.crowdLevel)) ? 0 : m.crowdLevel;
+            $('#mCrowd').text(Number(crowd).toFixed(2));
+            $('#mFps').text(Math.round(m.fps || 0));
+            $('#livePill').text('运行中').removeClass('on off').addClass('on');
+
+            var targets = d.targets || [];
+            $('#targetPill').text(targets.length + ' 个');
+            if (!targets.length) {
+                $('#targetBody').html('<tr><td colspan="7" class="empty">当前画面未检测到目标</td></tr>');
+            } else {
+                var html = '';
+                targets.forEach(function (b, i) {
+                    html += '<tr><td>' + (i + 1) + '</td><td>' + GB.esc(b.className || '') +
+                        '</td><td>' + (b.confidence || 0).toFixed(2) +
+                        '</td><td>' + Math.round(b.x) + '</td><td>' + Math.round(b.y) +
+                        '</td><td>' + Math.round(b.width) + '</td><td>' + Math.round(b.height) + '</td></tr>';
+                });
+                $('#targetBody').html(html);
+            }
+        }).fail(function () { /* 轮询失败忽略 */ });
+    }
+
+    /* ---------------- AI 大模型识别 ---------------- */
+    function loadLlmConfigs() {
+        GB.Api.visionLlmConfigs().done(function (rep) {
+            llmConfigs = data(rep) || [];
+            renderLlmConfigs();
+            renderLlmSel();
+            loadLlmResults();
+        }).fail(function (xhr) { GB.fail(xhr, '加载模型配置失败'); });
+    }
+
+    function renderLlmConfigs() {
+        var $body = $('#llmBody');
+        if (!llmConfigs.length) {
+            $body.html('<tr><td colspan="5" class="empty">暂无配置，点「新增配置」添加（支持 OpenAI 兼容协议）</td></tr>');
+            return;
+        }
+        var html = '';
+        llmConfigs.forEach(function (c) {
+            html += '<tr>' +
+                '<td>' + GB.esc(c.name || c.model) + '</td>' +
+                '<td class="mono">' + GB.esc(c.model) + '</td>' +
+                '<td class="mono">' + GB.esc(c.baseUrl) + '</td>' +
+                '<td><span class="pill ' + (c.enabled ? 'on' : 'off') + '">' + (c.enabled ? '启用' : '停用') + '</span></td>' +
+                '<td class="actions">' +
+                '<button class="btn btn-plain" data-edit="' + GB.esc(c.id) + '">编辑</button>' +
+                '<button class="btn btn-plain" data-del="' + GB.esc(c.id) + '">删除</button>' +
+                '</td></tr>';
+        });
+        $body.html(html);
+    }
+
+    $('#llmBody').on('click', 'button[data-edit]', function () { fillLlmForm($(this).data('edit')); });
+    $('#llmBody').on('click', 'button[data-del]', function () {
+        var id = $(this).data('del');
+        if (!confirm('确认删除该模型配置？')) { return; }
+        GB.Api.visionLlmConfigDelete(id).done(function (rep) {
+            if (!data(rep)) { fail(rep, '删除失败'); return; }
+            loadLlmConfigs();
+        }).fail(function (xhr) { GB.fail(xhr, '删除失败'); });
+    });
+
+    function fillLlmForm(id) {
+        var c = null;
+        for (var i = 0; i < llmConfigs.length; i++) {
+            if (llmConfigs[i].id === id) { c = llmConfigs[i]; break; }
+        }
+        if (!c) { return; }
+        $('#llmForm').data('id', c.id).show();
+        $('#llmName').val(c.name || '');
+        $('#llmBase').val(c.baseUrl || '');
+        $('#llmKey').val(c.apiKey || '');
+        $('#llmModel').val(c.model || '');
+        $('#llmPrompt').val(c.systemPrompt || '');
+        $('#llmTimeout').val(c.timeoutSec || 60);
+        $('#llmEnabled').prop('checked', c.enabled !== false);
+        $('#btnLlmSave').text('保存');
+    }
+
+    $('#btnLlmNew').on('click', function () {
+        $('#llmForm').data('id', '').show();
+        $('#llmName,#llmBase,#llmKey,#llmModel,#llmPrompt').val('');
+        $('#llmTimeout').val(60);
+        $('#llmEnabled').prop('checked', true);
+        $('#btnLlmSave').text('保存');
+    });
+    $('#btnLlmCancel').on('click', function () { $('#llmForm').hide(); });
+
+    $('#btnLlmSave').on('click', function () {
+        var id = $('#llmForm').data('id') || '';
+        var cfg = {
+            id: id,
+            name: $.trim($('#llmName').val()),
+            baseUrl: $.trim($('#llmBase').val()),
+            apiKey: $.trim($('#llmKey').val()),
+            model: $.trim($('#llmModel').val()),
+            systemPrompt: $.trim($('#llmPrompt').val()),
+            timeoutSec: parseInt($('#llmTimeout').val(), 10) || 60,
+            enabled: $('#llmEnabled').is(':checked')
+        };
+        if (!cfg.name || !cfg.baseUrl || !cfg.model) { GB.toast('名称、API 地址、模型名必填'); return; }
+        GB.Api.visionLlmConfigSave(cfg).done(function (rep) {
+            if (!data(rep)) { fail(rep, '保存失败'); return; }
+            $('#llmForm').hide();
+            loadLlmConfigs();
+            GB.toast('已保存');
+        }).fail(function (xhr) { GB.fail(xhr, '保存失败'); });
+    });
+
+    function renderLlmSel() {
+        var enabled = llmConfigs.filter(function (c) { return c.enabled !== false; });
+        var $sel = $('#llmSel');
+        if (!enabled.length) {
+            $sel.html('<option value="">请先添加并启用配置</option>');
+            return;
+        }
+        var html = '';
+        enabled.forEach(function (c) {
+            html += '<option value="' + GB.esc(c.id) + '">' + GB.esc(c.name || c.model) + '（' + GB.esc(c.model) + '）</option>';
+        });
+        $sel.html(html);
+    }
+
+    $('#btnLlmRun').on('click', function () { llmRunOnce(); });
+
+    function llmRunOnce() {
+        var configId = $('#llmSel').val();
+        if (!configId) { GB.toast('请先选择模型'); return; }
+        var gbid = $.trim($('#channelSel').val()) || deviceId;
+        var $btn = $('#btnLlmRun').prop('disabled', true).text('识别中…');
+        GB.Api.visionLlmRun({ deviceId: gbid, configId: configId }).done(function (rep) {
+            var d = data(rep);
+            if (!d) { fail(rep, '识别失败'); return; }
+            GB.toast(d.success ? '识别完成' : '识别失败：' + (d.error || ''));
+            loadLlmResults();
+        }).fail(function (xhr) {
+            GB.fail(xhr, '识别失败');
+        }).always(function () {
+            $btn.prop('disabled', false).text('识别当前画面');
+        });
+    }
+
+    $('#llmInterval').on('change', function () {
+        if (llmTimer) { clearInterval(llmTimer); llmTimer = null; }
+        var sec = parseInt($(this).val(), 10) || 0;
+        if (sec > 0) {
+            llmTimer = setInterval(function () { llmRunOnce(); }, sec * 1000);
+            GB.toast('已开启定时识别：每 ' + sec + ' 秒一次');
+        }
+    });
+
+    function loadLlmResults() {
+        GB.Api.visionLlmResults(deviceId).done(function (rep) {
+            var list = data(rep) || [];
+            $('#llmResultPill').text(list.length + ' 条');
+            var $box = $('#llmResults');
+            if (!list.length) {
+                $box.html('<div class="empty">暂无识别结果</div>');
+                return;
+            }
+            var html = '';
+            list.forEach(function (r, i) {
+                var time = '';
+                if (r.timestampMs) {
+                    var d = new Date(r.timestampMs);
+                    time = d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' +
+                           ('0' + d.getDate()).slice(-2) + ' ' + ('0' + d.getHours()).slice(-2) + ':' +
+                           ('0' + d.getMinutes()).slice(-2) + ':' + ('0' + d.getSeconds()).slice(-2);
+                }
+                html += '<div class="llm-item">' +
+                    '<img class="thumb" src="' + GB.Api.visionLlmSnapshotUrl(deviceId, i) + '&t=' + Date.now() + '" onerror="this.style.visibility=\'hidden\'" />' +
+                    '<div>' +
+                    '<div class="meta">' + time + ' · ' + GB.esc(r.configName || r.model) +
+                    ' · 耗时 ' + (r.costMs || 0) + 'ms</div>' +
+                    '<div class="content">' + GB.esc(r.success ? (r.content || '(无内容)') : ('失败：' + r.error)) + '</div>' +
+                    '</div>' +
+                    '<span class="badge ' + (r.success ? 'badge-ok' : 'badge-err') + '">' + (r.success ? '成功' : '失败') + '</span>' +
+                    '</div>';
+            });
+            $box.html(html);
+        }).fail(function () { /* 忽略 */ });
+    }
+
+    /* ---------------- 页面离开时停止定时器 ---------------- */
+    $(window).on('beforeunload', function () {
+        stopPolling();
+        if (llmTimer) { clearInterval(llmTimer); }
+    });
+});
+</script>
+</body>
+</html>

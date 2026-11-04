@@ -56,7 +56,7 @@ namespace StreamingKit.Wave.Wave.Native
         /// <param name="cbwoc">Size, in bytes, of the WAVEOUTCAPS structure.</param>
         /// <returns>Returns value of MMSYSERR.</returns>
         [DllImport("winmm.dll")]
-        public static extern uint waveInGetDevCaps(uint hwo,ref WAVEOUTCAPS pwoc,int cbwoc);
+        public static extern uint waveInGetDevCaps(uint hwo, ref WAVEINCAPS pwoc, int cbwoc);
 
         /// <summary>
         /// Get the waveInGetNumDevs function returns the number of waveform-audio input devices present in the system.

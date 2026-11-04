@@ -55,6 +55,8 @@ namespace GB28181.Simulator
         private long _keepaliveCount;
         private long _requestCount;
         private long _inviteCount;
+        /// <summary>点播码流轮换游标：每次点播取下一个文件，保证多个示例视频交替出现</summary>
+        private int _fileCursor;
 
         public SimulatedDevice(SimulatorOptions options, DeviceOptions device, Encoding encoding)
         {
@@ -62,6 +64,20 @@ namespace GB28181.Simulator
             _device = device;
             _encoding = encoding;
             _tag = device.DeviceId;
+
+            // 单台设备可覆盖报文编码（2022 设备可用 GB18030）
+            if (!string.IsNullOrWhiteSpace(device.Encoding))
+            {
+                try
+                {
+                    _encoding = Encoding.GetEncoding(device.Encoding.Trim());
+                }
+                catch (Exception ex)
+                {
+                    Log.Warn(device.DeviceId, "设备编码 " + device.Encoding + " 不可用，沿用全局 "
+                                              + encoding.WebName + "：" + ex.Message);
+                }
+            }
 
             if (!uint.TryParse(device.Ssrc, out _ssrc))
             {
@@ -79,6 +95,12 @@ namespace GB28181.Simulator
 
         public string DeviceId => _device.DeviceId;
 
+        /// <summary>本设备自动上报报警的周期：负数=关闭，0=跟随全局，正数=本设备周期。</summary>
+        private int AlarmIntervalSeconds =>
+            _device.AlarmIntervalSeconds < 0 ? 0
+                : _device.AlarmIntervalSeconds > 0 ? _device.AlarmIntervalSeconds
+                : _options.Alarm.AutoIntervalSeconds;
+
         public void Start()
         {
             _running = true;
@@ -95,7 +117,7 @@ namespace GB28181.Simulator
             _keepaliveThread = new Thread(KeepaliveLoop) { IsBackground = true, Name = "ka-" + _tag };
             _keepaliveThread.Start();
 
-            if (_options.Alarm.AutoIntervalSeconds > 0)
+            if (AlarmIntervalSeconds > 0)
             {
                 _alarmThread = new Thread(AlarmLoop) { IsBackground = true, Name = "alarm-" + _tag };
                 _alarmThread.Start();
@@ -676,6 +698,13 @@ namespace GB28181.Simulator
             lines.Add("Max-Forwards: 70");
             lines.Add("User-Agent: " + Banner());
 
+            // GB/T 28181 附录 I：设备在 REGISTER 里声明协议版本，3.0 对应 2022 版
+            if (string.Equals(method, "REGISTER", StringComparison.OrdinalIgnoreCase)
+                && !string.IsNullOrWhiteSpace(_device.GbVersion))
+            {
+                lines.Add("X-GB-Ver: " + _device.GbVersion.Trim());
+            }
+
             if (!string.IsNullOrEmpty(contentType))
             {
                 lines.Add("Content-Type: " + contentType);
@@ -794,17 +823,37 @@ namespace GB28181.Simulator
                 return;
             }
 
-            var psFile = _options.Stream.PsFile;
-            if (string.IsNullOrWhiteSpace(psFile))
+            // 码流文件优先级：设备多文件 > 设备单文件 > 全局多文件 > 全局单文件
+            var candidates = new List<string>();
+            if (_device.PsFiles != null && _device.PsFiles.Count > 0)
             {
-                Log.Warn(_tag, "未配置 PS 码流文件（stream.psFile / --stream-file），本次只跑信令，不出画面");
-                return;
+                candidates.AddRange(_device.PsFiles);
+            }
+            else if (!string.IsNullOrWhiteSpace(_device.PsFile))
+            {
+                candidates.Add(_device.PsFile);
+            }
+            else if (_options.Stream.PsFiles != null && _options.Stream.PsFiles.Count > 0)
+            {
+                candidates.AddRange(_options.Stream.PsFiles);
+            }
+            else if (!string.IsNullOrWhiteSpace(_options.Stream.PsFile))
+            {
+                candidates.Add(_options.Stream.PsFile);
             }
 
-            var path = Path.IsPathRooted(psFile) ? psFile : Path.Combine(AppContext.BaseDirectory, psFile);
-            if (!File.Exists(path))
+            var paths = new List<string>();
+            foreach (string file in candidates)
             {
-                Log.Warn(_tag, "PS 码流文件不存在：" + path + "，本次只跑信令");
+                if (string.IsNullOrWhiteSpace(file)) { continue; }
+                string full = Path.IsPathRooted(file) ? file : Path.Combine(AppContext.BaseDirectory, file);
+                if (File.Exists(full)) { paths.Add(full); }
+                else { Log.Warn(_tag, "PS 码流文件不存在：" + full); }
+            }
+
+            if (paths.Count == 0)
+            {
+                Log.Warn(_tag, "没有可用的 PS 码流文件，本次只跑信令，不出画面");
                 return;
             }
 
@@ -819,12 +868,17 @@ namespace GB28181.Simulator
 
             try
             {
-                var streamer = new RtpPsStreamer(path, new IPEndPoint(IPAddress.Parse(ip), port),
+                // 每次点播按顺序轮换到下一个文件；同一会话内固定播放该文件，避免中途切换导致解码器花屏/冻结
+                int index = paths.Count > 1 ? _fileCursor++ % paths.Count : 0;
+                string selectedPath = paths[index];
+                var streamer = new RtpPsStreamer(selectedPath, new IPEndPoint(IPAddress.Parse(ip), port),
                     _ssrc, (byte)_options.Media.RtpPayloadType, _options.Stream.DurationSeconds);
                 streamer.Start();
                 _streamer = streamer;
-                Log.Info(_tag, ">>> 开始发流：目标 " + ip + ":" + port + "，PS " + streamer.FileBytes
-                               + " 字节，SSRC=" + _ssrc + "，载荷=" + _options.Media.RtpPayloadType);
+                Log.Info(_tag, ">>> 开始发流：目标 " + ip + ":" + port + "，PS 文件 " + paths.Count
+                               + " 个（本次轮换：" + Path.GetFileName(selectedPath) + "），"
+                               + streamer.FileBytes + " 字节，SSRC=" + _ssrc
+                               + "，载荷=" + _options.Media.RtpPayloadType);
             }
             catch (Exception ex)
             {
@@ -930,7 +984,7 @@ namespace GB28181.Simulator
             int eventType = 1;
             while (_running)
             {
-                SleepInterruptible(_options.Alarm.AutoIntervalSeconds);
+                SleepInterruptible(AlarmIntervalSeconds);
                 if (!_running)
                 {
                     return;

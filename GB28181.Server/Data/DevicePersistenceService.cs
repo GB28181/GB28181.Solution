@@ -171,8 +171,9 @@ namespace GB28181.Server.Data
             List<PersistedDevice> devices = DeviceRepository.LoadDevices();
             foreach (PersistedDevice d in devices)
             {
+                DateTime.TryParse(d.OnlineSince, out DateTime onlineSince);
                 DeviceCommRegistry.Restore(d.DeviceId, d.RemoteEp, d.LastRegister, d.LastKeepalive, d.LastMessage,
-                    d.ReportedVersion, d.EffectiveVersion, d.EffectiveVersionSource);
+                    d.ReportedVersion, d.EffectiveVersion, d.EffectiveVersionSource, onlineSince);
             }
             if (devices.Count > 0)
             {

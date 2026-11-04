@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>登录 - 视频监控平台</title>
+    <style>
+        :root {
+            --primary: #2563eb;
+            --primary-hover: #1d4ed8;
+            --border: #e2e8f0;
+            --text: #1e293b;
+            --text-secondary: #64748b;
+            --danger: #dc2626;
+        }
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Microsoft YaHei", "微软雅黑", Arial, sans-serif;
+            font-size: 14px;
+            color: var(--text);
+            background: radial-gradient(circle at 20% 20%, #1e3a8a 0%, #0f172a 45%, #020617 100%);
+            padding: 24px;
+        }
+        .login-wrap { width: 100%; max-width: 400px; }
+        .login-card {
+            background: #fff;
+            border-radius: 14px;
+            padding: 34px 32px 28px;
+            box-shadow: 0 24px 60px rgba(2, 6, 23, .45);
+        }
+        .brand { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
+        .brand-icon {
+            width: 40px; height: 40px; border-radius: 10px;
+            background: linear-gradient(135deg, #3b82f6, #1d4ed8);
+            display: flex; align-items: center; justify-content: center;
+            font-size: 20px;
+        }
+        .brand-name { font-size: 18px; font-weight: 700; letter-spacing: .5px; }
+        .brand-sub { font-size: 12px; color: var(--text-secondary); margin-bottom: 22px; }
+        .field { margin-bottom: 16px; }
+        .field label { display: block; font-size: 13px; color: var(--text-secondary); margin-bottom: 6px; }
+        .field input {
+            width: 100%; height: 40px; padding: 0 12px;
+            border: 1px solid var(--border); border-radius: 8px;
+            font-size: 14px; color: var(--text); outline: none;
+            transition: border-color .15s, box-shadow .15s;
+        }
+        .field input:focus { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(37, 99, 235, .15); }
+        .row { display: flex; align-items: center; justify-content: space-between; margin-bottom: 18px; }
+        .row label { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-secondary); cursor: pointer; }
+        .btn-login {
+            width: 100%; height: 42px; border: none; border-radius: 8px;
+            background: var(--primary); color: #fff; font-size: 15px; font-weight: 600;
+            cursor: pointer; transition: background .15s;
+        }
+        .btn-login:hover { background: var(--primary-hover); }
+        .btn-login:disabled { opacity: .65; cursor: not-allowed; }
+        .err {
+            display: none; margin-bottom: 14px; padding: 9px 12px;
+            background: #fef2f2; border: 1px solid #fecaca; border-radius: 8px;
+            color: var(--danger); font-size: 13px;
+        }
+        .err.show { display: block; }
+        .hint { margin-top: 18px; font-size: 12px; color: var(--text-secondary); text-align: center; line-height: 1.8; }
+        .hint code { background: #f1f5f9; padding: 1px 5px; border-radius: 4px; font-size: 12px; }
+        .foot { margin-top: 18px; text-align: center; font-size: 12px; color: rgba(226, 232, 240, .55); }
+    </style>
+</head>
+<body>
+
+<div class="login-wrap">
+    <form class="login-card" id="loginForm" autocomplete="on">
+        <div class="brand">
+            <div class="brand-icon">📹</div>
+            <div class="brand-name">视频监控平台</div>
+        </div>
+        <div class="brand-sub">GB28181 WEB ADMIN CONSOLE</div>
+
+        <div class="err" id="errBox"></div>
+
+        <div class="field">
+            <label for="username">用户名</label>
+            <input type="text" id="username" name="username" placeholder="请输入用户名" autocomplete="username" />
+        </div>
+        <div class="field">
+            <label for="password">密码</label>
+            <input type="password" id="password" name="password" placeholder="请输入密码" autocomplete="current-password" />
+        </div>
+
+        <div class="row">
+            <label><input type="checkbox" id="remember" checked /> 记住用户名</label>
+        </div>
+
+        <button type="submit" class="btn-login" id="btnLogin">登 录</button>
+
+        <div class="hint">
+            默认超级管理员：<code>admin</code> / <code>admin123</code><br />
+            登录成功后请及时在「系统管理 → 用户管理」修改密码
+        </div>
+    </form>
+    <div class="foot">© <span id="year"></span> GB28181.Solution</div>
+</div>
+
+<script src="assets/common/js/jquery-1.12.4.js"></script>
+<script>
+    (function () {
+        document.getElementById('year').textContent = new Date().getFullYear();
+
+        var $form = $('#loginForm');
+        var $btn = $('#btnLogin');
+        var $err = $('#errBox');
+        var $user = $('#username');
+        var $pwd = $('#password');
+        var $remember = $('#remember');
+
+        /* 记住的用户名 */
+        try {
+            var saved = localStorage.getItem('gb_login_user');
+            if (saved) { $user.val(saved); } else { $remember.prop('checked', false); }
+        } catch (e) { }
+
+        function showError(msg) {
+            $err.text(msg).addClass('show');
+        }
+        function clearError() { $err.removeClass('show').text(''); }
+
+        function redirectTarget() {
+            var m = /[?&]redirect=([^&]*)/.exec(location.search);
+            var target = m ? decodeURIComponent(m[1]) : '';
+            /* 只允许站内相对路径，避免被利用做跳转 */
+            if (!target || target.charAt(0) !== '/' || target.charAt(1) === '/') { target = '/main.html'; }
+            return target;
+        }
+
+        $form.on('submit', function (e) {
+            e.preventDefault();
+            var username = $.trim($user.val());
+            var password = $pwd.val();
+            if (!username) { showError('请输入用户名'); $user.focus(); return; }
+            if (!password) { showError('请输入密码'); $pwd.focus(); return; }
+
+            clearError();
+            $btn.prop('disabled', true).text('登录中…');
+
+            $.ajax({
+                url: '/admin/api/auth/login',
+                type: 'POST',
+                contentType: 'application/json; charset=utf-8',
+                dataType: 'json',
+                data: JSON.stringify({ username: username, password: password })
+            }).done(function (rep) {
+                if (!rep || rep.success !== true) {
+                    showError((rep && rep.message) || '登录失败');
+                    $btn.prop('disabled', false).text('登 录');
+                    return;
+                }
+                try {
+                    if ($remember.is(':checked')) { localStorage.setItem('gb_login_user', username); }
+                    else { localStorage.removeItem('gb_login_user'); }
+                } catch (e) { }
+                $btn.text('登录成功，正在进入…');
+                location.replace(redirectTarget());
+            }).fail(function (xhr) {
+                var msg = '登录失败，请稍后重试';
+                try {
+                    var body = JSON.parse(xhr.responseText);
+                    if (body && body.message) { msg = body.message; }
+                } catch (e) { }
+                if (xhr.status === 0) { msg = '无法连接服务端，请稍后重试'; }
+                showError(msg);
+                $btn.prop('disabled', false).text('登 录');
+                $pwd.val('').focus();
+            });
+        });
+
+        $user.on('input', clearError);
+        $pwd.on('input', clearError);
+        if ($user.val()) { $pwd.focus(); } else { $user.focus(); }
+    })();
+</script>
+</body>
+</html>

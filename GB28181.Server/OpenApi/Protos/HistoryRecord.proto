@@ -33,6 +33,11 @@ message RecordFileQueryRequest {
 // The response message.
 message RecordFileQueryReply {
   Instance RecordInfo = 1;
+  // 检索结果标志：false 表示没有拿到设备应答（设备未注册/不可寻址、等待超时等），
+  // 调用方据此区分「这段时间没有录像」与「设备没响应检索」。
+  bool success = 2;
+  // success=false 时的失败原因
+  string message = 3;
 }
 
 message Instance {

@@ -29,7 +29,7 @@
       <span class="chip">.NET 10 / gRPC</span>
       <a class="chip chip--brand" href="quickstart.html">新手上手</a>
       <a class="chip chip--brand" href="manual.html">使用手册</a>
-      <a class="chip chip--brand" href="api.html">接口接入说明</a>
+      <a class="chip chip--brand" href="api-doc.html">接口文档</a>
     </div>
   </div>
 </header>
@@ -171,7 +171,7 @@
             <li><strong>Web 控制台已落地</strong>，由 <code>GB28181.WebAdmin</code>（ASP.NET Core）托管（<code>GB28181.WebAdmin/web/</code>）：平台概览、设备管理、实时预览、录像回放、事件中心，以及本文档站 <code>wiki/</code>；</li>
             <li>为替代 WinTool 的平台侧功能，新增 <strong>29 个 REST 接口</strong>（云台扩展、设备控制、事件与告警、移动位置、录像下载、流媒体服务器管理，以及平台自身接入配置的读写），服务端对外接口合计 <strong>40 个</strong>；</li>
             <li><strong>WinTool 予以保留</strong>，作为本地采集 / 推流客户端（本机摄像头采集推流、本地播放）；平台侧运维全部走 Web；</li>
-            <li>视频流的接收与转出由<strong>流媒体服务器</strong>完成（默认 ZLMediaKit，可在控制台「系统设置 → 流媒体服务器」维护与探测），服务端只做 SIP 信令与状态缓存（见 3.2 与第 8 节）。</li>
+            <li>视频流的接收与转出由<strong>流媒体服务器</strong>完成（默认 ZLMediaKit，可在控制台「系统管理 → 流媒体服务器」维护与探测），服务端只做 SIP 信令与状态缓存（见 3.2 与第 8 节）。</li>
           </ul>
         </div>
       </section>
@@ -446,7 +446,7 @@ WinTool ──► StreamingKit / GB28181.SIPSorcery（Windows 专用）</code></
           <p>
             这两级回退只管<strong>平台自身的 SIP 账号</strong>。文件里各字段的含义、以及设备侧对应怎么填，
             见使用手册 <a href="manual.html#deploy-sip">2.4 设备 / 下级平台接入 SIP 配置</a>；
-            控制台「系统设置 → 平台配置」页可读写该文件（对应新增的 <code>PlatformConfig</code> 服务，
+            控制台「系统管理 → 平台配置」页可读写该文件（对应新增的 <code>PlatformConfig</code> 服务，
             写前自动备份），保存后需重启服务端才生效。
           </p>
         </div>
@@ -996,7 +996,7 @@ Content-Type: application/json
                 <tr><th>事件中心</th><td>DeviceEvent 全部 7 个接口（订阅 + 队列式拉取报警 / 语音广播 / 移动位置 + 语音广播下发）</td><td><span class="pill pill--brand">已完成</span></td></tr>
                 <tr><th>流媒体服务器</th><td>MediaServer 全部 7 个接口（清单 / 当前使用 / 探测 / 保存 / 删除 / 指定当前使用）</td><td><span class="pill pill--brand">已完成</span></td></tr>
                 <tr><th>平台配置</th><td>PlatformConfig 2 个接口（读取 / 保存 <code>Config/gb28181.xml</code>，写前备份，保存后需重启生效）</td><td><span class="pill pill--brand">已完成</span></td></tr>
-                <tr><th>文档站</th><td>无（纯文档：<code>/wiki/quickstart.html</code> 新手上手指南、<code>/wiki/index.html</code> 系统说明、<code>/wiki/manual.html</code> 使用手册、<code>/wiki/api.html</code> 接口接入说明）</td><td><span class="pill pill--brand">已完成</span></td></tr>
+                <tr><th>文档站</th><td>无（纯文档：<code>/wiki/quickstart.html</code> 新手上手指南、<code>/wiki/index.html</code> 系统说明、<code>/wiki/manual.html</code> 使用手册、<code>/wiki/api-doc.html</code> 接口文档（两套接口的调用约定、清单与一键测试））</td><td><span class="pill pill--brand">已完成</span></td></tr>
               </tbody>
             </table>
           </div>
@@ -1041,7 +1041,7 @@ Content-Type: application/json
           <div class="callout callout--warn">
             <div class="callout-title">后续仍需解决</div>
             <ul>
-              <li>流媒体服务器已接入（默认 ZLMediaKit，可在「系统设置 → 流媒体服务器」维护与探测）；仍需确定<strong>录制 / 落盘策略</strong>（触发方式、存储位置、保留时长），并把现场采用的播放协议（WebRTC / FLV / HLS）固定进预览与回放页；</li>
+              <li>流媒体服务器已接入（默认 ZLMediaKit，可在「系统管理 → 流媒体服务器」维护与探测）；仍需确定<strong>录制 / 落盘策略</strong>（触发方式、存储位置、保留时长），并把现场采用的播放协议（WebRTC / FLV / HLS）固定进预览与回放页；</li>
               <li>事件中心目前是手动"拉取一条"，要实时需引入 SSE 或 WebSocket；</li>
               <li>鉴权仍缺失（<code>Authentication=false</code>），对外暴露前必须补；</li>
               <li>位置订阅报文若真机不认，需与设备厂商核对（当前按 GB/T 28181-2016 A.2.4.1 用 <code>&lt;Query&gt;</code>）；</li>

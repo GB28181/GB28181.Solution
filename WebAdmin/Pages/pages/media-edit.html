@@ -13,14 +13,6 @@
     <span class="pill" id="modePill">新增</span>
 </div>
 
-<div class="alert info">
-    <div>
-        本窗口用于<strong>新增 / 编辑</strong>一台流媒体服务器；保存成功后窗口会自动关闭，并让列表页刷新。
-        下方「接入说明」随<strong>类型</strong>联动（官方地址 / 部署方法 / 配置说明 / 播放地址 / 注意事项），
-        点「填入默认示例参数」可整组填入后修改。
-    </div>
-</div>
-
 <div class="card">
     <div class="card-head">
         <div class="card-title">服务器参数</div>
@@ -48,9 +40,6 @@
                 <input type="text" id="fApp" class="w-160" placeholder="zlm: rtp / srs: live" />
             </div>
         </div>
-
-        <!-- 平台说明：随「类型」联动 -->
-        <div class="alert info" id="platInfo" style="margin-bottom:12px;display:block;"></div>
 
         <div class="toolbar" style="margin-bottom:12px;border:none;padding:0;background:transparent;">
             <button class="btn btn-plain" id="btnApplyDefault">填入默认示例参数</button>
@@ -102,6 +91,9 @@
             <button class="btn btn-danger" id="btnDelete" style="margin-left:auto;display:none;">删除该服务器</button>
             <span class="text-secondary" style="font-size:12px;margin-left:8px;" id="urlHint"></span>
         </div>
+
+        <!-- 平台说明：随「类型」联动（放在保存按钮下方） -->
+        <div class="alert info" id="platInfo" style="margin-top:12px;margin-bottom:0;display:block;"></div>
     </div>
 </div>
 

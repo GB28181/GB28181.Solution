@@ -7,6 +7,7 @@ using GB28181.Server.Main;
 using GB28181.Server.Message;
 using GB28181.Server.Settings;
 using GB28181.Server.WebAdmin;
+using GB28181.Server.WebAdmin.Security;
 using GB28181.Servers;
 using GB28181.Servers.SIPMessages;
 using GB28181.Servers.SIPMonitor;
@@ -57,6 +58,8 @@ namespace GB28181.Service
             services.AddHostedService<GB28181.Server.Data.DevicePersistenceService>();
             // 监控后台（WebAdmin）专用接口的服务层；接口挂在 /admin/api，与 /v1 公开接口分开
             services.AddSingleton<GB28181.Server.WebAdmin.WebAdminChannelRefreshService>();
+            // 视频内容识别任务管理（按通道维度单任务，OpenCV 检测 / AI 大模型识别）
+            services.AddSingleton<VideoVision.Pipeline.VisionTaskManager>();
             // 内置流媒体（RTP 收流 + PS→H264 + WebRTC 应答）：使用独立端口
             // （默认 8038/tcp、9010/udp、22807/udp），可与 ZLMediaKit 同时运行
             services.AddHostedService<BuiltInMediaService>();
@@ -114,6 +117,49 @@ namespace GB28181.Service
         // This method gets called by the runtime. Use this method to configure the HTTP request pipeline.
         public void Configure(IApplicationBuilder app, IWebHostEnvironment env)
         {
+            // 平台接入配置以数据库为准（state 挂载卷，重建容器不丢）：
+            // SIP 初始化仍读 Config/gb28181.xml，这里在启动前把库里的值回写到文件。
+            try
+            {
+                GB28181.Server.OpenApi.Core.PlatformConfigStore.ApplyToFile();
+            }
+            catch (System.Exception ex)
+            {
+                GB28181.Logger4Net.LogManager.GetLogger("RpcServer")
+                    .Warn("启动时回写平台配置失败: " + ex.Message);
+            }
+
+            // 点播会话记录并入主库 gb28181.db（与设备/账号/配置统一备份迁移）；
+            // 旧的 state/live_sessions.json 会在后端首次加载时自动导入。
+            try
+            {
+                GB28181.Servers.SIPMonitor.LiveSessionStore.SetBackend(
+                    new GB28181.Server.Data.SqliteLiveSessionBackend());
+            }
+            catch (System.Exception ex)
+            {
+                GB28181.Logger4Net.LogManager.GetLogger("RpcServer")
+                    .Warn("注入会话记录 SQLite 后端失败（回退 JSON 文件）: " + ex.Message);
+            }
+
+            // 通道编码 → 设备编码 的兜底解析：服务刚重启时目录缓存为空，
+            // 若不注入这条解析，按通道编码点播 / 云台会误报「设备未注册或不可寻址」。
+            try
+            {
+                ISIPServiceDirector director =
+                    app.ApplicationServices.GetService(typeof(ISIPServiceDirector)) as ISIPServiceDirector;
+                if (director != null)
+                {
+                    director.SetChannelDeviceResolver(
+                        channelId => GB28181.Server.Data.DeviceRepository.ResolveDeviceOfChannel(channelId));
+                }
+            }
+            catch (System.Exception ex)
+            {
+                GB28181.Logger4Net.LogManager.GetLogger("RpcServer")
+                    .Warn("注册通道归属解析器失败: " + ex.Message);
+            }
+
             // 后台定时探查是静态入口，启动时把单例点播会话管理器交给流媒体服务，
             // 供「切换服务器 / 服务器掉线恢复」时清空实时点播复用缓存。
             MediaServerImpl.SetSipServiceDirector(
@@ -156,6 +202,9 @@ namespace GB28181.Service
             // 操作日志：记录控制台对 /open/v1/* 的调用流水（旁路，不改变业务行为）
             app.UseMiddleware<GB28181.Server.WebAdmin.OperationLogMiddleware>();
 
+            // 控制台接口鉴权：/admin/api/* 需登录（登录/登出等 auth 接口自行判断）
+            app.UseMiddleware<GB28181.Server.WebAdmin.Security.ConsoleAuthMiddleware>();
+
             // app.UseAuthorization();
 
             app.UseEndpoints(endpoints =>
@@ -173,6 +222,8 @@ namespace GB28181.Service
                 endpoints.MapControllers();
                 // 监控后台接口：/admin/api/*，仅服务控制台页面
                 endpoints.MapWebAdminApi();
+                // 控制台账号 / 角色 / 系统操作日志
+                endpoints.MapSecurityApi();
                 endpoints.MapGet("/", async context =>
                 {
                     await context.Response.WriteAsync("Communication with gRPC endpoints must be made through a gRPC client. To learn how to create a client, visit: https://go.microsoft.com/fwlink/?linkid=2086909");

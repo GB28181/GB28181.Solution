@@ -23,9 +23,6 @@ public sealed class WikiController : ControllerBase
     [HttpGet("/wiki/quickstart.html")]
     public IActionResult Quickstart() => _pages.Get("wiki/quickstart.html");
 
-    [HttpGet("/wiki/api.html")]
-    public IActionResult Api() => _pages.Get("wiki/api.html");
-
     [HttpGet("/wiki/api-doc.html")]
     public IActionResult ApiDoc() => _pages.Get("wiki/api-doc.html");
 }

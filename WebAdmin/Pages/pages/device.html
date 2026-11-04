@@ -58,7 +58,29 @@
             white-space: nowrap;
         }
         .tag.virtual { background: #fef3c7; color: #92400e; }
+        .tag.standard2022 { background: #dcfce7; color: #166534; }
         td.tags-cell { min-width: 96px; }
+        /* 名称即详情入口：按链接样式展示，悬停加深并出现下划线 */
+        .device-link { color: #1d4ed8; text-decoration: none; cursor: pointer; }
+        .device-link:hover { color: #1e40af; text-decoration: underline; text-underline-offset: 2px; }
+        /* 名称旁的复制按钮：点它只复制，不跳详情 */
+        .copy-name {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 20px;
+            height: 20px;
+            margin-left: 4px;
+            padding: 0;
+            border: 0;
+            border-radius: 4px;
+            background: transparent;
+            color: #94a3b8;
+            cursor: pointer;
+            vertical-align: middle;
+        }
+        .copy-name:hover { color: #1d4ed8; background: #eff6ff; }
+        .copy-name svg { width: 13px; height: 13px; }
         /* 弹窗 */
         .mask {
             position: fixed;
@@ -166,7 +188,7 @@
                     <th class="nowrap">通道数</th>
                     <th class="nowrap">协议版本</th>
                     <th class="nowrap">最后心跳</th>
-                    <th class="nowrap">远端地址</th>
+                    <th class="nowrap">上线时间</th>
                     <th class="nowrap">操作</th>
                 </tr>
                 </thead>
@@ -334,7 +356,11 @@
             if (!tags) { return '<span class="text-secondary">—</span>'; }
             return tags.split(/[,，]/).filter(function (t) { return $.trim(t); }).map(function (t) {
                 t = $.trim(t);
-                return '<span class="tag' + (t === '虚拟设备' ? ' virtual' : '') + '">' + GB.esc(t) + '</span>';
+                /* 模拟/虚拟类设备统一黄色；GB/T 28181-2022 用绿色区分 */
+                var cls = '';
+                if (t === '虚拟设备' || t === '模拟设备' || t === '角色测试设备') { cls = ' virtual'; }
+                else if (t === 'GB/T 28181-2022') { cls = ' standard2022'; }
+                return '<span class="tag' + cls + '">' + GB.esc(t) + '</span>';
             }).join('');
         }
 
@@ -351,11 +377,19 @@
                     var id = it.deviceId || '';
                     var alias = it.alias || '';
                     /* 名称没设置时兜底显示该设备第一个通道名（灰色，标记来源） */
-                    var nameHtml = alias
+                    var nameText = alias
                         ? GB.esc(alias)
                         : (state.channelNames[id]
                             ? '<span class="text-secondary" title="来自通道目录">' + GB.esc(state.channelNames[id]) + '</span>'
                             : '<span class="text-secondary">—</span>');
+                    var nameHtml = '<a href="javascript:;" class="device-link" data-id="' +
+                        GB.esc(id) + '">' + nameText + '</a>' +
+                        '<button type="button" class="copy-name" data-id="' + GB.esc(id) +
+                        '" title="复制名称">' +
+                        '<svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4">' +
+                        '<rect x="5.5" y="5.5" width="8" height="8" rx="1.2"/>' +
+                        '<path d="M10.5 5.5V3.7c0-.66-.54-1.2-1.2-1.2H3.7c-.66 0-1.2.54-1.2 1.2v5.6c0 .66.54 1.2 1.2 1.2h1.8"/>' +
+                        '</svg></button>';
                     var location = it.locationName || '';
                     var online = it.online === true;
                     var channels = it.channelCount || 0;
@@ -378,10 +412,9 @@
                         '<td class="nowrap">' + (channels > 0 ? channels : '—') + '</td>' +
                         '<td class="nowrap">' + verHtml + '</td>' +
                         '<td class="nowrap">' + GB.esc(it.lastKeepalive || '—') + '</td>' +
-                        '<td class="mono nowrap">' + GB.esc(it.remoteEp || '—') + '</td>' +
+                        '<td class="nowrap">' + GB.esc(it.onlineSince || '—') + '</td>' +
                         '<td class="actions">' +
                         '<button class="btn btn-plain" data-act="edit" data-id="' + GB.esc(id) + '">编辑</button>' +
-                        '<button class="btn btn-primary" data-act="enter" data-id="' + GB.esc(id) + '">进入</button>' +
                         '</td></tr>';
                 });
                 $tb.html(html);
@@ -554,17 +587,52 @@
         });
 
         /* ---------------- 事件 ---------------- */
-        $('#tbody').on('click', 'button[data-act="enter"]', function (e) {
+        /* 复制文本：https/localhost 用 Clipboard API；http 公网地址回退到 execCommand */
+        function copyText(text) {
+            if (navigator.clipboard && window.isSecureContext) {
+                return navigator.clipboard.writeText(text);
+            }
+            return new Promise(function (resolve, reject) {
+                var ta = document.createElement('textarea');
+                ta.value = text;
+                ta.setAttribute('readonly', '');
+                ta.style.position = 'fixed';
+                ta.style.top = '-1000px';
+                document.body.appendChild(ta);
+                ta.select();
+                var ok = false;
+                try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+                document.body.removeChild(ta);
+                if (ok) { resolve(); } else { reject(new Error('copy failed')); }
+            });
+        }
+
+        /* 点名称 = 进详情；点名称旁的复制图标 = 只复制名称，不跳转 */
+        $('#tbody').on('click', '.copy-name', function (e) {
+            e.preventDefault();
             e.stopPropagation();
+            var id = $(this).attr('data-id');
+            var row = null;
+            state.rows.forEach(function (r) { if (r.deviceId === id) { row = r; } });
+            var text = (row && row.alias) || state.channelNames[id] || id || '';
+            if (!text) { return; }
+            copyText(text).then(function () {
+                GB.toast('已复制：' + text);
+            }).catch(function () {
+                GB.toast('复制失败，请手动选择名称');
+            });
+        });
+        $('#tbody').on('click', 'a.device-link', function (e) {
+            e.preventDefault();
+            e.stopPropagation();
+            /* 拖选名称文字时不跳转，方便复制 */
+            var sel = window.getSelection ? String(window.getSelection()) : '';
+            if (sel && sel.length > 0) { return; }
             openDevice($(this).data('id'));
         });
         $('#tbody').on('click', 'button[data-act="edit"]', function (e) {
             e.stopPropagation();
             openEdit($(this).data('id'));
-        });
-        $('#tbody').on('click', 'tr[data-id]', function (e) {
-            if ($(e.target).is('button')) { return; }
-            openDevice($(this).data('id'));
         });
 
         $('#btnRefresh').on('click', function () { load(false); });
@@ -589,8 +657,8 @@
         $('#btnJump').on('click', jump);
         $('#jumpId').on('keydown', function (e) { if (e.keyCode === 13) { jump(); } });
 
-        /* 操作日志单独成页：这里只放入口 */
-        $('#btnOpLog').on('click', function () { GB.nav('/pages/comm.html'); });
+        /* 操作日志已合并进「设备日志」页的第二个 Tab：这里直接跳到该 Tab */
+        $('#btnOpLog').on('click', function () { GB.nav('/pages/device-log.html?tab=op'); });
 
         loadLocations(function () { load(true); });
         loadChannelNames();

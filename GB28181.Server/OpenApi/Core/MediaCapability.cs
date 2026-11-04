@@ -14,13 +14,37 @@ namespace GB28181.Server.OpenApi.Core
     /// 「相同能力」统一成同一个方法，内部按当前系统激活的流媒体服务类型自动对接对应接口，
     /// 调用方（设备详情页截图按钮等）只传统一入参、拿统一返回，无需关心底下是哪个流媒体。
     ///
+    /// ──────────────────────────────────────────────────────────────
+    /// 【加 / 调整流媒体服务时，需要同步调整的位置】
+    /// ──────────────────────────────────────────────────────────────
+    /// 支持的类型由「当前使用的流媒体服务器」决定（type 字段：builtin / zlm / srs / m7s / custom），
+    /// 配置在 Config/mediaServers.json（控制台「流媒体服务器」页可增删改并指定当前使用）。
+    /// 新增一种流媒体类型（或调整现有类型的对接方式）时，需要同步改到以下地方：
+    ///
+    /// 1) 本类各能力的类型分发（核心）：
+    ///    - GetPlayUrlAsync：switch 中增加/调整该类型的播放地址拼接规则
+    ///      （HTTP-FLV / HLS 的路径形态，如 m7s 的 /flv/{app}/{stream}.flv）；
+    ///    - CaptureSnapshotAsync：switch 中增加/调整该类型的截图对接实现
+    ///      （调用其截图接口并统一转成 JPEG 字节；暂不支持的类型保持返回明确失败信息）。
+    ///
+    /// 2) 同源的能力与状态接口（在 MediaServerStore.cs，非本类）：
+    ///    - ProbeCoreAsync：该类型的在线/版本/流数探测接口；
+    ///    - ListStreamsAsync：该类型的媒体流列表查询（如需页面展示流名）。
+    ///
+    /// 3) 新增一种「能力」时（如录制控制、流信息查询）：
+    ///    在本类加一个「统一入口方法 → switch 类型分发 → 各流媒体实现」的方法，
+    ///    并在对外接口处对齐：
+    ///    - gRPC：MediaServer.proto 加 rpc + 消息，MediaServerImpl.cs 加实现；
+    ///    - RESTful：MediaServerController.cs 加对应路由（包装同一能力方法）；
+    ///    - 前端：api.js 加方法、页面调用（参考 getSnap / getPlayUrl）。
+    ///
     /// 当前已提供的能力：
+    ///   - 获取播放地址 GetPlayUrlAsync：builtin/zlm → HTTP-FLV + HLS；
+    ///     m7s → /flv/ 前缀 HTTP-FLV；srs/custom → 常规 HTTP-FLV。
     ///   - 截图 CaptureSnapshotAsync：builtin → GET /index/api/getSnap（直接返回 JPEG）；
     ///     zlm → POST /index/api/getSnap（生成截图文件后按返回路径下载 JPEG）；
     ///     其它类型暂不支持，返回明确的失败信息。
-    ///
-    /// 新增能力时在此类加一个「类型分发 → 各流媒体实现」的方法即可，对外接口与
-    /// gRPC/REST 入口（MediaServerImpl / MediaServerController）保持一致风格。
+    /// ──────────────────────────────────────────────────────────────
     /// </summary>
     public static class MediaCapability
     {
@@ -32,13 +56,15 @@ namespace GB28181.Server.OpenApi.Core
             Timeout = TimeSpan.FromSeconds(8)
         };
 
-        /// <summary>统一截图返回：成功时 Image 为 JPEG 字节（builtin 直接解码 / zlm 下载截图文件），ImageUrl 可能同时给出。</summary>
+        /// <summary>统一截图返回：成功时 Image 为图片字节（builtin 为 JPEG / zlm 为 PNG 或 JPEG），ImageUrl 可能同时给出。</summary>
         public class SnapResult
         {
             public bool Success { get; set; }
             public string Message { get; set; }
             public string Type { get; set; }
             public byte[] Image { get; set; }
+            /// <summary>图片格式：jpg / png（内置流媒体为 jpg；ZLMediaKit 为 png）。</summary>
+            public string ImageFormat { get; set; }
             public string ImageUrl { get; set; }
         }
 
@@ -206,10 +232,15 @@ namespace GB28181.Server.OpenApi.Core
 
             result.Success = true;
             result.Image = body;
+            result.ImageFormat = "jpg";
             result.Message = "OK（内置流媒体）";
         }
 
-        /// <summary>ZLMediaKit：POST /index/api/getSnap 生成截图文件，再按返回路径下载 JPEG。</summary>
+        /// <summary>
+        /// ZLMediaKit：POST /index/api/getSnap（application/x-www-form-urlencoded）。
+        /// 实测（ZLM 6.0）成功时直接返回 PNG 图片字节；部分版本返回 JSON {code,data:{path}} 需再下载文件，
+        /// 这里两种都兼容：响应为 JSON 时按 path 下载，否则把图片字节直接作为结果。
+        /// </summary>
         private static async Task CaptureFromZlmAsync(MediaServerDto cfg, string streamName, int timeoutMs, SnapResult result)
         {
             string api = cfg.ApiBase.TrimEnd('/');
@@ -217,51 +248,92 @@ namespace GB28181.Server.OpenApi.Core
             string app = string.IsNullOrWhiteSpace(cfg.App) ? "rtp" : cfg.App.Trim();
             string playUrl = api + "/" + app + "/" + streamName + ".live.flv";
 
-            var form = new JObject
+            var form = new Dictionary<string, string>
             {
                 ["url"] = playUrl,
-                ["timeout"] = Math.Max(1, NormalizeTimeout(timeoutMs) / 1000),
-                ["expire"] = 60
+                // ZLM getSnap 参数名是 timeout_sec / expire_sec（单位秒），且只认表单编码
+                ["timeout_sec"] = Math.Max(1, NormalizeTimeout(timeoutMs) / 1000).ToString(),
+                ["expire_sec"] = "60"
             };
 
             string query = "?secret=" + Uri.EscapeDataString(cfg.Secret ?? string.Empty);
             using var resp = await _http.PostAsync(api + "/index/api/getSnap" + query,
-                new StringContent(form.ToString(), Encoding.UTF8, "application/json"));
-            var json = await resp.Content.ReadAsStringAsync();
-            var jo = JObject.Parse(json);
-            if (((int?)jo["code"] ?? -1) != 0)
+                new FormUrlEncodedContent(form));
+
+            var body = await resp.Content.ReadAsByteArrayAsync();
+            if (body == null || body.Length == 0)
             {
-                result.Message = "ZLMediaKit 截图失败：" + ((string)jo["msg"] ?? ("code=" + jo["code"]));
+                result.Message = "ZLMediaKit 截图返回为空";
                 return;
             }
 
-            var data = jo["data"] as JObject;
-            string path = (string)data?["path"];
-            if (string.IsNullOrWhiteSpace(path))
+            // JSON 响应（错误信息或旧版返回文件路径）：解析；否则视为图片字节直接使用
+            var contentType = resp.Content.Headers.ContentType?.MediaType ?? string.Empty;
+            if (contentType.IndexOf("json", StringComparison.OrdinalIgnoreCase) >= 0
+                || body[0] == (byte)'{')
             {
-                result.Message = "ZLMediaKit 未返回截图文件路径";
-                return;
+                try
+                {
+                    var jo = JObject.Parse(Encoding.UTF8.GetString(body));
+                    if (((int?)jo["code"] ?? -1) != 0)
+                    {
+                        result.Message = "ZLMediaKit 截图失败：" + ((string)jo["msg"] ?? ("code=" + jo["code"]));
+                        return;
+                    }
+                    var data = jo["data"] as JObject;
+                    string path = (string)data?["path"];
+                    if (string.IsNullOrWhiteSpace(path))
+                    {
+                        result.Message = "ZLMediaKit 未返回截图文件路径";
+                        return;
+                    }
+                    // path 形如 /snap/2026-11/xxx.jpg，拼接成可访问地址后下载图片
+                    string imageUrl = api + (path.StartsWith("/", StringComparison.Ordinal) ? path : "/" + path);
+                    var imgResp = await _http.GetAsync(imageUrl);
+                    if (!imgResp.IsSuccessStatusCode)
+                    {
+                        result.Message = "下载 ZLMediaKit 截图失败：HTTP " + (int)imgResp.StatusCode;
+                        return;
+                    }
+                    body = await imgResp.Content.ReadAsByteArrayAsync();
+                    result.ImageUrl = imageUrl;
+                }
+                catch (Exception ex)
+                {
+                    result.Message = "ZLMediaKit 截图响应解析失败：" + ex.Message;
+                    return;
+                }
             }
 
-            // path 形如 /snap/2026-11/xxx.jpg，拼接成可访问地址后下载 JPEG
-            string imageUrl = api + (path.StartsWith("/", StringComparison.Ordinal) ? path : "/" + path);
-            var imgResp = await _http.GetAsync(imageUrl);
-            if (!imgResp.IsSuccessStatusCode)
+            if (body.Length == 0)
             {
-                result.Message = "下载 ZLMediaKit 截图失败：HTTP " + (int)imgResp.StatusCode;
-                return;
-            }
-            var image = await imgResp.Content.ReadAsByteArrayAsync();
-            if (image == null || image.Length == 0)
-            {
-                result.Message = "ZLMediaKit 截图文件为空";
+                result.Message = "ZLMediaKit 截图图片为空";
                 return;
             }
 
             result.Success = true;
-            result.Image = image;
-            result.ImageUrl = imageUrl;
+            result.Image = body;
+            // 图片格式按魔数识别（ZLM 直接返回 PNG；旧版下载路径多为 JPEG）
+            result.ImageFormat = DetectImageFormat(body);
             result.Message = "OK（ZLMediaKit）";
+        }
+
+        /// <summary>按文件头魔数识别图片格式：PNG / JPEG / 其它。</summary>
+        private static string DetectImageFormat(byte[] data)
+        {
+            if (data == null || data.Length < 4)
+            {
+                return "jpg";
+            }
+            if (data[0] == 0x89 && data[1] == 0x50 && data[2] == 0x4E && data[3] == 0x47)
+            {
+                return "png";
+            }
+            if (data[0] == 0xFF && data[1] == 0xD8 && data[2] == 0xFF)
+            {
+                return "jpg";
+            }
+            return "jpg";
         }
 
         private static int NormalizeTimeout(int timeoutMs)

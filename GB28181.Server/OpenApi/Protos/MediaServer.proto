@@ -212,13 +212,14 @@ message MediaSnapRequest {
   int32 timeout = 2;    // 超时毫秒（可选，默认 4000，上限 10000）
 }
 
-// 截图返回（统一输出）：成功时 image 为 JPEG 字节（gRPC JSON 通道编码为 base64 字符串）
+// 截图返回（统一输出）：成功时 image 为图片字节（gRPC JSON 通道编码为 base64 字符串）
 message MediaSnapReply {
   bool success = 1;         // 是否成功
   string message = 2;       // 失败原因 / 成功说明
   string type = 3;          // 实际使用的流媒体类型（builtin / zlm / …）
-  bytes image = 4;          // JPEG 图片字节
+  bytes image = 4;          // 图片字节
   string image_url = 5;     // 可直接访问的图片地址（ZLMediaKit 生成文件时返回；内置流媒体为空）
+  string image_format = 6;  // 图片格式：jpg / png（内置流媒体为 jpg；ZLMediaKit 为 png）
 }
 
 // 播放地址请求（统一能力入口）

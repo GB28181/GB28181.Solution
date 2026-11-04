@@ -14,10 +14,11 @@ namespace GB28181.Servers.SIPMonitor
     /// 实时点播会话的落盘记录。
     /// <para>目的：服务端进程重启后，设备侧仍挂着之前的会话；只要平台还留着 Call-ID / To-Tag，
     /// 就能补发 BYE 把设备侧会话释放掉，避免设备并发路数被占满、再次点播被拒（400/486）。</para>
-    /// <para>读写都在内存缓存上完成（SIP 回调线程只做内存操作），磁盘写入由后台单线程队列执行，
-    /// 并用「临时文件 + 原子替换」避免写一半崩溃损坏整个文件。</para>
+    /// <para>读写都在内存缓存上完成（SIP 回调线程只做内存操作），磁盘/数据库写入由后台单线程队列执行。</para>
+    /// <para>持久化后端可注入：控制台部署时由服务端注入 SQLite 后端（gb28181.db 的 gb_live_session 表，
+    /// 统一备份与迁移）；未注入时保持原先的 JSON 文件方式（独立使用 / 测试场景）。</para>
     /// </summary>
-    internal static class LiveSessionStore
+    public static class LiveSessionStore
     {
         public sealed class Record
         {
@@ -29,18 +30,32 @@ namespace GB28181.Servers.SIPMonitor
             public DateTime Created { get; set; }
         }
 
+        /// <summary>持久化后端：由宿主进程注入（null = 使用 JSON 文件）</summary>
+        public interface IPersistBackend
+        {
+            /// <summary>启动时读取全部历史记录（超期过滤由调用方负责）</summary>
+            List<Record> Load();
+
+            void Upsert(Record record);
+
+            void Remove(string callId);
+        }
+
         /// <summary>超过该时长的记录视为设备早已自行释放，不再补发 BYE</summary>
         private const int MaxAgeHours = 24;
 
         private static readonly object _sync = new object();
         private static readonly List<Record> _cache = new List<Record>();
-        private static readonly Channel<List<Record>> _writeQueue =
-            Channel.CreateUnbounded<List<Record>>(new UnboundedChannelOptions
+        /// <summary>已删除的 CallId（防止库里的残留记录在重启合并时被“复活”）；进程重启后失效，属可接受的残留窗口</summary>
+        private static readonly HashSet<string> _removedCallIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private static readonly Channel<Action> _writeQueue =
+            Channel.CreateUnbounded<Action>(new UnboundedChannelOptions
             {
                 SingleReader = true,
                 SingleWriter = true
             });
         private static readonly ILog logger = AppState.logger;
+        private static IPersistBackend _backend;
 
         static LiveSessionStore()
         {
@@ -52,23 +67,56 @@ namespace GB28181.Servers.SIPMonitor
             {
                 logger?.Warn("LiveSessionStore: 加载历史记录失败 " + ex.Message);
             }
-            // 后台单线程写盘：SIP 回调线程不能阻塞在文件 I/O 上
+            // 后台单线程持久化：SIP 回调线程不能阻塞在 I/O 上
             _ = Task.Run(WriteLoopAsync);
+        }
+
+        /// <summary>宿主进程注入 SQLite 后端；以数据库为准合并一次（旧 JSON 数据由后端导入），
+        /// 保留注入前已产生的内存记录，避免启动早期窗口内的新会话被丢弃。</summary>
+        public static void SetBackend(IPersistBackend backend)
+        {
+            if (backend == null) { return; }
+            lock (_sync)
+            {
+                _backend = backend;
+                try
+                {
+                    List<Record> loaded = backend.Load() ?? new List<Record>();
+                    DateTime limit = DateTime.Now.AddHours(-MaxAgeHours);
+                    loaded = loaded.Where(r => r != null && !string.IsNullOrEmpty(r.CallId) && r.Created > limit).ToList();
+
+                    // 以内存缓存为准（更新），仅把库里有、缓存里没有、且未被删除过的记录补进来
+                    var known = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (Record r in _cache) { known.Add(r.CallId); }
+                    foreach (Record r in loaded)
+                    {
+                        if (known.Add(r.CallId) && !_removedCallIds.Contains(r.CallId))
+                        {
+                            _cache.Add(r);
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    logger?.Warn("LiveSessionStore: 从数据库加载记录失败 " + ex.Message);
+                }
+            }
         }
 
         private static async Task WriteLoopAsync()
         {
             while (await _writeQueue.Reader.WaitToReadAsync().ConfigureAwait(false))
             {
-                // 只写最新一份快照（前面的已被后面的覆盖），避免中间态反复写盘
-                List<Record> snapshot = null;
-                while (_writeQueue.Reader.TryRead(out var next))
+                while (_writeQueue.Reader.TryRead(out Action action))
                 {
-                    snapshot = next;
-                }
-                if (snapshot != null)
-                {
-                    SaveToDisk(snapshot);
+                    try
+                    {
+                        action();
+                    }
+                    catch (Exception ex)
+                    {
+                        logger?.Warn("LiveSessionStore: 持久化记录失败 " + ex.Message);
+                    }
                 }
             }
         }
@@ -111,7 +159,15 @@ namespace GB28181.Servers.SIPMonitor
             return list.Where(r => r != null && !string.IsNullOrEmpty(r.CallId) && r.Created > limit).ToList();
         }
 
-        /// <summary>原子写盘：先写临时文件再替换，避免进程崩溃时损坏整个记录文件。</summary>
+        private static List<Record> Snapshot()
+        {
+            lock (_sync)
+            {
+                return new List<Record>(_cache);
+            }
+        }
+
+        /// <summary>JSON 兜底：原子写盘，先写临时文件再替换</summary>
         private static void SaveToDisk(List<Record> list)
         {
             try
@@ -127,9 +183,9 @@ namespace GB28181.Servers.SIPMonitor
             }
         }
 
-        private static void QueueWrite(List<Record> snapshot)
+        private static void QueueWrite(Action action)
         {
-            _writeQueue.Writer.TryWrite(snapshot);
+            _writeQueue.Writer.TryWrite(action);
         }
 
         public static void Upsert(Record record)
@@ -139,14 +195,23 @@ namespace GB28181.Servers.SIPMonitor
                 return;
             }
 
-            List<Record> snapshot;
             lock (_sync)
             {
                 _cache.RemoveAll(r => string.Equals(r.CallId, record.CallId, StringComparison.OrdinalIgnoreCase));
                 _cache.Add(record);
-                snapshot = new List<Record>(_cache);
+                _removedCallIds.Remove(record.CallId);
             }
-            QueueWrite(snapshot);
+
+            IPersistBackend backend = _backend;
+            if (backend != null)
+            {
+                Record clone = Clone(record);
+                QueueWrite(() => backend.Upsert(clone));
+            }
+            else
+            {
+                QueueWrite(() => SaveToDisk(Snapshot()));
+            }
         }
 
         public static void Remove(string callId)
@@ -156,17 +221,23 @@ namespace GB28181.Servers.SIPMonitor
                 return;
             }
 
-            List<Record> snapshot = null;
+            bool changed;
             lock (_sync)
             {
-                if (_cache.RemoveAll(r => string.Equals(r.CallId, callId, StringComparison.OrdinalIgnoreCase)) > 0)
-                {
-                    snapshot = new List<Record>(_cache);
-                }
+                changed = _cache.RemoveAll(r => string.Equals(r.CallId, callId, StringComparison.OrdinalIgnoreCase)) > 0;
+                if (changed) { _removedCallIds.Add(callId); }
             }
-            if (snapshot != null)
+            if (!changed) { return; }
+
+            IPersistBackend backend = _backend;
+            if (backend != null)
             {
-                QueueWrite(snapshot);
+                string id = callId;
+                QueueWrite(() => backend.Remove(id));
+            }
+            else
+            {
+                QueueWrite(() => SaveToDisk(Snapshot()));
             }
         }
 
@@ -198,6 +269,19 @@ namespace GB28181.Servers.SIPMonitor
                 return _cache.FirstOrDefault(r =>
                     string.Equals(r.CallId, callId, StringComparison.OrdinalIgnoreCase));
             }
+        }
+
+        private static Record Clone(Record record)
+        {
+            return new Record
+            {
+                DeviceId = record.DeviceId,
+                CallId = record.CallId,
+                CSeq = record.CSeq,
+                FromTag = record.FromTag,
+                ToTag = record.ToTag,
+                Created = record.Created
+            };
         }
     }
 }

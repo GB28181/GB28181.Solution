@@ -20,6 +20,10 @@
         .preview-controls .form-item { margin: 0; }
         .btn-lg { padding: 9px 20px; font-size: 14px; font-weight: 600; }
         .w-260 { width: 260px; }
+        /* 顶部删除按钮：红色图标 + Del */
+        .btn-del { color: #dc2626; border-color: #fecaca; }
+        .btn-del:hover { color: #b91c1c; background: #fef2f2; border-color: #fca5a5; }
+        .btn-del svg { width: 14px; height: 14px; }
         /* 播放器按 16:9 居中，最多占 66% 视口高度 */
         .preview-player {
             width: 100%;
@@ -118,8 +122,15 @@
     <div class="grow"></div>
     <button class="btn btn-plain" id="btnPlayback">录像回放</button>
     <button class="btn btn-plain" id="btnEvents">事件中心</button>
+    <button class="btn btn-plain" id="btnVision">视频内容识别</button>
     <button class="btn btn-plain" id="btnState">查询状态</button>
     <button class="btn btn-primary" id="btnRefreshAll">刷新</button>
+    <button class="btn btn-plain btn-del" id="btnDelete" title="删除设备">
+        <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+            <path d="M3 4h10M6.5 4V2.8h3V4M4.5 4l.5 9h6l.5-9M6.8 6.6v4M9.2 6.6v4"/>
+        </svg>
+        Del
+    </button>
 </div>
 
 <!-- ====================== 实时预览（左） + 云台控制（右） ====================== -->
@@ -154,6 +165,9 @@
         </div>
 
         <div class="session-row">
+            <div class="kv-item"><span class="kv-label">远端地址</span><span class="kv-value" id="infoRemoteEp">—</span></div>
+            <div class="kv-item"><span class="kv-label">注册时间</span><span class="kv-value" id="infoLastRegister" title="最近一次 REGISTER 时间">—</span></div>
+            <div class="kv-item"><span class="kv-label">创建时间</span><span class="kv-value" id="firstRegister" title="设备首次在平台注册的时间">—</span></div>
             <div class="kv-item"><span class="kv-label">通道编码</span><span class="kv-value" id="infoGbid">—</span></div>
             <div class="kv-item"><span class="kv-label">媒体 IP</span><span class="kv-value" id="infoIp">—</span></div>
             <div class="kv-item"><span class="kv-label">媒体端口</span><span class="kv-value" id="infoPort">—</span></div>
@@ -431,6 +445,21 @@
         /* ---------------------------------------------------- 顶部 */
         $('#btnBack').on('click', function () { GB.nav('/pages/device.html'); });
 
+        /* 删除设备：清理平台侧设备记录后返回列表。
+         * GB28181 设备是自注册的，若设备仍在线会随下一次心跳重新出现。 */
+        $('#btnDelete').on('click', function () {
+            if (!deviceId) { GB.toast('缺少设备编码'); return; }
+            if (!window.confirm('确定删除设备 ' + deviceId + '？\n将移除平台侧设备记录（通道、注册历史、信令与点播记录）。\n设备若仍在线，下一次心跳后可能重新注册。')) { return; }
+            var $btn = $(this).prop('disabled', true);
+            $.ajax({ url: '/admin/api/devices/' + encodeURIComponent(deviceId), type: 'DELETE', dataType: 'json' })
+                .done(function (rep) {
+                    GB.toast((rep && rep.message) || '已删除');
+                    setTimeout(function () { GB.nav('/pages/device.html'); }, 800);
+                })
+                .fail(function (xhr) { GB.toast(GB.Api.errText(xhr, '删除失败')); })
+                .always(function () { $btn.prop('disabled', false); });
+        });
+
         /* 跳转到回放 / 事件页：带上当前通道编码（未选通道时用设备编码），
          * 目标页面按 deviceid 参数自动加载该摄像头的内容 */
         function openWithDevice(page) {
@@ -440,6 +469,7 @@
         }
         $('#btnPlayback').on('click', function () { openWithDevice('playback.html'); });
         $('#btnEvents').on('click', function () { openWithDevice('event.html'); });
+        $('#btnVision').on('click', function () { openWithDevice('videovision.html'); });
 
         $('#btnRefreshAll').on('click', function () {
             refreshOnline();
@@ -464,17 +494,24 @@
             $p.addClass(online ? 'on' : 'off');
         }
 
-        /* 从已注册列表里取本设备的在线状态（不额外打扰设备） */
+        /* 从已注册列表里取本设备的在线状态与首次注册时间（不额外打扰设备） */
         function refreshOnline() {
-            GB.Api.registeredDevices().done(function (reply) {
-                var list = GB.Api.field(reply, ['devices'], []) || [];
+            $.getJSON('/admin/api/devices').done(function (rep) {
+                var list = (rep && rep.devices) || [];
                 var hit = null;
-                list.forEach(function (x) {
-                    if (GB.Api.field(x, ['deviceId'], '') === deviceId) { hit = x; }
-                });
-                if (hit) { setOnline(GB.Api.field(hit, ['online'], false) === true); }
-                else { setOnline(false); }
-            });
+                list.forEach(function (x) { if (x.deviceId === deviceId) { hit = x; } });
+                if (hit) {
+                    setOnline(hit.online === true);
+                    $('#firstRegister').text(hit.firstRegister || '—');
+                    $('#infoRemoteEp').text(hit.remoteEp || '—');
+                    $('#infoLastRegister').text(hit.lastRegister || '—');
+                } else {
+                    setOnline(false);
+                    $('#firstRegister').text('—');
+                    $('#infoRemoteEp').text('—');
+                    $('#infoLastRegister').text('—');
+                }
+            }).fail(function () { setOnline(false); });
         }
 
         /* ---------------------------------------------------- 通道目录 */
@@ -540,6 +577,35 @@
                     if ($('#channelSel').val()) { startPreview(); }
                 }, 500);
             }
+        }
+
+        /** 数据库通道 → 目录行（字段名对齐 renderCatalog 的 DeviceID/Name/...） */
+        function dbChannelRows(reply) {
+            var list = GB.Api.field(reply, ['channels', 'Channels'], []) || [];
+            return list.map(function (c) {
+                return {
+                    DeviceID: GB.Api.field(c, ['channelId', 'ChannelId'], ''),
+                    Name: GB.Api.field(c, ['name', 'Name'], ''),
+                    Manufacturer: GB.Api.field(c, ['manufacturer', 'Manufacturer'], ''),
+                    Model: GB.Api.field(c, ['model', 'Model'], ''),
+                    Status: GB.Api.field(c, ['status', 'Status'], '')
+                };
+            });
+        }
+
+        /** 先从 gb_channel 读取；没有落库数据时再由调用方发起实时目录查询 */
+        function loadCatalogFromDb(callback) {
+            if (!deviceId) { if (callback) { callback(false); } return; }
+            GB.Api.getChannels(deviceId).done(function (reply) {
+                var rows = dbChannelRows(reply);
+                if (rows.length) {
+                    renderCatalog(rows);
+                    GB.log('#logBox', '已从数据库加载 ' + rows.length + ' 个通道', 'ok');
+                    if (callback) { callback(true); }
+                } else if (callback) {
+                    callback(false);
+                }
+            }).fail(function () { if (callback) { callback(false); } });
         }
 
         function loadCatalog() {
@@ -987,22 +1053,25 @@
                     }
                     var jpeg = res.image || '';
                     var imageUrl = res.image_url || '';
+                    var fmt = (res.image_format || 'jpg').toLowerCase();   // jpg / png
+                    var mime = fmt === 'png' ? 'image/png' : 'image/jpeg';
+                    var ext = fmt === 'png' ? 'png' : 'jpg';
                     if (jpeg) {
                         // base64 → Blob 下载
                         var binary = atob(jpeg);
                         var arr = new Uint8Array(binary.length);
                         for (var i = 0; i < binary.length; i++) { arr[i] = binary.charCodeAt(i); }
-                        var blob = new Blob([arr], { type: 'image/jpeg' });
+                        var blob = new Blob([arr], { type: mime });
                         var objectUrl = URL.createObjectURL(blob);
                         var a = document.createElement('a');
                         a.href = objectUrl;
-                        a.download = currentStream + '_' + Date.now() + '.jpg';
+                        a.download = currentStream + '_' + Date.now() + '.' + ext;
                         document.body.appendChild(a);
                         a.click();
                         a.remove();
                         setTimeout(function () { URL.revokeObjectURL(objectUrl); }, 3000);
                         GB.toast('截图已保存：' + a.download);
-                        GB.log('#logBox', '截图已保存：' + a.download + '（' + (res.type || '') + '）', 'ok');
+                        GB.log('#logBox', '截图已保存：' + a.download + '（' + (res.type || '') + ' ' + fmt + '）', 'ok');
                     } else if (imageUrl) {
                         // 流媒体直接给出可访问地址时，新窗口打开图片
                         window.open(imageUrl, '_blank');
@@ -1286,7 +1355,10 @@
         });
 
         refreshOnline();
-        loadCatalog();
+        loadCatalogFromDb(function (found) {
+            /* 数据库里已有通道就直接显示；没有（新设备/首次接入）再实时查询一次 */
+            if (!found) { loadCatalog(); }
+        });
         loadComm();
         setupCommTimer();
         setInterval(refreshOnline, 10000);

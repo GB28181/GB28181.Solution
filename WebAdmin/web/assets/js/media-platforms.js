@@ -14,26 +14,26 @@
     var PLATFORMS = {
         builtin: {
             label: '内置流媒体（本机）',
-            desc: '平台自带的轻量流媒体：直接在本服务进程内接收设备的 RTP/PS 流，转成 H.264 后通过 WebRTC 播放，' +
-                  '不需要额外部署 ZLMediaKit / SRS 等第三方组件。',
+            desc: '平台自带的轻量流媒体：在本服务进程内接收设备的 RTP/PS 流（H.264 直通，H.265 自动转码为 H.264），' +
+                  '可出 WebRTC / HTTP-FLV / HLS，并支持 JPEG 截图与录像落盘，不需要额外部署第三方组件。',
             repo: '',
             docs: '',
             api: '',
             hook: '',
-            deploy: '无需部署。选中「当前使用」后，服务端自动监听：UDP 9010（设备 PS/RTP 收流）、TCP 8038（HTTP 与 WebRTC 信令）、' +
-                    'UDP 23046（WebRTC 媒体，rtcp-mux 单端口，落在公网 23000-23050）。',
-            cfg: '内置流媒体使用独立端口（8038 / 9010 / 23046），与 ZLMediaKit（8037 / 9000 / 22805）互不冲突，可以同时运行；' +
-                 '「收流 IP」仅用于补充 WebRTC 候选地址，外网访问时服务端会自动使用浏览器访问的主机名/IP。',
+            deploy: '无需部署。服务端常驻监听：UDP 9010（设备 PS/RTP 收流）、TCP 8038（HTTP 与 WebRTC 信令）、' +
+                    'UDP 23046（WebRTC 媒体，rtcp-mux 单端口，落在公网 23000-23050）；录像默认写入 /app/recordings。',
+            cfg: '服务端监听 8038/tcp、9010/udp、23046/udp；' +
+                 '「收流 IP」仅用于补充 WebRTC 候选地址，外网访问时服务端会自动使用浏览器访问的主机名/IP；' +
+                 'H.265 转码与截图依赖容器内 ffmpeg（可用环境变量 GB28181_FFMPEG_PATH 指定路径）。',
             play: 'WebRTC 走 /index/api/webrtc?app=rtp&stream=<流名>&type=play（页面已内置，无需第三方库）；' +
+                  'HTTP-FLV /rtp/<流名>.live.flv；HLS /rtp/<流名>/hls.m3u8；截图 /index/api/getSnap?stream=<流名>&timeout=<毫秒>；' +
                   'GB28181 场景 <流名> = 本次点播返回 SSRC 的 8 位大写十六进制。',
             defaults: { apiBase: 'http://{host}:8038', secret: '', rtpPort: 9010,
                         playBase: 'http://{host}:8038', app: 'rtp' },
-            role: '本平台内置的收流与播放能力：RTP 9010 收流 → PS 解复用 → H.264 → WebRTC；' +
-                  '使用独立端口，可与 ZLMediaKit 同时运行。',
-            note: '① 内置与 ZLMediaKit 已使用不同端口，可同时运行，切换「当前使用」无需停容器；' +
-                  '② 收流端口不做内外网映射（FastTunnel 同端口转发）：内置 8038/tcp、9010/udp、23046/udp；ZLM 8037/tcp、9000/udp、22805/udp；' +
-                  '③ 内置能力为轻量实现，只支持 H.264 视频的 WebRTC 播放（FLV/HLS 等由第三方流媒体提供）。',
-            probe: '探测接口：/index/api/getMediaList（与 ZLMediaKit 同形）'
+            role: '本平台内置的收流与播放能力：RTP 9010 收流 → PS 解复用 →（H.265 转码）→ H.264 → WebRTC / FLV / HLS；' +
+                  '支持录像落盘与 JPEG 截图。',
+            note: '视频支持 H.264 直通、H.265 转码；音频按 PES 透传（G.711 / MP2），FLV 音轨兼容性以播放器为准。',
+            probe: '探测接口：/index/api/getMediaList、/index/api/getServerConfig；截图 /index/api/getSnap'
         },
         zlm: {
             label: 'ZLMediaKit',
@@ -211,7 +211,8 @@
         var type = String(o && o.type || '').toLowerCase();
         if (!base) { return ''; }
         if (type === 'zlm' || type === 'builtin') {
-            return '示例：' + base + '/' + app + '/{流名}.live.flv　WebRTC：' + api + '/index/api/webrtc?app=' + app + '&stream={流名}';
+            return '示例：' + base + '/' + app + '/{流名}.live.flv　HLS：' + base + '/' + app + '/{流名}/hls.m3u8　WebRTC：' +
+                api + '/index/api/webrtc?app=' + app + '&stream={流名}';
         }
         return '示例：' + base + '/' + app + '/{流名}.flv　HLS：' + base + '/' + app + '/{流名}.m3u8';
     }
@@ -232,7 +233,11 @@
             (p.docs ? '　·　官方文档：' + link(p.docs) : '') +
             (p.api ? '　·　接口说明：' + link(p.api) : '') +
             (p.hook ? '　·　扩展说明：' + link(p.hook) : '') +
-            (!p.repo && !p.docs ? '<span class="text-secondary">无（自定义类型：仅做连通性探测）</span>' : '') +
+            (!p.repo && !p.docs
+                ? '<span class="text-secondary">' + (String(type || '').toLowerCase() === 'builtin'
+                    ? '由本平台内置，无外部仓库/文档'
+                    : '无（自定义类型：仅做连通性探测）') + '</span>'
+                : '') +
             '</div>';
         var def = '<div style="margin-top:6px;word-break:break-all;"><strong>默认示例参数</strong>　' +
             'API 地址 ' + rx(d.apiBase) +

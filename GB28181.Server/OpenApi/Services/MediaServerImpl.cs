@@ -116,7 +116,8 @@ namespace GB28181.Service.Protos.MediaServer
                 Success = result.Success,
                 Message = result.Message ?? string.Empty,
                 Type = result.Type ?? string.Empty,
-                ImageUrl = result.ImageUrl ?? string.Empty
+                ImageUrl = result.ImageUrl ?? string.Empty,
+                ImageFormat = result.ImageFormat ?? string.Empty
             };
             if (result.Image != null)
             {

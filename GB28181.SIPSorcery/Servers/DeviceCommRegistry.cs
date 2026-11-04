@@ -42,6 +42,8 @@ namespace GB28181.Servers
         public string LastRegister { get; set; }
         public string LastKeepalive { get; set; }
         public string LastMessage { get; set; }
+        /// <summary>最近一次「离线后重新上线」的时间</summary>
+        public string OnlineSince { get; set; }
         public int LogCount { get; set; }
         /// <summary>设备最近一次 REGISTER 声明的 X-GB-Ver 原始值（如 3.0）</summary>
         public string ReportedVersion { get; set; }
@@ -68,8 +70,28 @@ namespace GB28181.Servers
         /// <summary>跨设备汇总记录上限，「通讯记录」页从这里取数</summary>
         private const int MaxRecentEntries = 2000;
         private const int KeepaliveLogIntervalSeconds = 60;
-        /// <summary>超过这个时间没有任何消息，判定为离线（心跳周期通常 5~60 秒）</summary>
-        private const int OnlineWindowSeconds = 180;
+
+        /// <summary>
+        /// 自适应离线判定参数（可用环境变量覆盖，便于现场调整）：
+        /// GB28181_OFFLINE_ADAPTIVE / GB28181_OFFLINE_SAMPLE_COUNT / GB28181_OFFLINE_GRACE_SECONDS
+        /// / GB28181_OFFLINE_MIN_SECONDS / GB28181_OFFLINE_MAX_SECONDS / GB28181_OFFLINE_DEFAULT_SECONDS
+        /// </summary>
+        public static bool AdaptiveOfflineEnabled { get; set; } = true;
+        public static int OfflineSampleCount { get; set; } = 3;
+        public static int OfflineGraceSeconds { get; set; } = 10;
+        public static int OfflineMinSeconds { get; set; } = 15;
+        public static int OfflineMaxSeconds { get; set; } = 300;
+        public static int OfflineDefaultSeconds { get; set; } = 180;
+
+        static DeviceCommRegistry()
+        {
+            AdaptiveOfflineEnabled = ReadBoolEnv("GB28181_OFFLINE_ADAPTIVE", true);
+            OfflineSampleCount = ReadIntEnv("GB28181_OFFLINE_SAMPLE_COUNT", 3);
+            OfflineGraceSeconds = ReadIntEnv("GB28181_OFFLINE_GRACE_SECONDS", 10);
+            OfflineMinSeconds = ReadIntEnv("GB28181_OFFLINE_MIN_SECONDS", 15);
+            OfflineMaxSeconds = ReadIntEnv("GB28181_OFFLINE_MAX_SECONDS", 300);
+            OfflineDefaultSeconds = ReadIntEnv("GB28181_OFFLINE_DEFAULT_SECONDS", 180);
+        }
 
         /// <summary>
         /// 注册结果通知（设备编码，远端地址，是否注销，设备上报版本，有效版本，有效版本来源）。
@@ -110,6 +132,14 @@ namespace GB28181.Servers
             public DateTime LastKeepalive = DateTime.MinValue;
             public DateTime LastMessage = DateTime.MinValue;
             public DateTime LastKeepaliveLog = DateTime.MinValue;
+            /// <summary>最近一次从离线变为在线的时间（用于控制台“上线时间”）</summary>
+            public DateTime OnlineSince = DateTime.MinValue;
+            /// <summary>上一次登记注册间隔样本的时间（与 LastRegister 分开，避免被 RecordInbound 覆盖）</summary>
+            public DateTime LastRegisterSample = DateTime.MinValue;
+            /// <summary>最近几次心跳间隔（秒），用于自适应离线判定</summary>
+            public readonly Queue<double> HeartbeatIntervals = new Queue<double>();
+            /// <summary>最近几次注册间隔（秒），没有心跳的设备用它兜底</summary>
+            public readonly Queue<double> RegisterIntervals = new Queue<double>();
             /// <summary>设备主动注销（REGISTER expires=0）后置位，直到再次注册/心跳才恢复</summary>
             public bool ForcedOffline;
             /// <summary>设备最近一次 REGISTER 声明的 X-GB-Ver 原始值</summary>
@@ -164,6 +194,7 @@ namespace GB28181.Servers
 
             lock (rt.Lock)
             {
+                UpdateOnlineSince(rt, now);
                 rt.RemoteEP = remoteEP ?? "";
                 // 收到任何上报都说明设备回来了，解除注销标记
                 rt.ForcedOffline = false;
@@ -179,6 +210,7 @@ namespace GB28181.Servers
                 }
                 if (isKeepalive)
                 {
+                    AddInterval(rt.HeartbeatIntervals, rt.LastKeepalive, now);
                     rt.LastKeepalive = now;
                 }
                 else
@@ -263,9 +295,13 @@ namespace GB28181.Servers
             string reported = "";
             string effective = "";
             string source = "";
+            DateTime now = DateTime.Now;
             lock (rt.Lock)
             {
-                rt.LastRegister = DateTime.Now;
+                UpdateOnlineSince(rt, now);
+                AddInterval(rt.RegisterIntervals, rt.LastRegisterSample, now);
+                rt.LastRegisterSample = now;
+                rt.LastRegister = now;
                 rt.RemoteEP = remoteEP ?? rt.RemoteEP;
                 rt.ForcedOffline = false;
                 if (resolution != null)
@@ -299,7 +335,8 @@ namespace GB28181.Servers
         /// 若设备在回填前已经发来消息，以实时值为准。在线状态不在这里置位。
         /// </summary>
         public static void Restore(string deviceId, string remoteEP, DateTime lastRegister, DateTime lastKeepalive, DateTime lastMessage,
-            string reportedVersion = "", string effectiveVersion = "", string effectiveVersionSource = "")
+            string reportedVersion = "", string effectiveVersion = "", string effectiveVersionSource = "",
+            DateTime onlineSince = default(DateTime))
         {
             if (string.IsNullOrEmpty(deviceId))
             {
@@ -311,6 +348,7 @@ namespace GB28181.Servers
                 if (rt.LastRegister == DateTime.MinValue) { rt.LastRegister = lastRegister; }
                 if (rt.LastKeepalive == DateTime.MinValue) { rt.LastKeepalive = lastKeepalive; }
                 if (rt.LastMessage == DateTime.MinValue) { rt.LastMessage = lastMessage; }
+                if (rt.OnlineSince == DateTime.MinValue) { rt.OnlineSince = onlineSince; }
                 if (string.IsNullOrEmpty(rt.RemoteEP)) { rt.RemoteEP = remoteEP ?? ""; }
                 if (string.IsNullOrEmpty(rt.ReportedVersion)) { rt.ReportedVersion = reportedVersion ?? ""; }
                 if (string.IsNullOrEmpty(rt.EffectiveVersion)) { rt.EffectiveVersion = effectiveVersion ?? ""; }
@@ -398,15 +436,17 @@ namespace GB28181.Servers
                     DateTime lastSeen = rt.LastMessage;
                     if (rt.LastKeepalive > lastSeen) { lastSeen = rt.LastKeepalive; }
                     if (rt.LastRegister > lastSeen) { lastSeen = rt.LastRegister; }
+                    int offlineThreshold = ComputeOfflineThreshold(rt);
 
                     list.Add(new DeviceRuntimeInfo
                     {
                         DeviceId = kv.Key,
                         RemoteEP = rt.RemoteEP ?? "",
-                        Online = !rt.ForcedOffline && (now - lastSeen).TotalSeconds <= OnlineWindowSeconds,
+                        Online = !rt.ForcedOffline && (now - lastSeen).TotalSeconds <= offlineThreshold,
                         LastRegister = Fmt(rt.LastRegister),
                         LastKeepalive = Fmt(rt.LastKeepalive),
                         LastMessage = Fmt(rt.LastMessage),
+                        OnlineSince = Fmt(rt.OnlineSince),
                         LogCount = rt.Entries.Count,
                         ReportedVersion = rt.ReportedVersion ?? "",
                         EffectiveVersion = rt.EffectiveVersion ?? "",
@@ -416,6 +456,28 @@ namespace GB28181.Servers
             }
             list.Sort((a, b) => string.CompareOrdinal(a.DeviceId, b.DeviceId));
             return list;
+        }
+
+        /// <summary>
+        /// 从内存注册表移除一台设备（控制台「删除设备」使用）。
+        /// 清掉设备条目与远端地址映射；设备若仍在线并继续心跳/注册，会作为新设备重新出现。
+        /// </summary>
+        public static bool Remove(string deviceId)
+        {
+            if (string.IsNullOrEmpty(deviceId)) { return false; }
+            lock (_sync)
+            {
+                if (!_devices.Remove(deviceId)) { return false; }
+                var stale = _byEndpoint
+                    .Where(kv => string.Equals(kv.Value, deviceId, StringComparison.OrdinalIgnoreCase))
+                    .Select(kv => kv.Key)
+                    .ToList();
+                foreach (string key in stale)
+                {
+                    _byEndpoint.Remove(key);
+                }
+                return true;
+            }
         }
 
         /// <summary>某台设备最近的通讯日志（新的在前）</summary>
@@ -564,6 +626,89 @@ namespace GB28181.Servers
                     _recent.RemoveRange(0, _recent.Count - MaxRecentEntries);
                 }
             }
+        }
+
+        /// <summary>
+        /// 收到消息时更新“上线时间”：如果本次消息之前设备已离线（或从未上线），
+        /// 当前时间就是一次新的上线；在线期间不覆盖，保留首次上线时间。
+        /// 另外，历史上从来没记过上线时间（持久化里为空）的设备，收到第一条消息时补记为当前时间，
+        /// 避免控制台「上线时间」一直空白。
+        /// 调用方需持有 rt.Lock。
+        /// </summary>
+        private static void UpdateOnlineSince(DeviceRuntime rt, DateTime now)
+        {
+            DateTime lastSeen = rt.LastMessage;
+            if (rt.LastKeepalive > lastSeen) { lastSeen = rt.LastKeepalive; }
+            if (rt.LastRegister > lastSeen) { lastSeen = rt.LastRegister; }
+
+            bool wasOnline = !rt.ForcedOffline && lastSeen != DateTime.MinValue
+                             && (now - lastSeen).TotalSeconds <= ComputeOfflineThreshold(rt);
+            if (!wasOnline || rt.OnlineSince == DateTime.MinValue)
+            {
+                rt.OnlineSince = now;
+            }
+        }
+
+        /// <summary>记录一次间隔样本（只保留最近 OfflineSampleCount 个）。</summary>
+        private static void AddInterval(Queue<double> intervals, DateTime previous, DateTime now)
+        {
+            if (intervals == null || previous == DateTime.MinValue) { return; }
+            double seconds = (now - previous).TotalSeconds;
+            if (seconds <= 0 || seconds > 86400) { return; }
+
+            int limit = Math.Max(1, OfflineSampleCount);
+            intervals.Enqueue(seconds);
+            while (intervals.Count > limit)
+            {
+                intervals.Dequeue();
+            }
+        }
+
+        private static double? Average(Queue<double> intervals)
+        {
+            if (intervals == null || intervals.Count == 0) { return null; }
+            double sum = 0;
+            foreach (double value in intervals)
+            {
+                sum += value;
+            }
+            return sum / intervals.Count;
+        }
+
+        /// <summary>
+        /// 离线阈值：心跳样本优先 → 注册样本兜底 → 固定默认值。
+        /// 调用方需持有 rt.Lock。
+        /// </summary>
+        private static int ComputeOfflineThreshold(DeviceRuntime rt)
+        {
+            if (!AdaptiveOfflineEnabled) { return OfflineDefaultSeconds; }
+
+            double? average = null;
+            if (rt.HeartbeatIntervals.Count >= 2)
+            {
+                average = Average(rt.HeartbeatIntervals);
+            }
+            else if (rt.RegisterIntervals.Count >= 2)
+            {
+                average = Average(rt.RegisterIntervals);
+            }
+
+            if (!average.HasValue) { return OfflineDefaultSeconds; }
+
+            double threshold = average.Value + OfflineGraceSeconds;
+            return (int)Math.Ceiling(Math.Max(OfflineMinSeconds, Math.Min(OfflineMaxSeconds, threshold)));
+        }
+
+        private static int ReadIntEnv(string name, int fallback)
+        {
+            string value = Environment.GetEnvironmentVariable(name);
+            return int.TryParse(value, out int parsed) && parsed > 0 ? parsed : fallback;
+        }
+
+        private static bool ReadBoolEnv(string name, bool fallback)
+        {
+            string value = Environment.GetEnvironmentVariable(name);
+            return bool.TryParse(value, out bool parsed) ? parsed : fallback;
         }
 
         private static string Fmt(DateTime t)

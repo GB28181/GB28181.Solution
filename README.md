@@ -94,7 +94,7 @@ MIT & BSD v3 and later
 
 > 本节描述本项目「实现了什么、不做什么、如何对外提供服务」。模块级的实现细节见 [SolutionModules.md](./SolutionModules.md)。
 
-**当前版本：v2.0.0** —— 版本号唯一来源是解决方案根目录的 [Directory.Build.props](./Directory.Build.props) 的 `<Version>`，文档、控制台（`GB28181.WebAdmin/web/config/appsettings.js`）与程序集版本均引用该值。
+**当前版本：v2.0.0** —— 版本号唯一来源是解决方案根目录的 [Directory.Build.props](./Directory.Build.props) 的 `<Version>`，文档、控制台（WebAdmin 的 `web/config/appsettings.js`）与程序集版本均引用该值。
 
 ## 系统定位
 
@@ -104,7 +104,7 @@ MIT & BSD v3 and later
 2. **接口服务化**：把国标信令能力包装为 gRPC 接口，并通过 gRPC-HTTP 转码同时暴露 REST + Swagger；
 3. **生态对接**：对接配置服务、设备管理服务（DMS）、消息队列（NATS）。
 
-关键边界：**本项目从不直接处理媒体流**。它只与设备协商 SDP，把协商出的 `ip/port` 交给外部流媒体服务器去接收 RTP/PS。
+关键边界：信令层只与设备协商 SDP；收流既可由内置流媒体模块（`BuiltInMedia`，支持 RTP/PS 收流、H.265→H.264 转码、录像落盘与 FLV/HLS/WebRTC 分发）完成，也可交给外部流媒体服务器（ZLM / SRS / M7S）。
 
 ## 本地运行与访问地址
 
@@ -113,25 +113,31 @@ MIT & BSD v3 and later
 dotnet run --project GB28181.Solution/GB28181.Server/GB28181.Server.csproj
 
 # 另开一个终端：启动监控后台（默认 60501，只托管页面并把 /v1、/swagger、/admin/api 反代到服务端）
-dotnet run --project GB28181.WebAdmin/GB28181.WebAdmin.csproj
+dotnet run --project WebAdmin/WebAdmin.csproj
 ```
 
-启动后的本机访问地址（监控后台端口取自 `GB28181.WebAdmin/appsettings.json` 的 `Urls`，服务端端口取自 `GB28181.Server/appsettings.json` 的 `urls`）：
+启动后的本机访问地址（监控后台端口取自 `WebAdmin/appsettings.json` 的 `Urls`，服务端端口取自 `GB28181.Server/appsettings.json` 的 `urls`）：
 
 | 用途 | 本地地址 |
 | --- | --- |
-| **监控后台（后台首页）** | `http://localhost:60501/`（等价于 `/main.html`） |
+| **监控后台（登录页）** | `http://localhost:60501/login.html` |
+| **监控后台（后台首页）** | `http://localhost:60501/`（等价于 `/main.html`，未登录会跳登录页） |
 | 平台 REST 接口 | `http://localhost:60501/open/v1/{Service}/{Method}`（由监控后台**同源反代**） |
 | 后台专用接口 | `http://localhost:60501/admin/api/*`（设备列表 / 通道列表 / 刷新目录） |
 | 接口文档（Swagger） | `http://localhost:60501/swagger` |
-| 接口接入说明页 | `http://localhost:60501/index.grpc-api.html` |
+| 接口文档 | `http://localhost:60501/wiki/api-doc.html` |
 | 系统说明 / 使用手册 | `http://localhost:60501/wiki/index.html`、`http://localhost:60501/wiki/manual.html` |
 | 服务端直连（内部） | `http://localhost:82/`（只提供 REST/gRPC/Swagger，不托管页面） |
 | SIP 信令 | UDP **5061**（设备注册 / 上报的目标端口，取自 `Config/gb28181.xml` 的 `LocalPort`） |
 
+> - **后台登录（默认超级管理员）**：用户名 `admin`，密码 `admin123`；首次登录后请在「系统管理 → 用户管理」修改密码。
+>   账号、角色与系统操作日志保存在服务端数据库（随 `state/` 持久化目录挂载），服务重启或重建容器不丢失；登录会话有效期 12 小时。
+> - **控制台保存的配置落库**：平台接入配置（SIP 编码/IP/端口）、流媒体服务器清单、图像识别配置都保存在服务端数据库
+>   （同 `state/` 持久化目录），重新发布、重建容器都不会被包内默认值覆盖；`Config/gb28181.xml`、`Config/mediaServers.json`
+>   只是运行期镜像（SIP 初始化仍读 xml，保存时会自动回写）。升级前的旧文件会在首次读取时自动导入。
 > - 局域网内访问把 `localhost` 换成本机 IP（例如 `http://192.168.1.10:60501/`）；**设备注册时填的 SIP 服务器地址必须是设备可达的 IP，不能填 `localhost`**。
-> - 监控后台与接口在同一个端口（60501）上，由 `GB28181.WebAdmin` 反向代理；服务端 82 仅需本机可达。
-> - `GB28181.WebAdmin` **只做前端宿主**：页面在 `GB28181.WebAdmin/Pages/`（由 `Controllers/` 输出），静态资源在 `web/`，接口转发在 `Services/`；没有业务后端。后台接口实现在 `GB28181.Server/WebAdmin/`，统一挂在 `/admin/api` 下，与对外的 `/open/v1` 公开接口分开。
+> - 监控后台与接口在同一个端口（60501）上，由 WebAdmin 反向代理；服务端 82 仅需本机可达。
+> - WebAdmin **只做前端宿主**：页面在 `Pages/`（由 `Controllers/` 输出），静态资源在 `web/`，接口转发在 `Services/`；没有业务后端。后台接口实现在 `GB28181.Server/WebAdmin/`，统一挂在 `/admin/api` 下，与对外的 `/open/v1` 公开接口分开。
 > - 日志出现 `SIPUDPChannel Initialise ... 每个套接字地址只允许使用一次` → 5061 被占用（已有实例或其它程序），先停掉再启动。
 
 ## 实现范围与外部依赖
@@ -157,18 +163,15 @@ flowchart LR
 
 | 不做的事 | 依据 |
 | --- | --- |
-| 不接收 / 转发 / 转码视频流 | 服务端只把 SDP 协商出的 ip/port 交给外部流媒体服务器；`SIPMonitorCore` 中 RTP 接收与 `OnStreamReady` 已注释 |
-| 不做录像存储与检索服务 | 仅下发 `RecordQuery` XML 并解析设备返回的录像列表，不落地任何录像文件 |
-| 没有数据库持久化 | 默认 XML 存储；设备、目录、会话全在进程内存字典中 |
-| 不做鉴权 | `Authentication` 默认 `false`；鉴权分支的账号是临时构造的，实际不可用 |
 | 不做上下级平台级联 | `appsettings.json` 的 `Remotes`（supDomain/subDomain）无任何代码消费；`SIPMessageCore.Initialize(..., _platformList, ...)` 是空方法 |
-| 不做设备层级 / 资产模型 | 交给外部设备管理服务（DMS） |
+
+> 边界说明：媒体收流/转码/录像已由内置流媒体模块（`BuiltInMedia`）实现，也可继续对接外部流媒体服务器（ZLM / SRS / M7S）；设备、通道、注册、信令、点播会话与位置树已落 SQLite；SIP 注册支持 Digest 鉴权（`Config/gb28181.xml` 的 `Authentication`）。控制台页面与 `/admin/api/*` 需要登录（Cookie 会话），对外 REST 接口 `/open/v1/*` 仍无鉴权，不要直接暴露到公网。
 
 > 配置现状提示：`appsettings.json` 的 `SipAccounts` 段没有被任何代码绑定；`DbConfig` 仅用 `services.Configure<DbConfig>()` 注册后无人注入读取。真实 SIP 账号来自 `Config/gb28181.xml` 或 gRPC 配置服务。
 
 ## 对外接口
 
-服务端提供 8 组 gRPC 服务、共 41 个方法，同时通过 gRPC-HTTP 转码暴露为 REST（完整清单见 [接口接入说明](../GB28181.WebAdmin/web/wiki/api.html) 与 Swagger）。
+服务端提供 8 组 gRPC 服务、共 41 个方法，同时通过 gRPC-HTTP 转码暴露为 REST（完整清单见 [接口文档](../WebAdmin/Pages/wiki/api-doc.html) 与 Swagger）。
 
 | 服务 | 方法 | 说明 |
 | --- | --- | --- |

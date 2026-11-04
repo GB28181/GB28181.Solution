@@ -4,71 +4,174 @@
     <meta charset="utf-8" />
     <title>设备日志</title>
     <link rel="stylesheet" href="../assets/css/admin.css" />
+    <style>
+        .tabbar { display: flex; gap: 8px; margin-bottom: 12px; border-bottom: 1px solid var(--border); }
+        .tab {
+            padding: 8px 18px; cursor: pointer; border: none; background: transparent;
+            color: var(--text-secondary); font-size: 14px; font-weight: 600;
+            border-bottom: 2px solid transparent; border-radius: 4px 4px 0 0;
+        }
+        .tab.active { color: var(--brand, #2563eb); border-bottom-color: var(--brand, #2563eb); }
+        .live-pill .dot {
+            display: inline-block; width: 7px; height: 7px; border-radius: 50%;
+            background: #10b981; margin-right: 2px; animation: commPulse 1.4s infinite;
+        }
+        .live-pill.paused { background: #f1f5f9; color: var(--text-secondary); border-color: var(--border); }
+        .live-pill.paused .dot { background: #94a3b8; animation: none; }
+        @keyframes commPulse { 0%, 100% { opacity: 1; } 50% { opacity: .25; } }
+        .log-table { max-height: 620px; overflow: auto; }
+    </style>
 </head>
 <body>
 
-<div class="toolbar">
-    <div class="form-item">
-        <label>设备</label>
-        <select id="deviceSel" class="w-260"></select>
-    </div>
-    <div class="form-item">
-        <label>关键字</label>
-        <input type="text" id="keyword" class="w-220" placeholder="设备编码 / 方法 / 类型 / 摘要" />
-    </div>
-    <label class="text-secondary" style="font-size:13px;">
-        <input type="checkbox" id="autoRefresh" checked /> 自动刷新（3 秒）
-    </label>
-    <button class="btn btn-primary" id="btnRefresh">刷新</button>
+<div class="tabbar">
+    <button class="tab active" data-tab="dev">设备通讯日志</button>
+    <button class="tab" data-tab="op">操作日志</button>
 </div>
 
-<div class="alert info">
-    <div>
-        日志来自平台内存（每台设备最多 300 条，心跳最多 60 秒记一条），平台服务重启后会清空。<br />
-        「全部在线设备」最多合并前 20 台在线设备的最近 30 条；需要完整记录时请选择单台设备。
+<!-- ===================== 设备通讯日志 ===================== -->
+<div id="tab-dev" class="tab-panel">
+    <div class="toolbar">
+        <div class="form-item">
+            <label>设备</label>
+            <select id="deviceSel" class="w-260"></select>
+        </div>
+        <div class="form-item">
+            <label>关键字</label>
+            <input type="text" id="keyword" class="w-220" placeholder="设备编码 / 方法 / 类型 / 摘要" />
+        </div>
+        <label class="text-secondary" style="font-size:13px;">
+            <input type="checkbox" id="autoRefresh" checked /> 自动刷新（3 秒）
+        </label>
+        <button class="btn btn-primary" id="btnRefresh">刷新</button>
+    </div>
+
+    <div class="alert info">
+        <div>
+            日志来自平台内存（每台设备最多 300 条，心跳最多 60 秒记一条），平台服务重启后会清空。<br />
+            「全部在线设备」最多合并前 20 台在线设备的最近 30 条；需要完整记录时请选择单台设备。
+        </div>
+    </div>
+
+    <div class="stat-row">
+        <div class="stat">
+            <div class="label">当前范围</div>
+            <div class="value" id="statScope" style="font-size:14px;">—</div>
+        </div>
+        <div class="stat">
+            <div class="label">日志条数</div>
+            <div class="value" id="statCount">0</div>
+        </div>
+        <div class="stat">
+            <div class="label">显示条数</div>
+            <div class="value ok" id="statShown">0</div>
+        </div>
+        <div class="stat">
+            <div class="label">最近刷新</div>
+            <div class="value" id="statTime" style="font-size:14px;">—</div>
+        </div>
+    </div>
+
+    <div class="card">
+        <div class="card-head">
+            <div class="card-title">设备通讯日志</div>
+            <span class="pill brand" id="hint">加载中…</span>
+        </div>
+        <div class="table-wrap" style="max-height:620px;overflow:auto;">
+            <table class="data">
+                <thead>
+                <tr>
+                    <th class="nowrap">时间</th>
+                    <th class="nowrap">设备编码</th>
+                    <th class="nowrap">方向</th>
+                    <th class="nowrap">方法</th>
+                    <th class="nowrap">类型</th>
+                    <th>摘要</th>
+                </tr>
+                </thead>
+                <tbody id="tbody">
+                <tr><td colspan="6" class="empty">加载中…</td></tr>
+                </tbody>
+            </table>
+        </div>
     </div>
 </div>
 
-<div class="stat-row">
-    <div class="stat">
-        <div class="label">当前范围</div>
-        <div class="value" id="statScope" style="font-size:14px;">—</div>
+<!-- ===================== 操作日志 ===================== -->
+<div id="tab-op" class="tab-panel" style="display:none;">
+    <div class="toolbar">
+        <div class="form-item">
+            <label>设备</label>
+            <select id="opDeviceSel" class="w-260"><option value="">全部设备</option></select>
+        </div>
+        <div class="form-item">
+            <label>通道</label>
+            <select id="opChannelSel" class="w-260"><option value="">全部通道</option></select>
+        </div>
+        <div class="form-item">
+            <label>关键字</label>
+            <input type="text" id="opKeyword" class="w-220" placeholder="操作 / 编码 / 摘要" />
+        </div>
+        <div class="form-item">
+            <label style="font-size:13px;color:var(--text-secondary);">
+                <input type="checkbox" id="opAutoRefresh" checked /> 自动刷新
+            </label>
+            <select id="opIntervalSel" class="w-120">
+                <option value="2000">2 秒</option>
+                <option value="5000" selected>5 秒</option>
+                <option value="10000">10 秒</option>
+            </select>
+        </div>
+        <button class="btn btn-primary" id="opBtnRefresh">立即刷新</button>
+        <div class="grow"></div>
+        <span class="pill brand live-pill" id="opLivePill">
+            <span class="dot"></span><span id="opLiveText">实时刷新中</span>
+        </span>
     </div>
-    <div class="stat">
-        <div class="label">日志条数</div>
-        <div class="value" id="statCount">0</div>
-    </div>
-    <div class="stat">
-        <div class="label">显示条数</div>
-        <div class="value ok" id="statShown">0</div>
-    </div>
-    <div class="stat">
-        <div class="label">最近刷新</div>
-        <div class="value" id="statTime" style="font-size:14px;">—</div>
-    </div>
-</div>
 
-<div class="card">
-    <div class="card-head">
-        <div class="card-title">设备通讯日志</div>
-        <span class="pill brand" id="hint">加载中…</span>
+    <div class="stat-row">
+        <div class="stat">
+            <div class="label">记录总数</div>
+            <div class="value" id="opStatTotal">0</div>
+        </div>
+        <div class="stat">
+            <div class="label">成功</div>
+            <div class="value ok" id="opStatOk">0</div>
+        </div>
+        <div class="stat">
+            <div class="label">失败</div>
+            <div class="value" id="opStatFail">0</div>
+        </div>
+        <div class="stat">
+            <div class="label">最近刷新</div>
+            <div class="value" id="opStatTime" style="font-size:14px;">—</div>
+        </div>
     </div>
-    <div class="table-wrap" style="max-height:620px;overflow:auto;">
-        <table class="data">
-            <thead>
-            <tr>
-                <th class="nowrap">时间</th>
-                <th class="nowrap">设备编码</th>
-                <th class="nowrap">方向</th>
-                <th class="nowrap">方法</th>
-                <th class="nowrap">类型</th>
-                <th>摘要</th>
-            </tr>
-            </thead>
-            <tbody id="tbody">
-            <tr><td colspan="6" class="empty">加载中…</td></tr>
-            </tbody>
-        </table>
+
+    <div class="card">
+        <div class="card-head">
+            <div class="card-title">操作日志 <span class="sub">控制台调用平台接口的流水，最新的在前</span></div>
+            <span class="pill" id="opListHint">加载中…</span>
+        </div>
+        <div class="table-wrap log-table" id="opLogWrap">
+            <table class="data">
+                <thead>
+                <tr>
+                    <th class="nowrap">时间</th>
+                    <th class="nowrap">设备编码</th>
+                    <th class="nowrap">通道编码</th>
+                    <th class="nowrap">操作</th>
+                    <th class="nowrap">结果</th>
+                    <th class="nowrap">耗时</th>
+                    <th class="nowrap">来源</th>
+                    <th>说明</th>
+                </tr>
+                </thead>
+                <tbody id="opLogBody">
+                <tr><td colspan="8" class="empty">加载中…</td></tr>
+                </tbody>
+            </table>
+        </div>
     </div>
 </div>
 
@@ -78,6 +181,37 @@
 <script src="../assets/js/page.js"></script>
 <script>
     $(function () {
+
+        /* ============================================================
+         * Tab 切换：两个日志各自独立轮询，切换时停掉另一个的定时器
+         * ============================================================ */
+        var currentTab = 'dev';
+
+        function switchTab(name) {
+            currentTab = name;
+            $('.tab').removeClass('active');
+            $('.tab[data-tab="' + name + '"]').addClass('active');
+            $('.tab-panel').hide();
+            $('#tab-' + name).show();
+
+            if (name === 'op') {
+                setupTimer();          // 停掉设备日志轮询
+                opLoadDevices();
+                opLoadChannels();
+                opLoad();
+                opSchedule();
+            } else {
+                opSchedule();          // 停掉操作日志轮询
+                refresh();
+                setupTimer();
+            }
+        }
+
+        $('.tab').on('click', function () { switchTab($(this).data('tab')); });
+
+        /* ============================================================
+         * 一、设备通讯日志
+         * ============================================================ */
         var ALL = '__all__';
         var MAX_ALL_DEVICES = 20;   // 全部设备模式下最多并发查询的台数
         var PER_DEVICE_LIMIT = 30;  // 全部设备模式每台取最近多少条
@@ -224,6 +358,7 @@
 
         function setupTimer() {
             if (timer) { clearInterval(timer); timer = null; }
+            if (currentTab !== 'dev') { return; }
             if ($('#autoRefresh').is(':checked')) {
                 timer = setInterval(refresh, 3000);
             }
@@ -236,10 +371,169 @@
         });
         $('#autoRefresh').on('change', setupTimer);
 
+        /* ============================================================
+         * 二、操作日志（原「操作日志」菜单页合并至此）
+         * ============================================================ */
+        var OP_LIMIT = 500;
+        var opState = { logs: [], channels: [], loading: false, timer: null };
+
+        function opLoadDevices() {
+            GB.Api.adminGet('/devices').done(function (rep) {
+                var list = (rep && rep.devices) || [];
+                var keep = $('#opDeviceSel').val() || '';
+                var html = '<option value="">全部设备</option>';
+                list.forEach(function (d) {
+                    var id = d.deviceId || '';
+                    if (!id) { return; }
+                    html += '<option value="' + GB.esc(id) + '">' + GB.esc(id)
+                        + (d.online ? '（在线）' : '（离线）') + '</option>';
+                });
+                $('#opDeviceSel').html(html);
+                if (keep && $('#opDeviceSel option[value="' + keep + '"]').length) {
+                    $('#opDeviceSel').val(keep);
+                }
+                /* 支持从设备页带 deviceId 打开：自动选中该设备 */
+                var preset = GB.qs('deviceId') || GB.qs('deviceid');
+                if (preset && $('#opDeviceSel option[value="' + preset + '"]').length) {
+                    $('#opDeviceSel').val(preset);
+                    opFillChannelSelect();
+                    opLoad();
+                }
+            });
+        }
+
+        function opLoadChannels() {
+            GB.Api.adminGet('/channels').done(function (rep) {
+                opState.channels = (rep && rep.channels) || [];
+                opFillChannelSelect();
+            });
+        }
+
+        function opFillChannelSelect() {
+            var dev = $('#opDeviceSel').val();
+            var cur = $('#opChannelSel').val();
+            var html = '<option value="">全部通道</option>';
+            opState.channels.forEach(function (c) {
+                if (dev && c.deviceId !== dev) { return; }
+                var id = c.channelId || '';
+                if (!id) { return; }
+                var name = c.name || '';
+                html += '<option value="' + GB.esc(id) + '">'
+                    + GB.esc(name ? (name + ' · ' + id) : id) + '</option>';
+            });
+            $('#opChannelSel').html(html);
+            if (cur) { $('#opChannelSel').val(cur); }
+            if (!$('#opChannelSel').val()) { $('#opChannelSel').val(''); }
+        }
+
+        function opRender() {
+            var kw = $.trim($('#opKeyword').val()).toLowerCase();
+            var view = opState.logs.filter(function (r) {
+                if (!kw) { return true; }
+                return ((r.deviceId || '') + ' ' + (r.channelId || '') + ' ' + (r.action || '')
+                    + ' ' + (r.detail || '') + ' ' + (r.source || '')).toLowerCase().indexOf(kw) >= 0;
+            });
+
+            var ok = 0, fail = 0;
+            opState.logs.forEach(function (r) { if (r.success === true) { ok++; } else { fail++; } });
+
+            var $wrap = $('#opLogWrap');
+            var top = $wrap.scrollTop();
+            if (!view.length) {
+                $('#opLogBody').html('<tr><td colspan="8" class="empty">'
+                    + (opState.logs.length ? '没有匹配的记录' : '暂无操作记录（在平台上执行点播、云台、查询等操作后出现）')
+                    + '</td></tr>');
+            } else {
+                var html = '';
+                view.forEach(function (r) {
+                    var result = r.success === true
+                        ? '<span class="pill on">成功</span>'
+                        : '<span class="pill off">失败</span>';
+                    html += '<tr>' +
+                        '<td class="mono nowrap">' + GB.esc(r.time || '') + '</td>' +
+                        '<td class="mono nowrap">' + GB.esc(r.deviceId || '—') + '</td>' +
+                        '<td class="mono nowrap">' + GB.esc(r.channelId || '—') + '</td>' +
+                        '<td class="nowrap">' + GB.esc(r.action || '') + '</td>' +
+                        '<td class="nowrap">' + result + '</td>' +
+                        '<td class="mono nowrap">' + GB.esc(r.latencyMs) + ' ms</td>' +
+                        '<td class="mono nowrap">' + GB.esc(r.source || '—') + '</td>' +
+                        '<td>' + GB.esc(r.detail || '') + '</td>' +
+                        '</tr>';
+                });
+                $('#opLogBody').html(html);
+            }
+            $wrap.scrollTop(top);
+
+            $('#opStatTotal').text(opState.logs.length);
+            $('#opStatOk').text(ok);
+            $('#opStatFail').text(fail).toggleClass('bad', fail > 0);
+            $('#opListHint').text('共 ' + opState.logs.length + ' 条'
+                + (kw ? '，匹配 ' + view.length + ' 条' : ''));
+        }
+
+        function opLoad() {
+            if (opState.loading) { return; }
+            opState.loading = true;
+            $('#opBtnRefresh').prop('disabled', true);
+
+            var qs = '/oplogs?limit=' + OP_LIMIT
+                + '&deviceId=' + encodeURIComponent($('#opDeviceSel').val() || '')
+                + '&channelId=' + encodeURIComponent($('#opChannelSel').val() || '');
+
+            GB.Api.adminGet(qs)
+                .done(function (rep) {
+                    opState.logs = (rep && rep.logs) || [];
+                    opRender();
+                    $('#opStatTime').text((rep && rep.serverTime) || new Date().toLocaleTimeString());
+                    $('#opLivePill').removeClass('paused');
+                    $('#opLiveText').text('实时刷新中');
+                })
+                .fail(function (xhr) {
+                    $('#opLivePill').addClass('paused');
+                    $('#opLiveText').text('连接异常');
+                    GB.toast('读取操作日志失败：' + GB.Api.errText(xhr));
+                })
+                .always(function () {
+                    opState.loading = false;
+                    $('#opBtnRefresh').prop('disabled', false);
+                });
+        }
+
+        function opSchedule() {
+            if (opState.timer) { clearTimeout(opState.timer); opState.timer = null; }
+            if (currentTab !== 'op' || !$('#opAutoRefresh').is(':checked')) {
+                $('#opLivePill').addClass('paused');
+                $('#opLiveText').text(currentTab === 'op' ? '已暂停' : '未激活');
+                return;
+            }
+            var ms = parseInt($('#opIntervalSel').val(), 10) || 5000;
+            opState.timer = setTimeout(function () {
+                if (!document.hidden) { opLoad(); }
+                opSchedule();
+            }, ms);
+        }
+
+        $('#opKeyword').on('input', opRender);
+        $('#opDeviceSel').on('change', function () { opFillChannelSelect(); opLoad(); });
+        $('#opChannelSel').on('change', opLoad);
+        $('#opBtnRefresh').on('click', opLoad);
+        $('#opIntervalSel').on('change', opSchedule);
+        $('#opAutoRefresh').on('change', function () {
+            if (this.checked) { opLoad(); }
+            opSchedule();
+        });
+
+        /* ============================================================
+         * 初始化：设备通讯日志为默认页；?tab=op 直接打开操作日志
+         * ============================================================ */
         loadDevices().always(function () {
             refresh();
             setupTimer();
         });
+
+        if (GB.qs('tab') === 'op') {
+            switchTab('op');
+        }
     });
 </script>
 </body>

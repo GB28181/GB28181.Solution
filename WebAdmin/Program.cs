@@ -21,6 +21,12 @@ builder.Services.AddHttpClient("proxy", client =>
     client.Timeout = TimeSpan.FromSeconds(120);
 });
 
+// 登录态校验：页面导航时带 Cookie 问一次服务端，超时要短，避免拖慢页面
+builder.Services.AddHttpClient("authCheck", client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(5);
+});
+
 var app = builder.Build();
 
 // 接口路径（/v1、/swagger、/admin/api）先走代理，其余交给静态资源与 Controller
@@ -34,6 +40,9 @@ app.UseStaticFiles(new StaticFileOptions
         ctx.Context.Response.Headers.CacheControl = "no-cache, no-store, must-revalidate";
     }
 });
+
+// 未登录访问页面统一跳登录页（接口由反代与服务端各自鉴权）
+app.UseMiddleware<AuthGateMiddleware>();
 
 app.MapControllers();
 

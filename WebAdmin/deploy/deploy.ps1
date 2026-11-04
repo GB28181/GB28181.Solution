@@ -131,10 +131,28 @@ if ($LASTEXITCODE -ne 0) { throw "scp failed" }
 # Replaced app dirs must be wiped first: tar extraction only overwrites, so files
 # removed from the package (e.g. a deleted page) would otherwise stay in the image.
 # state/ recordings/ logs/ are runtime data and are left untouched.
-$remoteCmd = "set -e; mkdir -p $RemoteDir; cd $RemoteDir; " +
-             "rm -rf server webadmin; " +
-             "tar -xzf /tmp/gb28181-test.tar.gz; rm -f /tmp/gb28181-test.tar.gz; " +
-             "echo EXTRACT_OK; ls -1 $RemoteDir"
+#
+# Config/ files edited from the console (platform SIP config, media server list,
+# probe schedule, vision settings) must survive a redeploy: back them up before
+# wiping server/, then restore them over the freshly extracted defaults.
+$remoteScript = @'
+set -e
+mkdir -p {0}
+cd {0}
+mkdir -p .config-keep
+for f in gb28181.xml mediaServers.json vision.json schedule.db schedule.db-wal schedule.db-shm; do
+  if [ -f server/app/Config/$f ]; then cp -f server/app/Config/$f .config-keep/$f; fi
+done
+rm -rf server webadmin
+tar -xzf /tmp/gb28181-test.tar.gz
+rm -f /tmp/gb28181-test.tar.gz
+for f in .config-keep/*; do
+  if [ -f "$f" ]; then cp -f "$f" server/app/Config/; fi
+done
+echo EXTRACT_OK
+ls -1 {0}
+'@
+$remoteCmd = $remoteScript -f $RemoteDir
 $out = & ssh -o BatchMode=yes -o StrictHostKeyChecking=no $Target $remoteCmd
 if ($LASTEXITCODE -ne 0) { throw "remote extract failed" }
 $out

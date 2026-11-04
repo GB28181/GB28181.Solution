@@ -34,6 +34,14 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- 视频内容识别 YOLO 模型：随 Server 部署复制到输出目录 Models/ -->
+    <None Include="..\VideoVision\Models\yolov8n.onnx" Condition="Exists('..\VideoVision\Models\yolov8n.onnx')">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <Link>Models\yolov8n.onnx</Link>
+    </None>
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="Consul" Version="1.6.10.7" />
     <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
     <!-- 定时任务表：流媒体服务器状态定时探查（Config/schedule.db） -->
@@ -53,6 +61,7 @@
     <ProjectReference Include="..\GB28181.SIPSorcery\GB28181.SIPSorcery.csproj" />
     <ProjectReference Include="..\GrpcHttpApi\Microsoft.AspNetCore.Grpc.Swagger\Microsoft.AspNetCore.Grpc.Swagger.csproj" />
     <ProjectReference Include="..\GB28181.Cache\GB28181.Cache.csproj" />
+    <ProjectReference Include="..\VideoVision\VideoVision.csproj" />
   </ItemGroup>
 
   <ProjectExtensions><VisualStudio><UserProperties appsettings_1json__JsonSchema="" /></VisualStudio></ProjectExtensions>

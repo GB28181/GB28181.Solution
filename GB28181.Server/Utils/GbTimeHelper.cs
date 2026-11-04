@@ -46,6 +46,26 @@ namespace GB28181.Server.Utils
             return (ulong)(parsed.ToUniversalTime() - UnixEpochUtc).TotalSeconds;
         }
 
+        /// <summary>
+        /// 判断录像项的时间段是否与查询区间有交集。
+        /// 设备常忽略查询区间直接返回当前录像文件（甚至范围外的文件），这里按时间段过滤，
+        /// 避免页面列出不在检索区间内的录像。任一时间无法解析时按保留处理，避免误过滤设备数据。
+        /// </summary>
+        public static bool IsRangeOverlap(string itemStart, string itemEnd, DateTime begin, DateTime end)
+        {
+            DateTime start, stop;
+            if (!DateTime.TryParse(itemStart, out start) || !DateTime.TryParse(itemEnd, out stop))
+            {
+                return true;
+            }
+            // 结束时间不晚于开始时间说明数据不规范，保留
+            if (stop <= start)
+            {
+                return true;
+            }
+            return start < end && stop > begin;
+        }
+
         /// <summary>解析为本地 DateTime；无法解析时抛 FormatException</summary>
         public static DateTime ToLocalDateTime(string value)
         {

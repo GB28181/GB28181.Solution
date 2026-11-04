@@ -240,6 +240,7 @@ namespace GB28181.Server.OpenApi.Controllers
                     message = result.Message,
                     type = result.Type,
                     image = result.Image == null ? "" : Convert.ToBase64String(result.Image),
+                    image_format = result.ImageFormat ?? "jpg",
                     image_url = result.ImageUrl ?? ""
                 });
             }

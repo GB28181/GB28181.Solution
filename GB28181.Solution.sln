@@ -1,4 +1,4 @@
-﻿
+
 Microsoft Visual Studio Solution File, Format Version 12.00
 # Visual Studio Version 17
 VisualStudioVersion = 17.2.32630.192
@@ -44,6 +44,8 @@ EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "BuiltInMedia", "BuiltInMedia\BuiltInMedia.csproj", "{75B0DEA5-BFE5-4502-BBCF-F623A6911ADE}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "GB28181.Cache", "GB28181.Cache\GB28181.Cache.csproj", "{0E3C8D7F-03EA-4E01-9818-DCDFEB664E1E}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "VideoVision", "VideoVision\VideoVision.csproj", "{CC2CB21E-1BA7-4706-97D5-59B4BB72B252}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
@@ -265,6 +267,22 @@ Global
 		{0E3C8D7F-03EA-4E01-9818-DCDFEB664E1E}.Release|x64.Build.0 = Release|Any CPU
 		{0E3C8D7F-03EA-4E01-9818-DCDFEB664E1E}.Release|x86.ActiveCfg = Release|Any CPU
 		{0E3C8D7F-03EA-4E01-9818-DCDFEB664E1E}.Release|x86.Build.0 = Release|Any CPU
+		{CC2CB21E-1BA7-4706-97D5-59B4BB72B252}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{CC2CB21E-1BA7-4706-97D5-59B4BB72B252}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{CC2CB21E-1BA7-4706-97D5-59B4BB72B252}.Debug|Mixed Platforms.ActiveCfg = Debug|Any CPU
+		{CC2CB21E-1BA7-4706-97D5-59B4BB72B252}.Debug|Mixed Platforms.Build.0 = Debug|Any CPU
+		{CC2CB21E-1BA7-4706-97D5-59B4BB72B252}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{CC2CB21E-1BA7-4706-97D5-59B4BB72B252}.Debug|x64.Build.0 = Debug|Any CPU
+		{CC2CB21E-1BA7-4706-97D5-59B4BB72B252}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{CC2CB21E-1BA7-4706-97D5-59B4BB72B252}.Debug|x86.Build.0 = Debug|Any CPU
+		{CC2CB21E-1BA7-4706-97D5-59B4BB72B252}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{CC2CB21E-1BA7-4706-97D5-59B4BB72B252}.Release|Any CPU.Build.0 = Release|Any CPU
+		{CC2CB21E-1BA7-4706-97D5-59B4BB72B252}.Release|Mixed Platforms.ActiveCfg = Release|Any CPU
+		{CC2CB21E-1BA7-4706-97D5-59B4BB72B252}.Release|Mixed Platforms.Build.0 = Release|Any CPU
+		{CC2CB21E-1BA7-4706-97D5-59B4BB72B252}.Release|x64.ActiveCfg = Release|Any CPU
+		{CC2CB21E-1BA7-4706-97D5-59B4BB72B252}.Release|x64.Build.0 = Release|Any CPU
+		{CC2CB21E-1BA7-4706-97D5-59B4BB72B252}.Release|x86.ActiveCfg = Release|Any CPU
+		{CC2CB21E-1BA7-4706-97D5-59B4BB72B252}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

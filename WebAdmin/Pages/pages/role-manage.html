@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8" />
+    <title>角色管理</title>
+    <link rel="stylesheet" href="../assets/css/admin.css" />
+    <style>
+        .perm-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 14px; }
+        .perm-group { grid-column: 1 / -1; font-size: 12px; color: var(--text-secondary); margin-top: 8px; font-weight: 600; }
+        .perm-item { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+        .perm-item input { margin: 0; }
+        .perm-tags { display: flex; flex-wrap: wrap; gap: 4px; max-width: 420px; }
+        .perm-tags .pill { font-size: 11px; padding: 1px 8px; }
+        .modal-card.wide { max-width: 560px; }
+    </style>
+</head>
+<body>
+
+<div class="toolbar">
+    <div class="alert info" style="margin:0;border:none;background:transparent;padding:0;">
+        <div>角色决定账号可访问的菜单；<b>超级管理员</b>角色固定拥有全部权限，不可裁剪。</div>
+    </div>
+    <div class="grow"></div>
+    <button class="btn btn-primary" id="btnNew">新增角色</button>
+    <button class="btn btn-plain" id="btnRefresh">刷新</button>
+</div>
+
+<div class="card">
+    <div class="card-head">
+        <div class="card-title">角色列表</div>
+        <span class="pill" id="listHint">加载中…</span>
+    </div>
+    <div class="table-wrap">
+        <table class="data">
+            <thead>
+            <tr>
+                <th class="nowrap">编码</th>
+                <th class="nowrap">名称</th>
+                <th>说明</th>
+                <th>可访问菜单</th>
+                <th class="nowrap">类型</th>
+                <th class="nowrap">状态</th>
+                <th class="nowrap">操作</th>
+            </tr>
+            </thead>
+            <tbody id="tbody">
+            <tr><td colspan="7" class="empty">加载中…</td></tr>
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<!-- 新增 / 编辑角色 -->
+<div class="modal-mask" id="roleModal">
+    <div class="modal-card wide">
+        <div class="modal-head" id="modalTitle">新增角色</div>
+        <div class="modal-body">
+            <div class="field">
+                <label>角色编码</label>
+                <input type="text" id="fCode" placeholder="英文/数字，如 operator，创建后不可修改" autocomplete="off" />
+            </div>
+            <div class="field">
+                <label>角色名称</label>
+                <input type="text" id="fName" placeholder="如：运维人员" autocomplete="off" />
+            </div>
+            <div class="field">
+                <label>说明</label>
+                <input type="text" id="fDesc" placeholder="可选，描述该角色的职责" autocomplete="off" />
+            </div>
+            <div class="field">
+                <label>可访问菜单</label>
+                <div class="perm-grid" id="permGrid"></div>
+                <div class="hint" id="permHint"></div>
+            </div>
+            <div class="field field-inline">
+                <input type="checkbox" id="fEnabled" checked />
+                <label for="fEnabled" style="margin:0;">启用该角色</label>
+            </div>
+        </div>
+        <div class="modal-foot">
+            <button type="button" class="btn btn-plain" id="btnCancel">取消</button>
+            <button type="button" class="btn btn-primary" id="btnSave">保存</button>
+        </div>
+    </div>
+</div>
+
+<script src="../assets/common/js/jquery-1.12.4.js"></script>
+<script src="../config/appsettings.js"></script>
+<script src="../assets/js/api.js"></script>
+<script src="../assets/js/page.js"></script>
+<script>
+    $(function () {
+        var roles = [];
+        var permissions = [];
+        var editingCode = '';
+        var allChecked = false;
+        var originalPerms = '';
+
+        function permNames(role) {
+            var perms = (role.permissions || '').trim();
+            if (perms === '*') { return ['全部权限']; }
+            if (!perms) { return []; }
+            return perms.split(',').map(function (p) {
+                var path = p.trim();
+                for (var i = 0; i < permissions.length; i++) {
+                    if (permissions[i].path === path) { return permissions[i].name; }
+                }
+                return path;
+            }).filter(function (x) { return !!x; });
+        }
+
+        function render() {
+            $('#listHint').text('共 ' + roles.length + ' 个角色');
+            var $tb = $('#tbody');
+            if (!roles.length) {
+                $tb.html('<tr><td colspan="7" class="empty">暂无角色</td></tr>');
+                return;
+            }
+
+            var html = '';
+            roles.forEach(function (r) {
+                var tags = permNames(r);
+                var tagsHtml = tags.length
+                    ? '<div class="perm-tags">' + tags.map(function (n) { return '<span class="pill brand">' + GB.esc(n) + '</span>'; }).join('') + '</div>'
+                    : '<span class="text-secondary" style="font-size:12px;">无</span>';
+                var status = r.enabled ? '<span class="pill on">启用</span>' : '<span class="pill off">停用</span>';
+                var type = r.builtin ? '<span class="pill">内置</span>' : '<span class="pill">自定义</span>';
+                html += '<tr>' +
+                    '<td class="mono nowrap">' + GB.esc(r.code) + '</td>' +
+                    '<td class="nowrap">' + GB.esc(r.name) + '</td>' +
+                    '<td>' + GB.esc(r.description || '—') + '</td>' +
+                    '<td>' + tagsHtml + '</td>' +
+                    '<td class="nowrap">' + type + '</td>' +
+                    '<td class="nowrap">' + status + '</td>' +
+                    '<td class="actions nowrap">' +
+                    '<button class="btn btn-plain" data-edit="' + GB.esc(r.code) + '">编辑</button>' +
+                    (r.builtin ? '' : '<button class="btn btn-plain" data-del="' + GB.esc(r.code) + '">删除</button>') +
+                    '</td></tr>';
+            });
+            $tb.html(html);
+        }
+
+        function load() {
+            GB.Api.listRoles().done(function (rep) {
+                roles = (rep && rep.roles) || [];
+                render();
+            }).fail(function (xhr) { GB.toast('加载角色失败：' + GB.Api.errText(xhr)); });
+        }
+
+        function loadPermissions(cb) {
+            GB.Api.listPermissions().done(function (rep) {
+                permissions = (rep && rep.items) || [];
+                if (cb) { cb(); }
+            }).fail(function (xhr) { GB.toast('加载权限项失败：' + GB.Api.errText(xhr)); });
+        }
+
+        function renderPermGrid(role) {
+            var perms = role ? (role.permissions || '').trim() : '';
+            allChecked = perms === '*';
+            var selected = allChecked ? [] : perms.split(',').map(function (s) { return s.trim(); });
+
+            var html = '';
+            var lastGroup = '';
+            permissions.forEach(function (p) {
+                if (p.group !== lastGroup) {
+                    html += '<div class="perm-group">' + GB.esc(p.group) + '</div>';
+                    lastGroup = p.group;
+                }
+                var checked = allChecked || selected.indexOf(p.path) >= 0;
+                html += '<label class="perm-item"><input type="checkbox" class="perm-chk" value="' + GB.esc(p.path) + '"'
+                    + (checked ? ' checked' : '') + ' />' + GB.esc(p.name) + '</label>';
+            });
+            $('#permGrid').html(html);
+            $('#permGrid .perm-chk').prop('disabled', allChecked);
+            $('#permHint').text(allChecked ? '超级管理员固定拥有全部权限，不可裁剪。' : '勾选该角色可访问的菜单。');
+        }
+
+        function openModal(role) {
+            editingCode = role ? role.code : '';
+            originalPerms = role ? (role.permissions || '') : '';
+            $('#modalTitle').text(role ? '编辑角色' : '新增角色');
+            $('#fCode').val(role ? role.code : '').prop('disabled', !!role);
+            $('#fName').val(role ? role.name : '');
+            $('#fDesc').val(role ? role.description : '');
+            $('#fEnabled').prop('checked', role ? role.enabled : true);
+            $('#fEnabled').prop('disabled', !!role && role.code === 'admin');
+            renderPermGrid(role);
+            $('#roleModal').addClass('show');
+            if (!role) { $('#fCode').focus(); }
+        }
+
+        function closeModal() { $('#roleModal').removeClass('show'); }
+
+        $('#btnNew').on('click', function () { openModal(null); });
+        $('#btnCancel').on('click', closeModal);
+        $('#roleModal').on('click', function (e) { if (e.target === this) { closeModal(); } });
+
+        $('#btnSave').on('click', function () {
+            var code = $.trim($('#fCode').val());
+            var name = $.trim($('#fName').val());
+            var desc = $.trim($('#fDesc').val());
+            var enabled = $('#fEnabled').is(':checked');
+            if (!editingCode && !code) { GB.toast('请输入角色编码'); return; }
+            if (!name) { GB.toast('请输入角色名称'); return; }
+
+            var perms = '*';
+            if (!allChecked) {
+                var list = [];
+                $('#permGrid .perm-chk:checked').each(function () { list.push($(this).val()); });
+                // 保留权限目录里没有的既有路径（历史/手工配置），避免编辑一次被静默清掉
+                var catalogPaths = {};
+                $('#permGrid .perm-chk').each(function () { catalogPaths[$(this).val()] = true; });
+                (originalPerms.split(',') || []).forEach(function (p) {
+                    var path = $.trim(p);
+                    if (path && !catalogPaths[path] && list.indexOf(path) < 0) { list.push(path); }
+                });
+                perms = list.join(',');
+            }
+
+            var body = { code: code, name: name, description: desc, permissions: perms, enabled: enabled };
+            var $btn = $(this).prop('disabled', true).text('保存中…');
+            var req = editingCode ? GB.Api.updateRole(editingCode, body) : GB.Api.createRole(body);
+            req.done(function (rep) {
+                if (!rep || rep.success !== true) { GB.toast((rep && rep.message) || '保存失败'); return; }
+                closeModal();
+                load();
+                GB.toast(editingCode ? '已保存' : '已创建');
+            }).fail(function (xhr) {
+                GB.toast('保存失败：' + GB.Api.errText(xhr));
+            }).always(function () {
+                $btn.prop('disabled', false).text('保存');
+            });
+        });
+
+        $('#tbody').on('click', 'button[data-edit]', function () {
+            var code = String($(this).data('edit'));
+            for (var i = 0; i < roles.length; i++) {
+                if (roles[i].code === code) { openModal(roles[i]); return; }
+            }
+        });
+
+        $('#tbody').on('click', 'button[data-del]', function () {
+            var code = String($(this).data('del'));
+            if (!confirm('确认删除角色「' + code + '」？')) { return; }
+            GB.Api.deleteRole(code).done(function (rep) {
+                if (!rep || rep.success !== true) { GB.toast((rep && rep.message) || '删除失败'); return; }
+                load();
+                GB.toast('已删除');
+            }).fail(function (xhr) { GB.toast('删除失败：' + GB.Api.errText(xhr)); });
+        });
+
+        $('#btnRefresh').on('click', load);
+
+        loadPermissions(function () { load(); });
+    });
+</script>
+</body>
+</html>

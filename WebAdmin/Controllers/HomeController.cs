@@ -3,7 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace GB28181.WebAdmin.Controllers;
 
-/// <summary>监控后台入口页：首页跳转、主框架、接口接入说明。</summary>
+/// <summary>监控后台入口页：首页跳转、主框架。</summary>
 public sealed class HomeController : ControllerBase
 {
     private readonly PageContentService _pages;
@@ -19,7 +19,4 @@ public sealed class HomeController : ControllerBase
 
     [HttpGet("/main.html")]
     public IActionResult Main() => _pages.Get("main.html");
-
-    [HttpGet("/index.grpc-api.html")]
-    public IActionResult GrpcApi() => _pages.Get("index.grpc-api.html");
 }

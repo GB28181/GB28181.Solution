@@ -1,4 +1,7 @@
-﻿namespace GB28181.WinTool
+﻿﻿using System;
+using System.Windows.Forms;
+
+namespace GB28181.WinTool
 {
     static class Program
     {

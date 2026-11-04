@@ -11,7 +11,7 @@
     <button class="btn btn-primary" id="btnSave">保存配置</button>
     <button class="btn btn-plain" id="btnReload">重新读取</button>
     <span class="grow"></span>
-    <span class="pill" id="pathPill">配置文件：—</span>
+    <span class="pill" id="pathPill">存储：服务端数据库</span>
 </div>
 
 <div class="alert info" id="topTip">
@@ -19,7 +19,7 @@
         这份配置决定<strong>本平台以什么身份、在哪个地址端口上被设备注册</strong>：
         设备 / 下级平台侧要填的「SIP 服务器 ID / SIP 域 / SIP 服务器地址 / 端口」全部由下面的
         <code>LocalID / LocalIP / LocalPort</code> 决定。<br />
-        保存会写回服务端 <code>Config/gb28181.xml</code>（写前自动备份）。
+        保存会存入服务端数据库，并回写 <code>Config/gb28181.xml</code> 作为运行期镜像（写前自动备份）。
         <strong>SIP 通道在服务端启动时绑定 UDP 端口，保存后必须重启服务端才生效。</strong>
     </div>
 </div>
@@ -249,13 +249,13 @@
             loadedMedia.ip = mediaIp || '';
             loadedMedia.port = mediaPort || 0;
 
-            $('#pathPill').text('配置文件：' + (GB.Api.field(o, ['configPath', 'config_path'], '—') || '—'));
+            $('#pathPill').text('存储：服务端数据库 · 运行期镜像 ' + (GB.Api.field(o, ['configPath', 'config_path'], '—') || '—'));
 
             var needRestart = GB.Api.field(o, ['restartRequired', 'restart_required'], false) === true;
             var $tip = $('#restartTip');
             if (needRestart) {
                 $tip.attr('class', 'alert warn').css('display', 'block').html(
-                    '<div><strong>有改动尚未生效</strong>：配置文件比当前进程启动时间新。请重启服务端（<code>GB28181.Server</code>）后再让设备注册。</div>'
+                    '<div><strong>有改动尚未生效</strong>：保存的配置比当前进程启动时间新。请重启服务端（<code>GB28181.Server</code>）后再让设备注册。</div>'
                 );
             } else {
                 $tip.css('display', 'none');
@@ -274,7 +274,7 @@
                     return;
                 }
                 fill(rep);
-                GB.log('#logBox', '已读取配置文件：' + msg);
+                GB.log('#logBox', '已读取配置：' + msg);
             }).fail(function (xhr) {
                 GB.log('#logBox', GB.fail(xhr, '读取平台配置'), 'err');
             });
@@ -298,7 +298,7 @@
 
             var warn = (o.localIp === '127.0.0.1' || o.localIp === 'localhost')
                 ? '\n\n注意：LocalIP 是 ' + o.localIp + '，设备将无法注册上来。' : '';
-            if (!window.confirm('将写回 Config/gb28181.xml（写前自动备份），并需要重启服务端才生效。\n\n继续？' + warn)) {
+            if (!window.confirm('将保存到服务端数据库，并回写 Config/gb28181.xml 作为运行期镜像（写前自动备份）；保存后需要重启服务端才生效。\n\n继续？' + warn)) {
                 return;
             }
 

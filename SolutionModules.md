@@ -89,7 +89,7 @@ Program.Main
 | 接口 | 说明 | 实现 |
 | --- | --- | --- |
 | `GET /admin/api/devices` | 设备列表（SIP 注册表 + 已落库通道数） | `WebAdminApi` |
-| `GET /admin/api/channels` | 通道列表（直接读 `gb_channel`，不发 SIP 指令） | `WebAdminApi` |
+| `GET /admin/api/channels` | 通道列表（直接读平台已落库的通道，不发 SIP 指令） | `WebAdminApi` |
 | `POST /admin/api/channels/refresh` | 向在线设备下发目录查询，等待目录落库 | `WebAdminChannelRefreshService` |
 
 约定：`/admin/api` 只服务控制台页面，可以随前端一起调整；需要给外部对接的能力才放进 proto 的 `/open/v1`。
@@ -278,7 +278,7 @@ dotnet run --project GB28181.WebAdmin/GB28181.WebAdmin.csproj
 | 平台 REST 接口 | `http://localhost:60501/open/v1/{Service}/{Method}` | 由监控后台同源反代到服务端 |
 | 后台专用接口 | `http://localhost:60501/admin/api/*` | 实现在 `GB28181.Server/WebAdmin/`，与 `/open/v1` 分开 |
 | 接口文档（Swagger） | `http://localhost:60501/swagger` | 可在线试调全部接口 |
-| 接口接入说明页 | `http://localhost:60501/index.grpc-api.html` | 页面内链到 Swagger |
+| 接口文档 | `http://localhost:60501/wiki/api-doc.html` | 两套接口的调用约定、清单与一键连通性测试 |
 | 系统说明 / 使用手册 | `http://localhost:60501/wiki/index.html`、`http://localhost:60501/wiki/manual.html` | 控制台「帮助文档」菜单 |
 | SIP 信令 | UDP **5061** | 设备注册 / 上报的目标端口，取自 `Config/gb28181.xml` 的 `LocalPort` |
 | 服务端直连（内部） | `http://127.0.0.1:82` | 只提供 REST/gRPC/Swagger，不托管页面 |

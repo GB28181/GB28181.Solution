@@ -10,13 +10,14 @@ namespace GB28181.Server.Data
     /// 放在 state/ 下是因为该目录在容器里是挂载卷（docker-compose 的 ./state:/app/state），
     /// 重新发布/重建容器不会丢设备、位置树、名称与标签等控制台维护的数据。
     /// 旧版本放在 Config/ 下，首次启动会自动迁移过去。
-    /// 与流媒体探查计划库（Config/schedule.db）分开存放：那个库由探查任务独占。
+    /// 流媒体定时探查计划（v10 前独立 schedule.db）与点播会话补发 BYE 记录（v10 前 live_sessions.json）
+    /// 自 v10 起也并入本库，统一备份与迁移。
     /// 迁移用 schema_version 表记录已应用的版本，保证同一份建表 SQL 不会重复执行。
     /// </summary>
     internal static class GbDatabase
     {
         /// <summary>当前 schema 版本，新增表/字段时 +1 并追加一段迁移 SQL</summary>
-        internal const int SchemaVersion = 7;
+        internal const int SchemaVersion = 10;
 
         private static readonly object _lock = new object();
         private static bool _created;
@@ -106,7 +107,19 @@ CREATE TABLE IF NOT EXISTS schema_version (
                     {
                         ApplyMigration(conn, 7, V7);
                     }
-                    // 后续版本在这里继续 if (current < 8) ApplyMigration(conn, 8, V8);
+                    if (current < 8)
+                    {
+                        ApplyMigration(conn, 8, V8);
+                    }
+                    if (current < 9)
+                    {
+                        ApplyMigration(conn, 9, V9);
+                    }
+                    if (current < 10)
+                    {
+                        ApplyMigration(conn, 10, V10);
+                    }
+                    // 后续版本在这里继续 if (current < 11) ApplyMigration(conn, 11, V11);
                 });
 
                 _created = true;
@@ -297,6 +310,97 @@ CREATE TABLE IF NOT EXISTS gb_operation_log (
 
 CREATE INDEX IF NOT EXISTS idx_gb_oplog_time ON gb_operation_log(time);
 CREATE INDEX IF NOT EXISTS idx_gb_oplog_device ON gb_operation_log(device_id, time);
+";
+
+        /// <summary>
+        /// v8：设备最近一次「离线后重新上线」的时间（控制台显示“上线时间”）。
+        /// </summary>
+        private const string V8 = @"
+ALTER TABLE gb_device ADD COLUMN online_since TEXT NULL;
+";
+
+        /// <summary>
+        /// v9：控制台登录与权限（角色 / 用户 / 登录会话）+ 系统操作日志。
+        /// 角色权限存菜单路径逗号串，"*" 表示全部；用户、角色删除只做物理删除，日志保留。
+        /// </summary>
+        private const string V9 = @"
+CREATE TABLE IF NOT EXISTS gb_role (
+  code        TEXT PRIMARY KEY,
+  name        TEXT NOT NULL,
+  description TEXT NULL,
+  permissions TEXT NULL,
+  builtin     INTEGER NOT NULL DEFAULT 0,
+  enabled     INTEGER NOT NULL DEFAULT 1,
+  created_at  TEXT NOT NULL,
+  updated_at  TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS gb_user (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  username      TEXT NOT NULL UNIQUE,
+  password_hash TEXT NOT NULL,
+  display_name  TEXT NULL,
+  role_code     TEXT NOT NULL,
+  enabled       INTEGER NOT NULL DEFAULT 1,
+  created_at    TEXT NOT NULL,
+  updated_at    TEXT NOT NULL,
+  last_login_at TEXT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_gb_user_role ON gb_user(role_code);
+
+CREATE TABLE IF NOT EXISTS gb_user_session (
+  token      TEXT PRIMARY KEY,
+  user_id    INTEGER NOT NULL,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  ip         TEXT NULL,
+  user_agent TEXT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_gb_session_expires ON gb_user_session(expires_at);
+
+CREATE TABLE IF NOT EXISTS gb_system_log (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  time        TEXT NOT NULL,
+  user_id     INTEGER NULL,
+  username    TEXT NULL,
+  display_name TEXT NULL,
+  action      TEXT NOT NULL,
+  action_name TEXT NULL,
+  result      TEXT NULL,
+  detail      TEXT NULL,
+  ip          TEXT NULL,
+  user_agent  TEXT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_gb_syslog_time ON gb_system_log(time);
+CREATE INDEX IF NOT EXISTS idx_gb_syslog_action ON gb_system_log(action);
+";
+
+        /// <summary>
+        /// v10：把原来独立的 schedule.db（流媒体定时探查计划）与 live_sessions.json（点播会话补发 BYE 记录）
+        /// 并入主库 gb28181.db（state 挂载卷），统一备份与迁移；旧文件数据在启动时自动导入，之后不再读取。
+        /// </summary>
+        private const string V10 = @"
+CREATE TABLE IF NOT EXISTS gb_probe_schedule (
+  server_id        TEXT PRIMARY KEY,
+  interval_seconds INTEGER NOT NULL DEFAULT 30,
+  enabled          INTEGER NOT NULL DEFAULT 1,
+  last_probe_at    TEXT NULL,
+  last_result      TEXT NULL
+);
+
+CREATE TABLE IF NOT EXISTS gb_live_session (
+  session_id  TEXT PRIMARY KEY,
+  device_id   TEXT NOT NULL,
+  cseq        INTEGER NOT NULL DEFAULT 0,
+  from_tag    TEXT NULL,
+  to_tag      TEXT NULL,
+  created_at  TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_gb_live_session_device ON gb_live_session(device_id);
 ";
     }
 }

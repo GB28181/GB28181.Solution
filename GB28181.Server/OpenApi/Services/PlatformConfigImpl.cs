@@ -7,17 +7,16 @@ using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using System.Xml;
 using GB28181.Logger4Net;
+using GB28181.Server.OpenApi.Core;
 using Grpc.Core;
 
 namespace GB28181.Service.Protos.PlatformConfig
 {
     /// <summary>
     /// <para>实现接口：<c>PlatformConfig/GetPlatformConfig</c>、<c>PlatformConfig/SavePlatformConfig</c>（REST: POST /v1/PlatformConfig/{Method}）。</para>
-    /// <para>依赖：不依赖 ISIPServiceDirector 等门面，直接读写服务端 <c>Config/gb28181.xml</c>；两个接口共用同一把 <c>_lock</c> 串行化文件访问。</para>
-    /// 平台自身接入配置服务：读写服务端 <c>Config/gb28181.xml</c>。
-    ///
-    /// 背景：这个文件决定「本平台用哪个 SIP 编码、在哪个 IP 和端口上被设备注册」，
-    /// 是设备接入的第一道配置。以前只能手改文件，现在控制台「系统设置 → 平台配置」可以读写它。
+    /// <para>依赖：不依赖 ISIPServiceDirector 等门面；数据以 SQLite 为准（gb_system_config.platform_config），
+    /// 同时把值回写到 <c>Config/gb28181.xml</c> 供 SIP 初始化读取（详见 PlatformConfigStore）。</para>
+    /// 平台自身接入配置服务：决定「本平台用哪个 SIP 编码、在哪个 IP 和端口上被设备注册」。
     ///
     /// 两点刻意设计：
     ///   1. 写前先备份（<c>gb28181.xml.yyyyMMddHHmmss.bak</c>），避免手滑把接入配置写坏；
@@ -33,10 +32,10 @@ namespace GB28181.Service.Protos.PlatformConfig
         /// <summary>GB/T 28181 编码：20 位数字</summary>
         private static readonly Regex _gbIdRegex = new Regex(@"^\d{20}$", RegexOptions.Compiled);
 
-        /// <summary>配置文件路径（与 Config/mediaServers.json 同级，随程序发布）</summary>
+        /// <summary>运行期镜像文件（权威数据在数据库，见 PlatformConfigStore）</summary>
         private static string ConfigFilePath
         {
-            get { return Path.Combine(AppContext.BaseDirectory, "Config", "gb28181.xml"); }
+            get { return PlatformConfigStore.XmlPath; }
         }
 
         // ============================================================ 读
@@ -55,43 +54,34 @@ namespace GB28181.Service.Protos.PlatformConfig
             {
                 try
                 {
-                    if (!File.Exists(ConfigFilePath))
+                    /* 数据库为准；升级后第一次读取时把既有 xml 导入库 */
+                    PlatformConfigData data = PlatformConfigStore.Load() ?? PlatformConfigStore.ImportFromXml();
+                    if (data == null)
                     {
                         reply.Success = false;
-                        reply.Message = "配置文件不存在：" + ConfigFilePath;
+                        reply.Message = "平台配置不存在：数据库中无记录，且配置文件不存在或缺少 <sipaccount> 节点（" + ConfigFilePath + "）";
                         return Task.FromResult(reply);
                     }
 
-                    var doc = new XmlDocument();
-                    doc.Load(ConfigFilePath);
-
-                    var node = FirstAccount(doc);
-                    if (node == null)
-                    {
-                        reply.Success = false;
-                        reply.Message = "配置文件里没有 <sipaccount> 节点：" + ConfigFilePath;
-                        return Task.FromResult(reply);
-                    }
-
-                    reply.LocalId = Text(node, "LocalID");
-                    reply.LocalIp = Text(node, "LocalIP");
-                    reply.LocalPort = IntValue(node, "LocalPort", 5061);
-                    reply.RemotePort = IntValue(node, "RemotePort", 5060);
-                    reply.Authentication = BoolValue(node, "Authentication", false);
-                    reply.SipUsername = Text(node, "SIPUsername");
-                    reply.SipPassword = Text(node, "SIPPassword");
-                    reply.MsgProtocol = Text(node, "MsgProtocol");
-                    reply.StreamProtocol = Text(node, "StreamProtocol");
-                    reply.MsgEncode = Text(node, "MsgEncode");
-                    reply.KeepaliveInterval = IntValue(node, "KeepaliveInterval", 5000);
-                    reply.KeepaliveNumber = IntValue(node, "KeepaliveNumber", 3);
-                    reply.MediaIp = Text(node, "MediaIP");
-                    reply.MediaPort = IntValue(node, "MediaPort", 0);
+                    reply.LocalId = data.LocalId ?? "";
+                    reply.LocalIp = data.LocalIp ?? "";
+                    reply.LocalPort = data.LocalPort;
+                    reply.RemotePort = data.RemotePort;
+                    reply.Authentication = data.Authentication;
+                    reply.SipUsername = data.SipUsername ?? "";
+                    reply.SipPassword = data.SipPassword ?? "";
+                    reply.MsgProtocol = data.MsgProtocol ?? "";
+                    reply.StreamProtocol = data.StreamProtocol ?? "";
+                    reply.MsgEncode = data.MsgEncode ?? "";
+                    reply.KeepaliveInterval = data.KeepaliveInterval;
+                    reply.KeepaliveNumber = data.KeepaliveNumber;
+                    reply.MediaIp = data.MediaIp ?? "";
+                    reply.MediaPort = data.MediaPort;
                     reply.SipDomain = reply.LocalId.Length >= 10 ? reply.LocalId.Substring(0, 10) : "";
                     reply.RestartRequired = IsRestartRequired();
                     reply.Success = true;
                     reply.Message = reply.RestartRequired
-                        ? "配置文件比当前进程启动时间新：改动尚未生效，请重启服务端"
+                        ? "配置比当前进程启动时间新：改动尚未生效，请重启服务端"
                         : "已读取当前配置";
                 }
                 catch (Exception ex)
@@ -129,60 +119,33 @@ namespace GB28181.Service.Protos.PlatformConfig
                         return Task.FromResult(reply);
                     }
 
-                    if (!File.Exists(ConfigFilePath))
+                    /* 先落库（state 挂载卷，重建容器不丢），再把库里的值回写到 Config/gb28181.xml 供 SIP 初始化读取 */
+                    var data = new PlatformConfigData
                     {
-                        reply.Success = false;
-                        reply.Message = "配置文件不存在：" + ConfigFilePath;
-                        return Task.FromResult(reply);
-                    }
-
-                    var doc = new XmlDocument();
-                    doc.Load(ConfigFilePath);
-
-                    var node = FirstAccount(doc);
-                    if (node == null)
-                    {
-                        reply.Success = false;
-                        reply.Message = "配置文件里没有 <sipaccount> 节点：" + ConfigFilePath;
-                        return Task.FromResult(reply);
-                    }
-
-                    SetValue(doc, node, "LocalID", request.LocalId.Trim());
-                    SetValue(doc, node, "LocalIP", request.LocalIp.Trim());
-                    SetValue(doc, node, "LocalPort", request.LocalPort.ToString(CultureInfo.InvariantCulture));
-                    SetValue(doc, node, "RemotePort", request.RemotePort.ToString(CultureInfo.InvariantCulture));
-                    SetValue(doc, node, "Authentication", request.Authentication ? "true" : "false");
-                    SetValue(doc, node, "SIPUsername", request.SipUsername ?? "");
-                    SetValue(doc, node, "SIPPassword", request.SipPassword ?? "");
-                    SetValue(doc, node, "MsgProtocol", Normalize(request.MsgProtocol, "UDP"));
-                    SetValue(doc, node, "StreamProtocol", Normalize(request.StreamProtocol, "UDP"));
-                    SetValue(doc, node, "MsgEncode", Normalize(request.MsgEncode, "GB2312"));
-                    SetValue(doc, node, "KeepaliveInterval", request.KeepaliveInterval.ToString(CultureInfo.InvariantCulture));
-                    SetValue(doc, node, "KeepaliveNumber", request.KeepaliveNumber.ToString(CultureInfo.InvariantCulture));
-                    SetValue(doc, node, "MediaIP", request.MediaIp ?? "");
-                    SetValue(doc, node, "MediaPort", request.MediaPort.ToString(CultureInfo.InvariantCulture));
-
-                    // 备份后再写，格式保持可读（缩进 + UTF-8 BOM，与原文件一致）
-                    var backupPath = ConfigFilePath + "." + DateTime.Now.ToString("yyyyMMddHHmmss", CultureInfo.InvariantCulture) + ".bak";
-                    File.Copy(ConfigFilePath, backupPath, true);
-
-                    var settings = new XmlWriterSettings
-                    {
-                        Indent = true,
-                        IndentChars = "  ",
-                        Encoding = new UTF8Encoding(true),
-                        OmitXmlDeclaration = true
+                        LocalId = request.LocalId.Trim(),
+                        LocalIp = request.LocalIp.Trim(),
+                        LocalPort = request.LocalPort,
+                        RemotePort = request.RemotePort,
+                        Authentication = request.Authentication,
+                        SipUsername = request.SipUsername ?? "",
+                        SipPassword = request.SipPassword ?? "",
+                        MsgProtocol = Normalize(request.MsgProtocol, "UDP"),
+                        StreamProtocol = Normalize(request.StreamProtocol, "UDP"),
+                        MsgEncode = Normalize(request.MsgEncode, "GB2312"),
+                        KeepaliveInterval = request.KeepaliveInterval,
+                        KeepaliveNumber = request.KeepaliveNumber,
+                        MediaIp = request.MediaIp ?? "",
+                        MediaPort = request.MediaPort
                     };
-                    using (var writer = XmlWriter.Create(ConfigFilePath, settings))
-                    {
-                        doc.Save(writer);
-                    }
+
+                    string backupPath = PlatformConfigStore.Save(data);
 
                     reply.Success = true;
                     reply.RestartRequired = true;
                     reply.BackupPath = backupPath;
-                    reply.Message = "已保存到 " + ConfigFilePath + "（备份：" + Path.GetFileName(backupPath) +
-                                    "）。SIP 通道在服务端启动时绑定，请重启服务端后生效。";
+                    reply.Message = "已保存到数据库（platform_config），并回写到 " + ConfigFilePath +
+                                    (string.IsNullOrEmpty(backupPath) ? "" : "（备份：" + Path.GetFileName(backupPath) + "）") +
+                                    "。SIP 通道在服务端启动时绑定，请重启服务端后生效。";
                     logger.Info("SavePlatformConfig ok, backup=" + backupPath);
                 }
                 catch (Exception ex)
@@ -236,39 +199,6 @@ namespace GB28181.Service.Protos.PlatformConfig
             return null;
         }
 
-        /// <summary>第一个 sipaccount 节点（兼容 xml 结构微调）</summary>
-        private static XmlNode FirstAccount(XmlDocument doc)
-        {
-            var node = doc.SelectSingleNode("/sipaccounts/sipaccount");
-            if (node != null)
-            {
-                return node;
-            }
-            return doc.DocumentElement != null ? doc.DocumentElement.FirstChild : null;
-        }
-
-        private static string Text(XmlNode parent, string name)
-        {
-            var el = parent.SelectSingleNode(name);
-            if (el == null || el.InnerText == null)
-            {
-                return "";
-            }
-            return el.InnerText.Trim();
-        }
-
-        private static int IntValue(XmlNode parent, string name, int fallback)
-        {
-            int v;
-            return int.TryParse(Text(parent, name), NumberStyles.Integer, CultureInfo.InvariantCulture, out v) ? v : fallback;
-        }
-
-        private static bool BoolValue(XmlNode parent, string name, bool fallback)
-        {
-            bool v;
-            return bool.TryParse(Text(parent, name), out v) ? v : fallback;
-        }
-
         private static string Normalize(string value, string fallback)
         {
             if (string.IsNullOrEmpty(value))
@@ -276,18 +206,6 @@ namespace GB28181.Service.Protos.PlatformConfig
                 return fallback;
             }
             return value.Trim();
-        }
-
-        /// <summary>写入子元素；不存在则创建（保留文件里既有的注释节点）</summary>
-        private static void SetValue(XmlDocument doc, XmlNode parent, string name, string value)
-        {
-            var el = parent.SelectSingleNode(name);
-            if (el == null)
-            {
-                el = doc.CreateElement(name);
-                parent.AppendChild(el);
-            }
-            el.InnerText = value ?? "";
         }
 
         /// <summary>

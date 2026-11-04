@@ -437,7 +437,10 @@
                 rtp_port: o.rtpPort || 0,
                 play_base: o.playBase || '',
                 app: o.app || '',
-                remark: o.remark || ''
+                remark: o.remark || '',
+                /* 定时探查间隔（秒）；0 = 关闭。表单里的「定时探查(秒)」必须带上，
+                 * 否则服务端按 0 处理，保存一次就把已有的探查计划关掉了 */
+                probe_interval_seconds: Number(o.probeIntervalSeconds) || 0
             });
         },
 
@@ -545,6 +548,64 @@
             });
         },
 
+        /** PUT /admin/api/{path} */
+        adminPut: function (path, body) {
+            return jQuery.ajax({
+                url: '/admin/api' + path,
+                type: 'PUT',
+                contentType: 'application/json; charset=utf-8',
+                dataType: 'json',
+                data: JSON.stringify(body || {}),
+                timeout: 30000
+            });
+        },
+
+        /** DELETE /admin/api/{path} */
+        adminDelete: function (path) {
+            return jQuery.ajax({
+                url: '/admin/api' + path,
+                type: 'DELETE',
+                dataType: 'json',
+                timeout: 30000
+            });
+        },
+
+        /* ---------------- 登录 / 账号 / 角色 / 系统日志 ---------------- */
+
+        authMe: function () { return this.adminGet('/auth/me'); },
+        authLogin: function (username, password) {
+            return this.adminPost('/auth/login', { username: username, password: password });
+        },
+        authLogout: function () { return this.adminPost('/auth/logout', {}); },
+        authPassword: function (oldPassword, newPassword) {
+            return this.adminPost('/auth/password', { oldPassword: oldPassword, newPassword: newPassword });
+        },
+
+        listUsers: function (keyword) {
+            return this.adminGet('/users' + (keyword ? '?keyword=' + encodeURIComponent(keyword) : ''));
+        },
+        createUser: function (u) { return this.adminPost('/users', u); },
+        updateUser: function (id, u) { return this.adminPut('/users/' + id, u); },
+        deleteUser: function (id) { return this.adminDelete('/users/' + id); },
+
+        listRoles: function () { return this.adminGet('/roles'); },
+        createRole: function (r) { return this.adminPost('/roles', r); },
+        updateRole: function (code, r) { return this.adminPut('/roles/' + encodeURIComponent(code), r); },
+        deleteRole: function (code) { return this.adminDelete('/roles/' + encodeURIComponent(code)); },
+        listPermissions: function () { return this.adminGet('/permissions'); },
+
+        listSysLogs: function (q) {
+            q = q || {};
+            var parts = [];
+            ['keyword', 'action', 'result', 'startDate', 'endDate'].forEach(function (k) {
+                if (q[k]) { parts.push(k + '=' + encodeURIComponent(q[k])); }
+            });
+            parts.push('page=' + (q.page || 1));
+            parts.push('pageSize=' + (q.pageSize || 20));
+            return this.adminGet('/syslogs?' + parts.join('&'));
+        },
+        listSysLogActions: function () { return this.adminGet('/syslogs/actions'); },
+
         /** 数据保留期：信令追溯 / 注册流水清理天数（0 = 不清理） */
         getSystemSettings: function () {
             return this.adminGet('/system-settings');
@@ -566,6 +627,11 @@
         /** 设备目录查询 */
         catalogQuery: function (deviceid) {
             return post('/DeviceCatalog/DeviceCatalogQuery', { deviceid: deviceid });
+        },
+
+        /** 读取平台已落库的通道（不向设备发 SIP 指令） */
+        getChannels: function (deviceid) {
+            return post('/DeviceCatalog/GetChannels', { deviceid: deviceid || '' });
         },
 
         /** 设备目录订阅 */
@@ -591,6 +657,95 @@
                 end_time: toGbTime(o.endTime),
                 type: o.type || 'all'
             });
+        },
+
+        /* --------------------------------------------------------------
+         * Vision（视频内容识别）—— /open/api/vision RESTful 接口
+         * 两种方式：OpenCV 检测（YOLO 人数统计） / AI 大模型识别（OpenAI 兼容）
+         * 返回体统一 { respCode, respMsg, data }，data 由各方法解析。
+         * -------------------------------------------------------------- */
+
+        /** GET /open/api/vision/{path} */
+        visionGet: function (path) {
+            return jQuery.ajax({
+                url: '/open/api/vision' + path,
+                type: 'GET',
+                dataType: 'json',
+                timeout: 60000
+            });
+        },
+
+        /** POST /open/api/vision/{path} */
+        visionPost: function (path, body) {
+            return jQuery.ajax({
+                url: '/open/api/vision' + path,
+                type: 'POST',
+                contentType: 'application/json; charset=utf-8',
+                dataType: 'json',
+                data: JSON.stringify(body || {}),
+                timeout: 60000
+            });
+        },
+
+        /** 启动识别任务（OpenCV 检测） */
+        visionStart: function (o) {
+            return this.visionPost('/start', o || {});
+        },
+
+        /** 停止识别任务 */
+        visionStop: function (deviceId) {
+            return this.visionPost('/stop', { deviceId: deviceId });
+        },
+
+        /** 识别任务状态（状态 + 指标 + 目标列表） */
+        visionStatus: function (deviceId) {
+            return this.visionGet('/status?deviceId=' + encodeURIComponent(deviceId));
+        },
+
+        /** 识别叠加快照 URL（直接给 <img> 使用，带时间戳防缓存由页面拼接） */
+        visionSnapshotUrl: function (deviceId) {
+            return '/open/api/vision/snapshot?deviceId=' + encodeURIComponent(deviceId);
+        },
+
+        /** 读取识别配置（检测默认参数 + 大模型配置） */
+        visionConfig: function () {
+            return this.visionGet('/config');
+        },
+
+        /** 保存识别配置（全量） */
+        visionSaveConfig: function (settings) {
+            return this.visionPost('/config', settings || {});
+        },
+
+        /** 大模型配置列表 */
+        visionLlmConfigs: function () {
+            return this.visionGet('/llm-configs');
+        },
+
+        /** 保存大模型配置（id 为空新增） */
+        visionLlmConfigSave: function (cfg) {
+            return this.visionPost('/llm-config-save', cfg || {});
+        },
+
+        /** 删除大模型配置 */
+        visionLlmConfigDelete: function (id) {
+            return this.visionPost('/llm-config-delete', { id: id });
+        },
+
+        /** 执行一次大模型识别 */
+        visionLlmRun: function (o) {
+            return this.visionPost('/llm-run', o || {});
+        },
+
+        /** 最近大模型识别结果列表 */
+        visionLlmResults: function (deviceId) {
+            return this.visionGet('/llm-results?deviceId=' + encodeURIComponent(deviceId));
+        },
+
+        /** 大模型识别所用帧快照 URL */
+        visionLlmSnapshotUrl: function (deviceId, index) {
+            return '/open/api/vision/llm-snapshot?deviceId=' + encodeURIComponent(deviceId) +
+                '&index=' + (index === undefined ? -1 : index);
         }
     };
 
