@@ -150,6 +150,18 @@ namespace GB28181.Servers
         void PtzControl(SIPMonitor.PTZCommand ptzCommand, int speed, string deviceid);
         void DeviceStateQuery(string deviceid);
         int RecordFileQuery(string deviceId, DateTime startTime, DateTime endTime, string type);
+
+        /// <summary>
+        /// 判断一次录像检索是否已完成（所有目标通道都已响应 / 已超时）。
+        /// 多通道（NVR）查询时接口用它确认聚合完成，避免拿到第一条响应就提前返回。
+        /// </summary>
+        bool RecordQueryDone(string deviceId);
+
+        /// <summary>
+        /// 注入「设备编码 → 通道编码列表」解析器（持久化通道表兜底），
+        /// 供录像检索按「查 NVR 编码 = 查其所有通道」展开查询目标。
+        /// </summary>
+        void SetDeviceChannelResolver(Func<string, List<string>> resolver);
         Task<Tuple<string, int, GB28181.SIPHeader, ProtocolType>> VideoDownloadReq(DateTime beginTime, DateTime endTime, string gbid, int[] mediaPort, string receiveIP);
         bool BackVideoStopPlayingControlReq(string gbid, string sessionid);
         bool BackVideoPlaySpeedControlReq(string gbid, string sessionid, float scale);

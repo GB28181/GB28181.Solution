@@ -909,7 +909,12 @@ namespace GB28181.Servers.SIPMessages
         private void RecordInfoHandle(SIPEndPoint localEP, SIPEndPoint remoteEP, SIPRequest request, RecordInfo record)
         {
 
-            _nodeMonitorService[record.DeviceID].RecordQueryTotal(record.SumNum);
+            // 响应的 DeviceID 可能是通道编码（NVR 的录像项归属通道），而节点表中只有注册设备 /
+            // 已注册的通道：用 TryGetValue 防 KeyNotFoundException，避免异常阻断 OnRecordInfoReceived。
+            if (_nodeMonitorService.TryGetValue(record.DeviceID, out var monitor))
+            {
+                monitor.RecordQueryTotal(record.SumNum);
+            }
             if (OnRecordInfoReceived != null && record.RecordItems != null)
             {
                 OnRecordInfoReceived(record);

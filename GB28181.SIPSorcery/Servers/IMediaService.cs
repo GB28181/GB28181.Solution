@@ -61,6 +61,16 @@ namespace GB28181.Servers
         int RecordFileQuery(DateTime beginTime, DateTime endTime, string type);
 
         /// <summary>
+        /// 录像文件检索（指定查询目标编码）
+        /// <para>多通道设备（NVR）场景：向设备（To URI 用 DeviceId）下发检索，
+        /// 但报文 XML DeviceID 用 queryDeviceId（通常是通道编码），否则 NVR 会因「查自身编码」返回空。</para>
+        /// <param name="beginTime">开始时间</param>
+        /// <param name="endTime">结束时间</param>
+        /// <param name="queryDeviceId">查询目标（录像所属通道/设备编码）；为空时用 DeviceId</param>
+        /// </summary>
+        int RecordFileQueryFor(DateTime beginTime, DateTime endTime, string type, string queryDeviceId);
+
+        /// <summary>
         /// 录像点播视频请求
         /// </summary>
         /// <param name="beginTime">开始时间</param>

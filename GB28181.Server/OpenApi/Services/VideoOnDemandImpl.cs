@@ -72,15 +72,25 @@ namespace GB28181.Service.Protos.VideoRecord
 
                 _sipServiceDirector.RecordFileQuery(request.Deviceid, begin, end, request.Type);
                 DateTime recordDeadline = DateTime.Now.AddSeconds(RecordWaitSeconds);
-                while (_RecordInfo == null && DateTime.Now < recordDeadline)
+                while (DateTime.Now < recordDeadline)
                 {
-                    // 录像检索结果按设备编码缓存（AppCache 线程安全，直接按 key 查）
-                    _sipServiceDirector.TryGetRecordInfo(request.Deviceid, out _RecordInfo);
-                    if (_RecordInfo == null)
+                    // 录像检索结果按设备编码缓存（AppCache 线程安全，直接按 key 查）。
+                    // 多通道（NVR）查询会聚合多个异步响应：必须等所有目标通道都已响应
+                    // （RecordQueryDone）才算完成，否则拿到第一条响应就返回会丢录像。
+                    if (_sipServiceDirector.TryGetRecordInfo(request.Deviceid, out _RecordInfo)
+                        && _sipServiceDirector.RecordQueryDone(request.Deviceid))
                     {
-                        // 原实现用 Thread.Sleep 占住线程池线程；改成可取消的异步等待。
-                        await Task.Delay(500, context.CancellationToken).ConfigureAwait(false);
+                        break;
                     }
+                    _RecordInfo = null;
+                    // 原实现用 Thread.Sleep 占住线程池线程；改成可取消的异步等待。
+                    await Task.Delay(500, context.CancellationToken).ConfigureAwait(false);
+                }
+
+                // 兜底：超时但已聚合到部分通道的结果（个别通道无响应）也返回，避免全盘判失败
+                if (_RecordInfo == null)
+                {
+                    _sipServiceDirector.TryGetRecordInfo(request.Deviceid, out _RecordInfo);
                 }
 
                 if (_RecordInfo == null)
@@ -116,21 +126,22 @@ namespace GB28181.Service.Protos.VideoRecord
                 }
 
                 string jsonRecordInfo;
-                try
+                // 用副本序列化，不要改动缓存里的原对象：多通道（NVR）查询时多个异步响应会
+                // 并发合并该对象，直接置空 RecordItems 再还原会产生竞态（合并可能读到 null）。
+                var copy = new RecordInfo
                 {
-                    // 序列化时需临时摘掉明细；但 _RecordInfo 是 director 缓存中的同一个对象引用，
-                    // 必须还原，否则下一次查询会因为 RecordItems 被置空而失败
-                    _RecordInfo.RecordItems = null;
-                    jsonRecordInfo = JsonConvert.SerializeObject(_RecordInfo)
-                        .Replace("\"SN\":null", "\"SN\":0")
-                        .Replace("\"SumNum\":null", "\"SumNum\":0")
-                        .Replace(":null", ":\"null\"")
-                        .Replace(",\"RecordItems\":\"null\"", "");//delete RecordItems
-                }
-                finally
-                {
-                    _RecordInfo.RecordItems = recordItems;
-                }
+                    CmdType = _RecordInfo.CmdType,
+                    SN = _RecordInfo.SN,
+                    DeviceID = _RecordInfo.DeviceID,
+                    Name = _RecordInfo.Name,
+                    SumNum = _RecordInfo.SumNum,
+                    RecordItems = null
+                };
+                jsonRecordInfo = JsonConvert.SerializeObject(copy)
+                    .Replace("\"SN\":null", "\"SN\":0")
+                    .Replace("\"SumNum\":null", "\"SumNum\":0")
+                    .Replace(":null", ":\"null\"")
+                    .Replace(",\"RecordItems\":\"null\"", "");//delete RecordItems
 
                 instance = JsonConvert.DeserializeObject<Instance>(jsonRecordInfo);
                 foreach (RecordInfo.Item _item in lstItems)

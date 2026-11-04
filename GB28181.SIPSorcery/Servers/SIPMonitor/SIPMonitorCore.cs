@@ -601,9 +601,24 @@ namespace GB28181.Servers.SIPMonitor
         /// <param name="endTime">结束时间</param>
         public int RecordFileQuery(DateTime startTime, DateTime endTime, string type)
         {
+            return RecordFileQueryFor(startTime, endTime, type, DeviceId);
+        }
+
+        /// <summary>
+        /// 录像文件查询（指定查询目标编码）。
+        /// 多通道设备（NVR）场景：To URI 仍用本设备编码（DeviceId），报文 XML DeviceID 用
+        /// queryDeviceId（通道编码），否则 NVR 因「查自身编码」而返回空录像列表。
+        /// 注意：只下发不等待，响应结果经 OnRecordInfoReceived 缓存回传，由接口侧轮询读取。
+        /// </summary>
+        /// <param name="startTime">开始时间</param>
+        /// <param name="endTime">结束时间</param>
+        /// <param name="queryDeviceId">查询目标（录像所属通道/设备编码）；为空时用 DeviceId</param>
+        public int RecordFileQueryFor(DateTime startTime, DateTime endTime, string type, string queryDeviceId)
+        {
 
             this.Stop();
 
+            string targetId = string.IsNullOrWhiteSpace(queryDeviceId) ? DeviceId : queryDeviceId;
             SIPURI remoteUri = new SIPURI(DeviceId, RemoteEndPoint.ToHost(), "");
             SIPURI localUri = new SIPURI(_sipMsgCoreService.LocalSIPId, _sipMsgCoreService.LocalEP.ToHost(), "");
             SIPFromHeader from = new SIPFromHeader(null, localUri, CallProperties.CreateNewTag());
@@ -625,7 +640,7 @@ namespace GB28181.Servers.SIPMonitor
             string eTime = endTime.ToString("yyyy-MM-ddTHH:mm:ss");
             RecordQuery record = new RecordQuery()
             {
-                DeviceID = DeviceId,
+                DeviceID = targetId,
                 SN = new Random().Next(1, 3000),
                 CmdType = CommandType.RecordInfo,
                 Secrecy = 0,
@@ -638,17 +653,6 @@ namespace GB28181.Servers.SIPMonitor
             string xmlBody = RecordQuery.Instance.Save<RecordQuery>(record);
             recordFileReq.Body = xmlBody;
             _sipMsgCoreService.SendRequest(RemoteEndPoint, recordFileReq);
-            DateTime recordQueryTime = DateTime.Now;
-            while (_recordTotal < 0)
-            {
-                Thread.Sleep(50);
-                if (DateTime.Now.Subtract(recordQueryTime).TotalSeconds > 2)
-                {
-                    logger.Debug("[" + DeviceId + "] 等待录像查询超时");
-                    _recordTotal = 0;
-                    break;
-                }
-            }
 
             return _recordTotal;
         }

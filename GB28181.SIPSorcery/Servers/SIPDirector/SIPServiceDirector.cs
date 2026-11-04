@@ -41,6 +41,25 @@ namespace GB28181.Servers
         private Queue<NotifyCatalog.Item> _NotifyCatalogItem = new Queue<NotifyCatalog.Item>();
         public Queue<NotifyCatalog.Item> NotifyCatalogItem => _NotifyCatalogItem;
 
+        // 录像检索聚合缓存合并锁：多通道（NVR）查询的多个异步响应会并发合并到同一聚合缓存，
+        // AppCache 的 Get/Set 非原子，读-改-写必须加锁串行化。
+        private readonly object _recordAggregateLock = new object();
+
+        // 进行中的录像检索：请求编码 → (目标通道集合, 发起时间)。
+        // 接口侧轮询缓存时据此判断「所有目标通道是否都已响应」，避免拿到第一条响应就提前返回，
+        // 导致「查 NVR 编码」只返回一个通道的录像。
+        private readonly Dictionary<string, (HashSet<string> channels, DateTime created)> _recordQueryPending =
+            new Dictionary<string, (HashSet<string>, DateTime)>();
+
+        /// <summary>设备编码 → 通道编码列表 的解析器（由服务端启动时注入持久化通道表；可为 null）</summary>
+        private Func<string, List<string>> _deviceChannelResolver;
+
+        /// <summary>注入「设备编码 → 通道编码列表」解析器（持久化通道表兜底，目录缓存为空时也能下发多通道检索）</summary>
+        public void SetDeviceChannelResolver(Func<string, List<string>> resolver)
+        {
+            _deviceChannelResolver = resolver;
+        }
+
         #region 设备异步上报结果缓存（AppCache）
         // 设备回响应时写入，REST 接口按设备编码读取；滑动过期自动清理，无需手动移除。
 
@@ -814,8 +833,12 @@ namespace GB28181.Servers
         #endregion
 
         #region 设备目录
+        private readonly object _catalogLock = new object();
+
         /// <summary>
         /// 目录查询响应：设备回目录后写入缓存，REST 接口按设备编码读取。
+        /// 多通道 NVR 的目录按页返回（SumNum 为总通道数，每页数条）：逐页响应到达时合并
+        /// 缓存（按通道编码去重追加），避免后一页覆盖前一页导致通道列表不完整。
         /// </summary>
         private void _sipCoreMessageService_OnCatalogReceived(Catalog obj)
         {
@@ -823,9 +846,31 @@ namespace GB28181.Servers
             {
                 return;
             }
-
-            AppCache.Set(AppCache.MakeKey(CacheGroupCatalog, obj.DeviceID), obj,
-                TimeSpan.FromSeconds(CatalogCacheSlidingSeconds));
+            var key = AppCache.MakeKey(CacheGroupCatalog, obj.DeviceID);
+            var expiry = TimeSpan.FromSeconds(CatalogCacheSlidingSeconds);
+            lock (_catalogLock)
+            {
+                if (AppCache.TryGet(key, out Catalog existing) && existing?.DeviceList?.Items != null)
+                {
+                    var seen = new HashSet<string>(existing.DeviceList.Items
+                        .Where(i => i != null && !string.IsNullOrEmpty(i.DeviceID))
+                        .Select(i => i.DeviceID));
+                    foreach (var it in obj.DeviceList?.Items ?? new List<Catalog.Item>())
+                    {
+                        if (it == null || string.IsNullOrEmpty(it.DeviceID) || !seen.Add(it.DeviceID))
+                        {
+                            continue;
+                        }
+                        existing.DeviceList.Items.Add(it);
+                    }
+                    existing.SumNum = obj.SumNum;
+                    AppCache.Set(key, existing, expiry);
+                }
+                else
+                {
+                    AppCache.Set(key, obj, expiry);
+                }
+            }
         }
         /// <summary>
         /// Device Catalog Query
@@ -908,20 +953,249 @@ namespace GB28181.Servers
             {
                 return;
             }
-            AppCache.Set(AppCache.MakeKey(CacheGroupRecordInfo, obj.DeviceID), obj,
-                TimeSpan.FromSeconds(CacheSlidingSeconds));
+            var expiry = TimeSpan.FromSeconds(CacheSlidingSeconds);
+            var items = obj.RecordItems?.Items;
+            lock (_recordAggregateLock)
+            {
+                if (items != null && items.Count > 0)
+                {
+                    // 录像检索结果按「录像项编码 / 其父设备（NVR）编码 / 响应自身编码」三个 key 去重合并。
+                    // 不能用「覆盖写」：多通道（NVR）查询时各通道响应陆续到达，覆盖会把先到的通道录像丢掉
+                    // （响应顶层 DeviceID 常是设备编码，与聚合 key 冲突）。
+                    foreach (var it in items)
+                    {
+                        if (it == null || string.IsNullOrEmpty(it.DeviceID)) { continue; }
+                        var targets = new HashSet<string> { it.DeviceID };
+                        if (!string.Equals(it.DeviceID, obj.DeviceID, StringComparison.OrdinalIgnoreCase))
+                        {
+                            targets.Add(obj.DeviceID);
+                        }
+                        string parent = ResolveChannelParent(it.DeviceID);
+                        if (!string.IsNullOrEmpty(parent))
+                        {
+                            targets.Add(parent);
+                        }
+                        foreach (string t in targets)
+                        {
+                            MergeRecordItemToKey(it, obj.Name, t, expiry);
+                        }
+                    }
+                }
+                else
+                {
+                    // 空响应（该通道该时段无录像，RecordList 为空）：设备通常把查询编码回显到顶层
+                    // DeviceID。必须写缓存并标记已响应，否则接口会误判「设备未响应录像检索」，
+                    // 而真实情况只是「该时段没有录像」。
+                    AppCache.Set(AppCache.MakeKey(CacheGroupRecordInfo, obj.DeviceID), obj, expiry);
+                }
+
+                // 标记本次响应涉及的通道为「已响应」，供接口判断聚合是否完成
+                MarkRecordChannelsResponded(obj);
+            }
         }
+
+        /// <summary>
+        /// 把一条录像项合并到指定编码的检索结果缓存（去重合并，不覆盖已有内容），
+        /// 使「查设备/NVR 编码」能返回所有通道异步响应的汇总结果。
+        /// 按 通道+起止时间 去重。
+        /// </summary>
+        private void MergeRecordItemToKey(RecordInfo.Item item, string name, string keyDeviceId, TimeSpan expiry)
+        {
+            if (string.IsNullOrWhiteSpace(keyDeviceId)) { return; }
+            var key = AppCache.MakeKey(CacheGroupRecordInfo, keyDeviceId);
+            if (AppCache.TryGet(key, out RecordInfo agg) && agg?.RecordItems?.Items != null)
+            {
+                var existingKeys = new HashSet<string>(agg.RecordItems.Items
+                    .Where(x => x != null)
+                    .Select(x => x.DeviceID + "|" + x.StartTime + "|" + x.EndTime));
+                string sig = item.DeviceID + "|" + item.StartTime + "|" + item.EndTime;
+                if (existingKeys.Add(sig))
+                {
+                    agg.RecordItems.Items.Add(item);
+                    agg.SumNum = agg.RecordItems.Items.Count;
+                }
+                AppCache.Set(key, agg, expiry);
+            }
+            else
+            {
+                var fresh = new RecordInfo
+                {
+                    DeviceID = keyDeviceId,
+                    Name = name,
+                    RecordItems = new RecordInfo.RecordList()
+                };
+                fresh.RecordItems.Items.Add(item);
+                fresh.SumNum = 1;
+                AppCache.Set(key, fresh, expiry);
+            }
+        }
+
+        /// <summary>
+        /// 把本次录像检索响应涉及的通道标记为「已响应」：
+        /// - 有录像项：按录像项编码处理（== 请求编码则移除；是通道则从父设备 pending 移除）；
+        /// - 空响应（该通道该时段无录像）：真机通常把查询编码回显到顶层 DeviceID，
+        ///   按顶层编码移除对应 pending，避免接口等满超时误报「设备未响应」。
+        /// 注意：有录像项的响应顶层 DeviceID 可能是设备编码（不是通道），不能据此移除整个 pending。
+        /// </summary>
+        private void MarkRecordChannelsResponded(RecordInfo obj)
+        {
+            var items = obj?.RecordItems?.Items;
+            if (items == null || items.Count == 0)
+            {
+                // 空响应：顶层 DeviceID 即查询目标（真机回显）或父设备编码
+                if (string.IsNullOrEmpty(obj?.DeviceID)) { return; }
+                if (_recordQueryPending.ContainsKey(obj.DeviceID))
+                {
+                    _recordQueryPending.Remove(obj.DeviceID);
+                    return;
+                }
+                string parent0 = ResolveChannelParent(obj.DeviceID);
+                if (!string.IsNullOrEmpty(parent0)
+                    && _recordQueryPending.TryGetValue(parent0, out var entry0))
+                {
+                    entry0.channels.Remove(obj.DeviceID);
+                    if (entry0.channels.Count == 0)
+                    {
+                        _recordQueryPending.Remove(parent0);
+                    }
+                }
+                return;
+            }
+
+            foreach (var it in items)
+            {
+                if (it == null || string.IsNullOrEmpty(it.DeviceID)) { continue; }
+                if (_recordQueryPending.ContainsKey(it.DeviceID))
+                {
+                    _recordQueryPending.Remove(it.DeviceID);
+                    continue;
+                }
+                string parent = ResolveChannelParent(it.DeviceID);
+                if (!string.IsNullOrEmpty(parent)
+                    && _recordQueryPending.TryGetValue(parent, out var entry))
+                {
+                    entry.channels.Remove(it.DeviceID);
+                    if (entry.channels.Count == 0)
+                    {
+                        _recordQueryPending.Remove(parent);
+                    }
+                }
+            }
+        }
+
         /// <summary>
         /// History Record File Query
+        /// <para>多通道设备（NVR）：按「查 NVR 编码 = 查其所有通道」语义解析目标通道列表，
+        /// 逐通道向设备下发检索（报文 DeviceID=通道编码），响应异步回传并按请求编码聚合缓存。</para>
         /// </summary>
-        /// <param name="deviceId"></param>
-        /// <param name="startTime"></param>
-        /// <param name="endTime"></param>
-        /// <param name="type"></param>
-        /// <returns></returns>
+        /// <param name="deviceId">请求编码：NVR 编码（自动展开所有通道）或通道编码（单通道查询）</param>
         public int RecordFileQuery(string deviceId, DateTime startTime, DateTime endTime, string type)
         {
-            return _sipCoreMessageService.RecordFileQuery(deviceId, startTime, endTime, type);
+            var channels = ResolveRecordQueryTargets(deviceId);
+            if (channels.Count == 0)
+            {
+                logger.Warn("RecordFileQuery: 无法解析查询目标（设备未注册且无通道目录/落库）: " + deviceId);
+                return 0;
+            }
+
+            // 清掉上一次的聚合结果，避免旧录像与新响应混淆（缓存滑动过期，旧条目可能仍在）；
+            // 登记本次查询的目标通道集合，供接口判断「聚合完成」（所有目标通道都已响应）。
+            lock (_recordAggregateLock)
+            {
+                AppCache.Remove(AppCache.MakeKey(CacheGroupRecordInfo, deviceId));
+                _recordQueryPending[deviceId] = (new HashSet<string>(channels), DateTime.Now);
+            }
+
+            int sent = 0;
+            foreach (string channelId in channels)
+            {
+                try
+                {
+                    // 通道可能未单独注册节点：GetTargetMonitorService 支持「通道 → 父设备」反查，
+                    // 向父设备（NVR）下发、报文 DeviceID 用通道编码，NVR 才会返回该通道录像。
+                    var monitor = GetTargetMonitorService(channelId);
+                    if (monitor == null)
+                    {
+                        logger.Warn("RecordFileQuery: 目标通道不可寻址（设备未注册或无目录）: " + channelId);
+                        continue;
+                    }
+                    monitor.RecordFileQueryFor(startTime, endTime, type, channelId);
+                    sent++;
+                }
+                catch (Exception ex)
+                {
+                    logger.Error("RecordFileQuery 下发异常: " + channelId + ": " + ex.Message);
+                }
+            }
+            logger.Debug("RecordFileQuery: 已向 " + sent + "/" + channels.Count + " 个通道下发检索: " + deviceId);
+            return sent;
+        }
+
+        /// <summary>
+        /// 解析录像检索目标通道列表：
+        /// 1) 目录缓存里该设备（NVR）目录下的 Device 类型通道；
+        /// 2) 持久化通道表（启动时注入的解析器）——与目录缓存合并。
+        ///    多通道 NVR 的目录按页返回，内存目录缓存可能不全，落库通道（每次目录
+        ///    查询/订阅都 upsert）更完整，两者并集保证查 NVR 编码时所有通道都被查询；
+        /// 3) 仍为空则把请求编码本身当查询目标（单通道设备 / 直接查通道编码）。
+        /// </summary>
+        private List<string> ResolveRecordQueryTargets(string deviceId)
+        {
+            var list = new List<string>();
+            if (TryGetCatalog(deviceId, out Catalog catalog) && catalog?.DeviceList?.Items != null)
+            {
+                foreach (var it in catalog.DeviceList.Items)
+                {
+                    if (it == null || string.IsNullOrEmpty(it.DeviceID)) { continue; }
+                    if (DevType.GetCataType(it.DeviceID) == DevCataType.Device)
+                    {
+                        list.Add(it.DeviceID);
+                    }
+                }
+            }
+            if (_deviceChannelResolver != null)
+            {
+                try
+                {
+                    var fromDb = _deviceChannelResolver(deviceId);
+                    if (fromDb != null)
+                    {
+                        list.AddRange(fromDb.Where(id => !string.IsNullOrWhiteSpace(id)));
+                    }
+                }
+                catch (Exception ex)
+                {
+                    logger.Warn("ResolveRecordQueryTargets 持久化通道解析失败: " + ex.Message);
+                }
+            }
+            list = list.Distinct().ToList();
+            if (list.Count == 0 && GetTargetMonitorService(deviceId) != null)
+            {
+                list.Add(deviceId);
+            }
+            return list;
+        }
+
+        /// <summary>
+        /// 判断一次录像检索是否已完成（所有目标通道都已响应，或发起已超时）。
+        /// 无进行中查询记录时返回 true（避免接口无谓等待）。30 秒兜底防 pending 泄漏。
+        /// </summary>
+        public bool RecordQueryDone(string deviceId)
+        {
+            lock (_recordAggregateLock)
+            {
+                if (_recordQueryPending.TryGetValue(deviceId, out var entry))
+                {
+                    if (entry.channels.Count == 0
+                        || DateTime.Now - entry.created > TimeSpan.FromSeconds(30))
+                    {
+                        _recordQueryPending.Remove(deviceId);
+                        return true;
+                    }
+                    return false;
+                }
+                return true;
+            }
         }
 
         public async Task<Tuple<string, int, GB28181.SIPHeader, ProtocolType>> VideoDownloadReq(DateTime beginTime, DateTime endTime, string gbid, int[] mediaPort, string receiveIP)

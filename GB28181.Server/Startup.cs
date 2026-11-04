@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Linq;
 using GB28181.BuiltInMedia;
 using GB28181.Cache;
 using GB28181.Config;
@@ -163,6 +164,12 @@ namespace GB28181.Service
                 {
                     director.SetChannelDeviceResolver(
                         channelId => GB28181.Server.Data.DeviceRepository.ResolveDeviceOfChannel(channelId));
+                    // 录像检索「查 NVR 编码 = 查其所有通道」：目录缓存为空时用持久化通道表兜底展开
+                    director.SetDeviceChannelResolver(
+                        deviceId => GB28181.Server.Data.DeviceRepository
+                            .LoadChannels(deviceId)
+                            .Select(c => c.ChannelId)
+                            .ToList());
                 }
             }
             catch (System.Exception ex)
