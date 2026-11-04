@@ -55,7 +55,7 @@ MIT & BSD v3 and later
 
 > 本节描述本项目「实现了什么、不做什么、如何对外提供服务」。模块级的实现细节见 [SolutionModules.md](./SolutionModules.md)。
 
-**当前版本：v2.0.0** —— 版本号唯一来源是 [Directory.Build.props](./Directory.Build.props) 的 `<Version>`。
+**当前版本：v2.0**
 
 ## 系统定位
 
@@ -64,10 +64,6 @@ MIT & BSD v3 and later
 1. **信令服务端**：作为平台侧接收设备/下级平台的 SIP 信令（注册、心跳、目录、告警、设备状态、录像查询），并主动下发点播、回放、云台、设备控制等指令；
 2. **接口服务化**：把国标信令能力包装为 gRPC 接口，并通过 gRPC-HTTP 转码（`/open/v1`）与原生 RESTful Controller（`/open/api`）同时暴露 REST + Swagger；
 3. **生态对接**：对接配置服务、设备管理服务（DMS）、消息队列（NATS）。
-
-Windows 客户端 `GB28181.WinTool` 保留为本地采集 / 推流客户端（本机摄像头采集推流、桌面本地播放、本机音频采集）；平台侧运维功能（设备纳管 / 实时预览 / 录像回放 / 云台 / 事件）已全部 Web 化。
-
-关键边界：信令层只与设备协商 SDP；收流既可由内置流媒体模块（`BuiltInMedia`，支持 RTP/PS 收流、H.265→H.264 转码、录像落盘与 FLV/HLS/WebRTC 分发）完成，也可交给外部流媒体服务器（ZLM / SRS / M7S）。
 
 平台侧还内置 `VideoVision` 视频内容识别模块（YOLO 检测、ByteTrack 跟踪、虚拟线 / ROI 计数、AI 大模型识别），通过 `/open/api/vision` 与控制台「视觉识别」页使用；`GB28181.Simulator` 是不接真实设备时联调用的摄像头 / NVR 模拟器。
 

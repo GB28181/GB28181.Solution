@@ -21,7 +21,7 @@
         copyright: 'GB28181.Solution',
 
         /* 平台版本号，与解决方案根目录 Directory.Build.props 的 <Version> 保持一致 */
-        version: '2.0.0',
+        version: '2.0',
 
         /* 接口前缀
          * 控制台由 GB28181.WebAdmin 托管，同源的 /open/v1、/swagger 会被反代到 GB28181.Server，

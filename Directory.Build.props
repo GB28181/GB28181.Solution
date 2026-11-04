@@ -13,7 +13,7 @@
     本平台自身的版本以本文件为准，改版本只改这一处。
   -->
   <PropertyGroup>
-    <Version>2.0.0</Version>
+    <Version>2.0</Version>
     <Product>GB28181 视频监控平台</Product>
     <Company>GB28181.Solution</Company>
   </PropertyGroup>
