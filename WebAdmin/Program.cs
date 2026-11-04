@@ -1,7 +1,7 @@
-using GB28181.WebAdmin.Middleware;
-using GB28181.WebAdmin.Services;
+using WebAdmin.Middleware;
+using WebAdmin.Services;
 
-// 监控后台（GB28181.WebAdmin）只做前端宿主：
+// 监控后台（WebAdmin）只做前端宿主：
 //   页面由 Controllers 输出（HTML 在 Pages/），静态资源在 web/，
 //   接口调用统一由 Services/BackendProxyService 转发到 GB28181.Server。
 var builder = WebApplication.CreateBuilder(new WebApplicationOptions

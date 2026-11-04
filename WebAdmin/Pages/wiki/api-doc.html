@@ -178,7 +178,7 @@ pre.req-json {
         <p class="section-lead">
           平台接口分两套：<code>/open/v1</code>（gRPC-HTTP 转码，对应 <code>Protos/*.proto</code>，Swagger 在线试调）与
           <code>/open/api</code>（MVC Controller 实现，本文档提供一键连通性测试）。两套接口均与 Web 控制台同源、同端口，
-          由 <code>GB28181.WebAdmin</code> 反代到服务端，页面可直接相对地址调用。
+          由 <code>WebAdmin</code> 反代到服务端，页面可直接相对地址调用。
         </p>
 
         <div class="table-wrap">
@@ -209,7 +209,7 @@ pre.req-json {
               <tr><th>用途</th><th>本地地址</th><th>说明</th></tr>
             </thead>
             <tbody>
-              <tr><th>Web 控制台</th><td class="mono">http://localhost:60501/</td><td>由 <code>GB28181.WebAdmin</code> 托管，等价于 <code>/main.html</code></td></tr>
+              <tr><th>Web 控制台</th><td class="mono">http://localhost:60501/</td><td>由 <code>WebAdmin</code> 托管，等价于 <code>/main.html</code></td></tr>
               <tr><th>REST 接口</th><td class="mono">http://localhost:60501/open/v1/{Service}/{Method}</td><td>控制台同源反代到服务端，<code>/open/v1</code> 的调用入口</td></tr>
               <tr><th>RESTful 接口</th><td class="mono">http://localhost:60501/open/api/{group}/{action}</td><td>MVC Controller 接口，统一返回 respCode / respMsg / data</td></tr>
               <tr><th>Swagger UI</th><td class="mono">http://localhost:60501/swagger</td><td>同源反代；也可直连服务端 <code>:82</code></td></tr>
@@ -222,7 +222,7 @@ pre.req-json {
         <div class="callout callout--info">
           <div class="callout-title">接口前缀</div>
           <p>
-            <code>/open/v1</code> 默认前缀是 <code>/v1</code>（proto 里声明的路径），由 <code>GB28181.WebAdmin</code> 原样反代；
+            <code>/open/v1</code> 默认前缀是 <code>/v1</code>（proto 里声明的路径），由 <code>WebAdmin</code> 原样反代；
             <code>/open/api</code> 默认前缀即 <code>/open/api</code>。控制台「接口设置」可临时覆盖前缀（存浏览器
             <code>localStorage</code>，键 <code>gb_api_prefix_v1</code>，仅影响控制台页面发起的请求），本页的一键测试会自动沿用。
           </p>

@@ -158,7 +158,7 @@
               <tr><th>技术栈</th><td>.NET 10 / ASP.NET Core / gRPC（含 gRPC-HTTP 转码与 Swagger）</td></tr>
               <tr><th>运行环境</th><td>Linux、Docker、Windows</td></tr>
               <tr><th>标准依据</th><td>GB/T 28181-2016（仓库内附标准 PDF 与抓包样本）</td></tr>
-              <tr><th>部署形态</th><td>Dockerfile + Helm Chart（<code>charts/development</code>）；另有 <code>GB28181.WebAdmin/deploy</code> 一键部署脚本（服务端托管控制台 + 设备模拟器）</td></tr>
+              <tr><th>部署形态</th><td>Dockerfile + Helm Chart（<code>charts/development</code>）；另有 <code>WebAdmin/deploy</code> 一键部署脚本（服务端托管控制台 + 设备模拟器）</td></tr>
               <tr><th>项目地址</th><td><a href="https://gitee.com/GB28181/GB28181.Solution" target="_blank" rel="noopener">https://gitee.com/GB28181/GB28181.Solution</a>（Gitee 开源仓库，含源码 / 文档 / 标准 PDF / 抓包样本）</td></tr>
               <tr><th>许可</th><td>MIT &amp; BSD v3；引用 sipsorcery 的部分代码为 GPL，商用需评估</td></tr>
             </tbody>
@@ -168,7 +168,7 @@
         <div class="callout callout--info">
           <div class="callout-title">当前状态（2026-10-17）</div>
           <ul>
-            <li><strong>Web 控制台已落地</strong>，由 <code>GB28181.WebAdmin</code>（ASP.NET Core）托管（<code>GB28181.WebAdmin/web/</code>）：平台概览、设备管理、实时预览、录像回放、事件中心，以及本文档站 <code>wiki/</code>；</li>
+            <li><strong>Web 控制台已落地</strong>，由 <code>WebAdmin</code>（ASP.NET Core）托管（<code>WebAdmin/web/</code>）：平台概览、设备管理、实时预览、录像回放、事件中心，以及本文档站 <code>wiki/</code>；</li>
             <li>为替代 WinTool 的平台侧功能，新增 <strong>29 个 REST 接口</strong>（云台扩展、设备控制、事件与告警、移动位置、录像下载、流媒体服务器管理，以及平台自身接入配置的读写），服务端对外接口合计 <strong>40 个</strong>；</li>
             <li><strong>WinTool 予以保留</strong>，作为本地采集 / 推流客户端（本机摄像头采集推流、本地播放）；平台侧运维全部走 Web；</li>
             <li>视频流的接收与转出由<strong>流媒体服务器</strong>完成（默认 ZLMediaKit，可在控制台「系统管理 → 流媒体服务器」维护与探测），服务端只做 SIP 信令与状态缓存（见 3.2 与第 8 节）。</li>
@@ -243,8 +243,8 @@
             </table>
           </div>
           <p>
-            <code>GB28181.WebAdmin/web/</code> 现在是<strong>Web 控制台</strong>：静态页面 + <code>assets/js/api.js</code>（接口封装）+
-            <code>pages/</code>（各业务页面）+ <code>wiki/</code>（本文档站），由 <code>GB28181.WebAdmin</code>（ASP.NET Core）托管，
+            <code>WebAdmin/web/</code> 现在是<strong>Web 控制台</strong>：静态页面 + <code>assets/js/api.js</code>（接口封装）+
+            <code>pages/</code>（各业务页面）+ <code>wiki/</code>（本文档站），由 <code>WebAdmin</code>（ASP.NET Core）托管，
             并把同源的 <code>/v1</code>、<code>/swagger</code> 反向代理到 <code>GB28181.Server</code>。
           </p>
         </div>
@@ -841,7 +841,7 @@ Content-Type: application/json
                 <td><span class="pill pill--brand">生效</span></td>
               </tr>
               <tr>
-                <th class="mono">GB28181.WebAdmin/web/config/appsettings.js</th>
+                <th class="mono">WebAdmin/web/config/appsettings.js</th>
                 <td>控制台的 <code>apiPrefix</code>（默认同源 <code>/open/v1</code>）、媒体接收地址、默认设备编码、轮询间隔、ZLM 播放参数；控制台「接口设置」可用 localStorage（<code>gb_api_prefix_v1</code>）临时覆盖前缀</td>
                 <td><span class="pill pill--brand">生效</span></td>
               </tr>
@@ -851,7 +851,7 @@ Content-Type: application/json
                 <td><span class="pill pill--brand">生效</span></td>
               </tr>
               <tr>
-                <th class="mono">GB28181.WebAdmin/deploy</th>
+                <th class="mono">WebAdmin/deploy</th>
                 <td>测试环境一键部署：发布服务端 + 打包 + 上传 + compose 起容器 + 冒烟（含 GB28181 设备模拟器）</td>
                 <td><span class="pill pill--brand">就绪</span></td>
               </tr>
@@ -976,7 +976,7 @@ Content-Type: application/json
           <h2 class="section-title">前端现状与后续</h2>
         </div>
         <p class="section-lead">
-          Web 控制台已经落地并由 <code>GB28181.WebAdmin</code> 托管（<code>web/</code>），接口封装集中在 <code>assets/js/api.js</code>，
+          Web 控制台已经落地并由 <code>WebAdmin</code> 托管（<code>web/</code>），接口封装集中在 <code>assets/js/api.js</code>，
           页面与菜单在 <code>pages/*.html</code> 与 <code>main.html</code> 的 <code>MENUS</code> 里维护。
           本文档站本身就放在 <code>web/wiki/</code>，与控制台共存。
         </p>

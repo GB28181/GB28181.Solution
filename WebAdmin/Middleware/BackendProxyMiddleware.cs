@@ -1,6 +1,6 @@
-using GB28181.WebAdmin.Services;
+using WebAdmin.Services;
 
-namespace GB28181.WebAdmin.Middleware;
+namespace WebAdmin.Middleware;
 
 /// <summary>
 /// 接口路径统一交给 BackendProxyService 转发；其余请求继续走静态资源或 Controller。

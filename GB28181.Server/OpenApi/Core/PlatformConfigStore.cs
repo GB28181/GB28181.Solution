@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Text;
@@ -125,6 +126,37 @@ namespace GB28181.Server.OpenApi.Core
                     logger.Warn("平台配置回写 xml 失败: " + ex.Message);
                     return false;
                 }
+            }
+        }
+
+        /// <summary>
+        /// 配置是否比进程启动时间新 —— 即「改过但还没重启」。
+        /// 以数据库里的 UpdatedAt 为准：启动时会把库里的值回写 xml，文件的修改时间必然晚于进程启动，
+        /// 用文件时间判断会永远返回 true。
+        /// </summary>
+        public static bool IsRestartRequired()
+        {
+            try
+            {
+                PlatformConfigData data = Load();
+                if (data == null || string.IsNullOrWhiteSpace(data.UpdatedAt))
+                {
+                    return false;
+                }
+                DateTime updated;
+                if (!DateTime.TryParse(data.UpdatedAt, CultureInfo.InvariantCulture,
+                        DateTimeStyles.None, out updated))
+                {
+                    return false;
+                }
+                using (var process = Process.GetCurrentProcess())
+                {
+                    return updated > process.StartTime;
+                }
+            }
+            catch
+            {
+                return false;
             }
         }
 

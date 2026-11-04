@@ -9,7 +9,12 @@ README.md
 LICENSE
 .vscode
 **/*.md
+**/bin
+**/obj
 Testing
 .github
 .vs
 docs
+state
+recordings
+logs

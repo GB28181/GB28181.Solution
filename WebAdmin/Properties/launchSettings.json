@@ -1,6 +1,6 @@
 {
   "profiles": {
-    "GB28181.WebAdmin": {
+    "WebAdmin": {
       "commandName": "Project",
       "launchBrowser": true,
       "environmentVariables": {

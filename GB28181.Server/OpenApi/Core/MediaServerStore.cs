@@ -24,7 +24,8 @@ namespace GB28181.Server.OpenApi.Core
     ///   - 支持多台、多种类型（zlm / srs / m7s / builtin / custom）
     ///   - 可指定「当前使用」的一台
     ///   - 可探测运行状态（在线、版本、流数、客户端数、耗时）
-    /// 配置持久化在 Config/mediaServers.json；探测结果缓存在进程内，避免页面刷新后全部显示「未探测」。
+    /// 配置持久化在服务端数据库（state 挂载卷，键 media_servers）；Config/mediaServers.json 只是镜像，
+    /// 供内置流媒体（BuiltInMedia 独立读取文件）与人工查看使用。探测结果缓存在进程内，避免页面刷新后全部显示「未探测」。
     ///
     /// 静态类：后台定时任务 MediaProbeScheduler 直接调用，拿不到 DI 实例。
     /// </summary>
@@ -917,6 +918,26 @@ namespace GB28181.Server.OpenApi.Core
             }
 
             // 同时保留一份 json 便于人工查看；文件写失败不影响业务（库里已有）
+            WriteConfigFile(json);
+        }
+
+        /// <summary>
+        /// 启动时把数据库中的清单回写到 Config/mediaServers.json。
+        /// BuiltInMedia 是独立程序集、启动时只读该文件，而部署包会带一份默认文件；
+        /// 不做这一步的话，重建容器后内置流媒体会沿用包内旧值，和控制台（数据库）不一致。
+        /// </summary>
+        public static void ApplyToFile()
+        {
+            lock (_lock)
+            {
+                var store = LoadStore();
+                WriteConfigFile(JsonConvert.SerializeObject(store, Formatting.Indented));
+                logger.Info("已将数据库中的流媒体服务器清单同步到 Config/mediaServers.json");
+            }
+        }
+
+        private static void WriteConfigFile(string json)
+        {
             try
             {
                 var dir = Path.GetDirectoryName(ConfigPath);

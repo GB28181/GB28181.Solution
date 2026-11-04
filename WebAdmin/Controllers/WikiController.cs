@@ -1,7 +1,7 @@
-using GB28181.WebAdmin.Services;
+using WebAdmin.Services;
 using Microsoft.AspNetCore.Mvc;
 
-namespace GB28181.WebAdmin.Controllers;
+namespace WebAdmin.Controllers;
 
 /// <summary>帮助文档页面。</summary>
 public sealed class WikiController : ControllerBase

@@ -8,8 +8,8 @@
 
   What it starts:
     1) GB28181.Server  (published to %TEMP%\gb28181-local, http://0.0.0.0:82, SIP 5061)
-    2) GB28181.WebAdmin (published to %TEMP%\gb28181-local-webadmin, http://0.0.0.0:60501,
-                        serves web/ and proxies /v1 + /swagger to GB28181.Server)
+    2) WebAdmin        (published to %TEMP%\gb28181-local-web, http://0.0.0.0:60501,
+                        serves web/ and proxies /open/v1 + /swagger to GB28181.Server)
     3) WinTool         (SIP 5063, local RTP receive on 9000, auto-clicks the "Start" button)
     4) Simulator       (python, registers to WinTool 5063, pushes PS to <local-ip>:9000)
 
@@ -34,14 +34,14 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $Root        = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
-$Solution    = Join-Path $Root 'GB28181.Solution'
+$Solution    = $Root
 $ServerProj  = Join-Path $Solution 'GB28181.Server\GB28181.Server.csproj'
 $PublishDir  = Join-Path $env:TEMP 'gb28181-local'
-$WebProj     = Join-Path $Root 'GB28181.WebAdmin\GB28181.WebAdmin.csproj'
-$WebPublish  = Join-Path $env:TEMP 'gb28181-local-webadmin'
+$WebProj     = Join-Path $Root 'WebAdmin\WebAdmin.csproj'
+$WebPublish  = Join-Path $env:TEMP 'gb28181-local-web'
 $WinToolDir  = Join-Path $Solution 'GB28181.WinTool\bin\Release\net10.0-windows'
 $WinToolExe  = Join-Path $WinToolDir 'GB28181.WinTool.exe'
-$SimScript   = Join-Path $Root 'GB28181.WebAdmin\deploy\simulator\gb28181_sim.py'
+$SimScript   = Join-Path $Root 'WebAdmin\deploy\simulator\gb28181_sim.py'
 $PsSample    = Join-Path $env:TEMP 'sample.ps'
 $SimLog      = Join-Path $env:TEMP 'sim-local.log'
 
@@ -94,7 +94,7 @@ function Show-Status {
     Write-Host '--- processes ---'
     Get-CimInstance Win32_Process |
         Where-Object { ($_.Name -eq 'dotnet.exe' -and $_.CommandLine -like '*GB28181.Server.dll*') -or
-                       ($_.Name -eq 'dotnet.exe' -and $_.CommandLine -like '*GB28181.WebAdmin.dll*') -or
+                       ($_.Name -eq 'dotnet.exe' -and $_.CommandLine -like '*WebAdmin.dll*') -or
                        ($_.Name -eq 'python.exe' -and $_.CommandLine -like '*gb28181_sim.py*') -or
                        $_.Name -eq 'GB28181.WinTool.exe' } |
         Select-Object ProcessId, Name, @{n = 'Cmd'; e = { $_.CommandLine.Substring(0, [Math]::Min(90, $_.CommandLine.Length)) } } |
@@ -112,7 +112,7 @@ switch ($Action) {
             Where-Object { $_.Name -eq 'GB28181.WinTool.exe' } |
             ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue; Write-Host ("  stopped WinTool pid " + $_.ProcessId) }
         Stop-ByCommandLine 'python.exe' '*gb28181_sim.py*'
-        Stop-ByCommandLine 'dotnet.exe' '*GB28181.WebAdmin.dll*'
+        Stop-ByCommandLine 'dotnet.exe' '*WebAdmin.dll*'
         Stop-ByCommandLine 'dotnet.exe' '*GB28181.Server.dll*'
         Start-Sleep -Seconds 1
         Show-Status
@@ -145,14 +145,14 @@ switch ($Action) {
         Start-Sleep -Seconds 8
 
         # ---- 2) webadmin console ------------------------------------------
-        Write-Host 'Publishing GB28181.WebAdmin...'
+        Write-Host 'Publishing WebAdmin...'
         dotnet publish $WebProj -c Release -o $WebPublish --nologo -v q
         if ($LASTEXITCODE -ne 0) { throw 'dotnet publish webadmin failed' }
 
         Write-Host ("Starting web console on http://0.0.0.0:" + $HttpPort + " ...")
         Start-Process -FilePath 'dotnet' `
             -ArgumentList @(
-                (Join-Path $WebPublish 'GB28181.WebAdmin.dll'),
+                (Join-Path $WebPublish 'WebAdmin.dll'),
                 '--urls', ('http://0.0.0.0:' + $HttpPort),
                 '--Backend', ('http://127.0.0.1:' + $ServerPort)) `
             -WorkingDirectory $WebPublish -WindowStyle Hidden | Out-Null

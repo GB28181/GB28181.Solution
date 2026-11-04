@@ -1,7 +1,7 @@
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 
-namespace GB28181.WebAdmin.Services;
+namespace WebAdmin.Services;
 
 /// <summary>
 /// 接口调用层：把 /v1、/swagger、/admin/api 原样转发给 GB28181.Server。

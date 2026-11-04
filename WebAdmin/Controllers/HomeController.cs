@@ -1,7 +1,7 @@
-using GB28181.WebAdmin.Services;
+using WebAdmin.Services;
 using Microsoft.AspNetCore.Mvc;
 
-namespace GB28181.WebAdmin.Controllers;
+namespace WebAdmin.Controllers;
 
 /// <summary>监控后台入口页：首页跳转、主框架。</summary>
 public sealed class HomeController : ControllerBase

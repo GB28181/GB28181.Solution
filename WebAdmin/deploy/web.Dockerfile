@@ -1,4 +1,4 @@
-# GB28181.WebAdmin 容器镜像
+# WebAdmin 容器镜像
 # 说明：ASP.NET Core 进程同时承担「控制台静态页面托管」与「/v1 接口反向代理」，
 #       不需要 nginx，也不在目标主机安装 SDK。
 

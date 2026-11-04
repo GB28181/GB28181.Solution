@@ -3,7 +3,7 @@
 # 部署位置：192.168.197.31:/opt/gb28181-test
 #
 # 结构说明：
-#   监控后台页面位于 GB28181.WebAdmin/Pages（由 Controllers 输出），静态资源在 web/，
+#   监控后台页面位于 WebAdmin/Pages（由 Controllers 输出），静态资源在 web/，
 #   并把 /open/v1、/swagger、/admin/api 反向代理到 GB28181.Server，因此页面与接口同源。
 #   业务接口统一在服务端 GB28181.Server/WebAdmin/，WebAdmin 自身不保存业务数据。
 #     监控后台 -> http://192.168.197.31:60501/
@@ -46,12 +46,12 @@ services:
       # 录像落盘（内置流媒体 RecordDir=recordings 时写到该卷，容器重建不丢录像）
       - ./recordings:/app/recordings
 
-  gb28181-web:
-    container_name: gb28181-test-web
+  webadmin:
+    container_name: webadmin
     build:
       context: ./webadmin
       dockerfile: Dockerfile
-    image: gb28181-test-web:latest
+    image: webadmin:latest
     restart: unless-stopped
     # 与 server 同用 host 网络：通过 127.0.0.1:60500 访问后端
     network_mode: host

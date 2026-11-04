@@ -24,7 +24,7 @@
         version: '2.0',
 
         /* 接口前缀
-         * 控制台由 GB28181.WebAdmin 托管，同源的 /open/v1、/swagger 会被反代到 GB28181.Server，
+         * 控制台由 WebAdmin 托管，同源的 /open/v1、/swagger 会被反代到 GB28181.Server，
          * 服务端通过 gRPC-HTTP 转码把对外接口暴露为 /open/v1/{Service}/{Method}。
          */
         apiPrefix: '/open/v1',

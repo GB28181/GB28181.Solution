@@ -1,5 +1,4 @@
 using System;
-using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Text;
@@ -209,26 +208,12 @@ namespace GB28181.Service.Protos.PlatformConfig
         }
 
         /// <summary>
-        /// 配置文件是否比进程启动时间新 —— 即「改过但还没重启」。
-        /// 用它比对比对运行态，不需要去碰 SipStorage（那个属性 getter 会发起 gRPC 调用）。
+        /// 配置是否比进程启动时间新 —— 即「改过但还没重启」。
+        /// 以数据库里的 UpdatedAt 为准，不需要去碰 SipStorage（那个属性 getter 会发起 gRPC 调用）。
         /// </summary>
         private static bool IsRestartRequired()
         {
-            try
-            {
-                if (!File.Exists(ConfigFilePath))
-                {
-                    return false;
-                }
-                using (var process = Process.GetCurrentProcess())
-                {
-                    return File.GetLastWriteTime(ConfigFilePath) > process.StartTime;
-                }
-            }
-            catch
-            {
-                return false;
-            }
+            return PlatformConfigStore.IsRestartRequired();
         }
     }
 }

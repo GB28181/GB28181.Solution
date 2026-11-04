@@ -181,10 +181,10 @@ dotnet run --project GB28181.Solution/GB28181.Server/GB28181.Server.csproj</code
         <div class="block" id="deploy-test">
           <h3 class="block-title">2.2 部署到测试环境（Docker，平台与模拟器分开部署）</h3>
           <pre><code># 1) 平台（仅 GB28181.Server）
-powershell -NoProfile -ExecutionPolicy Bypass -File GB28181.WebAdmin\deploy\deploy.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File WebAdmin\deploy\deploy.ps1
 
 # 2) 模拟设备（测试用，可单独一台主机）
-powershell -NoProfile -ExecutionPolicy Bypass -File GB28181.WebAdmin\deploy\deploy-simulator.ps1 `
+powershell -NoProfile -ExecutionPolicy Bypass -File WebAdmin\deploy\deploy-simulator.ps1 `
   -PlatformHost 192.168.197.31 -MediaIp 192.168.197.31 -LocalIp 192.168.197.31</code></pre>
 
           <p>
@@ -199,7 +199,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File GB28181.WebAdmin\deploy\depl
                 <tr><th>项</th><th>值</th></tr>
               </thead>
               <tbody>
-                <tr><th>控制台 / 接口</th><td><code>http://192.168.197.31:60501/</code>（<strong>同源</strong>，由 <code>gb28181-test-web</code> 反代 <code>/v1</code>）</td></tr>
+                <tr><th>控制台 / 接口</th><td><code>http://192.168.197.31:60501/</code>（<strong>同源</strong>，由 <code>webadmin</code> 反代 <code>/open/v1</code>）</td></tr>
                 <tr><th>平台容器</th><td><code>gb28181-test-server</code>（工程 <code>gb28181test</code>）</td></tr>
                 <tr><th>模拟器容器</th><td><code>gb28181-sim-simulator</code>（工程 <code>gb28181sim</code>，仅测试用）</td></tr>
               </tbody>
@@ -217,7 +217,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File GB28181.WebAdmin\deploy\depl
           <ul>
             <li>服务端配置文件：<code>GB28181.Server/Config/mediaServers.json</code>（首次运行自动生成 <code>zlm-local</code> 与 <code>srs-local</code> 两条默认配置）；</li>
             <li>控制台维护入口：<strong>系统管理 → 流媒体服务器</strong>（见 3.6）；</li>
-            <li>前端默认值：<code>GB28181.WebAdmin/web/config/appsettings.js</code> 的 <code>media</code>（收流地址，默认 <code>192.168.197.31:9000</code>）与 <code>zlm</code>（播放基址、应用名 <code>rtp</code>、<code>ssrc</code>）。</li>
+            <li>前端默认值：<code>WebAdmin/web/config/appsettings.js</code> 的 <code>media</code>（收流地址，默认 <code>192.168.197.31:9000</code>）与 <code>zlm</code>（播放基址、应用名 <code>rtp</code>、<code>ssrc</code>）。</li>
           </ul>
 
           <div class="callout callout--info">

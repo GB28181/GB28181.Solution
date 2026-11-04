@@ -14,7 +14,7 @@ using Microsoft.AspNetCore.Routing;
 namespace GB28181.Server.WebAdmin
 {
     /// <summary>
-    /// 监控后台（GB28181.WebAdmin）专用接口，统一挂在 /admin/api 下。
+    /// 监控后台（WebAdmin）专用接口，统一挂在 /admin/api 下。
     ///
     /// 与对外公开的 /v1/{Service}/{Method}（gRPC-HTTP 转码）严格分开：
     ///  - /v1 是对接方契约，改动必须动 proto；

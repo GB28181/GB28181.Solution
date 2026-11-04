@@ -1,6 +1,6 @@
 using Microsoft.AspNetCore.Mvc;
 
-namespace GB28181.WebAdmin.Services;
+namespace WebAdmin.Services;
 
 /// <summary>
 /// 页面输出层：HTML 统一放在 Pages/（不在静态根内），只允许通过 Controller 返回。

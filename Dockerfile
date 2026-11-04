@@ -1,25 +1,29 @@
-FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS base
-
-WORKDIR /app
-EXPOSE 80
-EXPOSE 443
-EXPOSE 5060
-EXPOSE 8080
-
+# GB28181.Server 镜像（从源码构建）
+# 说明：内置流媒体的 H.265→H.264 转码与截图依赖 ffmpeg；
+#       控制台由 WebAdmin（60501）托管并反代 /open/v1。
 
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
-COPY ["GB28181.Server/GB28181.Server.csproj", "GB28181.Server/"]
-RUN dotnet restore "GB28181.Server/GB28181.Server.csproj"
 COPY . .
-WORKDIR "/src/GB28181.Server"
-RUN dotnet build "GB28181.Server.csproj" -c Release -o /app/build
+RUN dotnet publish GB28181.Server/GB28181.Server.csproj -c Release -o /app/publish
 
-FROM build AS publish
-RUN dotnet publish "GB28181.Server.csproj" -c Release -o /app/publish
+FROM mcr.microsoft.com/dotnet/aspnet:10.0
 
+# 内置流媒体转码 / 截图依赖 ffmpeg（aspnet 镜像为 Debian 系）
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
 
-FROM base AS final
+ENV TZ=Asia/Shanghai
+
 WORKDIR /app
-COPY --from=publish /app/publish .
-ENTRYPOINT ["dotnet", "GB28181.Server.dll"]
+COPY --from=build /app/publish .
+
+# 接口 / SIP 信令 / 内置流媒体（RTP、HTTP-FLV·HLS·WebRTC、WebRTC 媒体）
+EXPOSE 82
+EXPOSE 5061/udp
+EXPOSE 9010/udp
+EXPOSE 8038
+EXPOSE 23046-23076/udp
+
+ENTRYPOINT ["dotnet", "GB28181.Server.dll", "--urls", "http://0.0.0.0:82"]

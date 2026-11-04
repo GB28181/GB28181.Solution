@@ -1,8 +1,8 @@
 using System.Collections.Concurrent;
 using System.Net;
-using GB28181.WebAdmin.Services;
+using WebAdmin.Services;
 
-namespace GB28181.WebAdmin.Middleware;
+namespace WebAdmin.Middleware;
 
 /// <summary>
 /// 控制台登录门卫：页面（.html / 根路径）必须已登录才放行，未登录跳转 /login.html。

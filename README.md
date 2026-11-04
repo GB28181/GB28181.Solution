@@ -67,6 +67,31 @@ MIT & BSD v3 and later
 
 平台侧还内置 `VideoVision` 视频内容识别模块（YOLO 检测、ByteTrack 跟踪、虚拟线 / ROI 计数、AI 大模型识别），通过 `/open/api/vision` 与控制台「视觉识别」页使用；`GB28181.Simulator` 是不接真实设备时联调用的摄像头 / NVR 模拟器。
 
+## 内置流媒体（零依赖，开箱即用）
+
+平台自带 `BuiltInMedia` 流媒体模块，**不安装 ZLMediaKit / SRS / M7S 也能直接收流、转封装和播放**。首次启动的默认「当前使用」就是内置流媒体（`builtin-local`），装好平台即可实时预览，不需要再部署任何第三方组件。
+
+- **收流**：RTP over UDP（PS 封装）；H.264 直通，H.265 自动经 ffmpeg 转成 H.264；支持 G.711 / MP2 音频。
+- **输出**：HTTP-FLV、WebSocket-FLV、HLS、WebRTC，另有 JPEG 截图与 TS 录像落盘（`recordings/`）。
+- **端口**：HTTP 8038（FLV / HLS / WebRTC 播放与信令）、RTP 9010/udp、WebRTC 23046–23076/udp；与 ZLM 的 8037/9000 错开，可同时运行。
+- **同时支持第三方**：ZLM / SRS / M7S / 自定义类型都可以在「系统管理 → 流媒体服务器」里新增、探测并「设为当前」；内置与第三方端口互不冲突。
+
+> H.265 → H.264 转码依赖 `ffmpeg`：Docker 镜像已内置；直接运行源码时需宿主机自行安装。没有 ffmpeg 时 H.265 通道无法转出 H.264。
+
+## 控制台界面
+
+**设备管理**：设备 / 通道列表、在线状态、最近心跳与操作入口。
+
+![设备管理](./docs/console-device-list.png)
+
+**实时预览与云台控制**：浏览器直接预览（H.264 / H.265 通道），右侧为云台方向、预置位、变倍 / 聚焦 / 光圈。
+
+![实时预览与云台控制](./docs/console-device-preview.png)
+
+**流媒体服务器**：内置流媒体开箱在线；也可以在这里新增、探测、设为当前、删除第三方流媒体。
+
+![流媒体服务器](./docs/console-media-servers.png)
+
 ## 本地运行与访问地址
 
 ```powershell
@@ -101,6 +126,25 @@ dotnet run --project WebAdmin/WebAdmin.csproj --no-launch-profile
 > - 监控后台与接口在同一个端口（60501）上，由 WebAdmin 反向代理；服务端 82 仅需本机可达。
 > - WebAdmin **只做前端宿主**：页面在 `Pages/`（由 `Controllers/` 输出），静态资源在 `web/`，接口转发在 `Services/`；没有业务后端。后台接口实现在 `GB28181.Server/WebAdmin/`，统一挂在 `/admin/api` 下，与对外的 `/open/v1`、`/open/api` 公开接口分开。
 > - 日志出现 `SIPUDPChannel Initialise ... 每个套接字地址只允许使用一次` → 5061 被占用（已有实例或其它程序），先停掉再启动。
+
+### Docker 一键部署（Windows / Linux 通用）
+
+仓库根目录执行：
+
+```bash
+docker compose up -d --build
+```
+
+| 服务 | 容器 | 地址 |
+| --- | --- | --- |
+| 监控后台 | `webadmin` | `http://<主机IP>:60501/` |
+| 服务端 | `gb28181-server` | `http://<主机IP>:82/`、SIP `<主机IP>:5061/udp` |
+| 内置流媒体 | `gb28181-server` | `9010/udp`（RTP）、`8038`（FLV/HLS/WebRTC）、`23046-23076/udp`（WebRTC） |
+
+- 首次启动后到控制台「系统管理 → 平台接入配置」把 `LocalIP`、`MediaIP` 改成**主机局域网 IP**，并在「流媒体服务器」里把 `MediaIp`、`PlayBase` 改成同一地址，保存后 `docker compose restart server` 生效；否则设备 / 播放端会拿到不可达地址。
+- **Windows**：需要 Docker Desktop（WSL2、Linux 容器）。Docker Desktop 不支持 host 网络，本 compose 已统一用端口映射，请确认 `5061/udp`、`9010/udp` 未被占用。
+- **Linux**：命令完全相同，无需额外参数；如需 SIP / 媒体零 NAT，可改用 `WebAdmin/deploy` 下 host 网络 + 预发布产物的方案。
+- 运行期数据落在仓库根目录 `state/`（数据库、点播会话）、`recordings/`（录像）、`logs/`，已加入 `.gitignore`；SIP 配置以 `GB28181.Server/Config/gb28181.xml` 挂载进容器。
 
 ## 实现范围与外部依赖
 

@@ -1,7 +1,7 @@
-using GB28181.WebAdmin.Services;
+using WebAdmin.Services;
 using Microsoft.AspNetCore.Mvc;
 
-namespace GB28181.WebAdmin.Controllers;
+namespace WebAdmin.Controllers;
 
 /// <summary>登录页与系统管理下的账号 / 角色 / 操作日志页面。</summary>
 public sealed class SecurityController : ControllerBase

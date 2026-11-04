@@ -1,5 +1,4 @@
 using System;
-using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Text;
@@ -178,24 +177,10 @@ namespace GB28181.Server.OpenApi.Controllers
             return value.Trim();
         }
 
-        /// <summary>配置文件是否比进程启动时间新 —— 即「改过但还没重启」。</summary>
+        /// <summary>配置是否比进程启动时间新 —— 即「改过但还没重启」（以数据库 UpdatedAt 为准）。</summary>
         private static bool IsRestartRequired()
         {
-            try
-            {
-                if (!System.IO.File.Exists(ConfigFilePath))
-                {
-                    return false;
-                }
-                using (var process = Process.GetCurrentProcess())
-                {
-                    return System.IO.File.GetLastWriteTime(ConfigFilePath) > process.StartTime;
-                }
-            }
-            catch
-            {
-                return false;
-            }
+            return PlatformConfigStore.IsRestartRequired();
         }
     }
 

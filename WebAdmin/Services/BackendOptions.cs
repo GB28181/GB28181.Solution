@@ -1,6 +1,6 @@
 using Microsoft.AspNetCore.Http;
 
-namespace GB28181.WebAdmin.Services;
+namespace WebAdmin.Services;
 
 /// <summary>
 /// 接口服务地址与需要反代的路径，来自部署配置 Backend。

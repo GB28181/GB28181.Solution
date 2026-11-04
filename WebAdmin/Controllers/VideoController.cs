@@ -1,7 +1,7 @@
-using GB28181.WebAdmin.Services;
+using WebAdmin.Services;
 using Microsoft.AspNetCore.Mvc;
 
-namespace GB28181.WebAdmin.Controllers;
+namespace WebAdmin.Controllers;
 
 /// <summary>视频相关页面：视频广场、录像回放。</summary>
 public sealed class VideoController : ControllerBase

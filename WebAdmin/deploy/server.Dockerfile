@@ -23,5 +23,5 @@ VOLUME ["/app/Logs"]
 EXPOSE 60500
 EXPOSE 5061/udp
 
-# 只提供接口；控制台由 GB28181.WebAdmin（60501）托管并反代 /v1
+# 只提供接口；控制台由 WebAdmin（60501）托管并反代 /v1
 ENTRYPOINT ["dotnet", "GB28181.Server.dll", "--urls", "http://0.0.0.0:60500"]

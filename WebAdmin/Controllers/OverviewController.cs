@@ -1,7 +1,7 @@
-using GB28181.WebAdmin.Services;
+using WebAdmin.Services;
 using Microsoft.AspNetCore.Mvc;
 
-namespace GB28181.WebAdmin.Controllers;
+namespace WebAdmin.Controllers;
 
 /// <summary>总览页。</summary>
 public sealed class OverviewController : ControllerBase

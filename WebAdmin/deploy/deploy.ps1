@@ -1,7 +1,7 @@
 # =============================================================================
 # Deploy GB28181 platform (server + monitoring console) to a Linux host with Docker
 #
-#   console : http://<host>:60501/   (GB28181.WebAdmin, static frontend only)
+#   console : http://<host>:60501/   (WebAdmin, static frontend only)
 #   api     : http://<host>:60501/open/v1/{Service}/{Method}   (proxied, same origin)
 #   admin   : http://<host>:60501/admin/api/*            (proxied, console-only)
 #   server  : http://127.0.0.1:60500/   (internal only)
@@ -64,7 +64,7 @@ Step "2/8" "dotnet publish GB28181.Server (linux-x64 / Release / framework-depen
 if ($LASTEXITCODE -ne 0) { throw "dotnet publish server failed with exit code $LASTEXITCODE" }
 
 # ---------------------------------------------------------------- 3. publish web console
-Step "3/8" "dotnet publish GB28181.WebAdmin (linux-x64 / Release / framework-dependent)"
+Step "3/8" "dotnet publish WebAdmin (linux-x64 / Release / framework-dependent)"
 & dotnet publish $WebProj -c Release -r linux-x64 --self-contained false `
     -o (Join-Path $Staging "webadmin\app") --nologo -v q
 if ($LASTEXITCODE -ne 0) { throw "dotnet publish webadmin failed with exit code $LASTEXITCODE" }
@@ -175,6 +175,6 @@ Write-Host " SIP     : ${hostOnly}:5061/udp"
 Write-Host ""
 Write-Host " Media   : third-party; configure in console (System Settings -> Media Servers)"
 Write-Host " Sim     : deploy separately (deploy-simulator.ps1)"
-Write-Host " logs    : ssh $Target `"docker logs -f gb28181-test-web`" / gb28181-test-server"
+Write-Host " logs    : ssh $Target `"docker logs -f webadmin`" / gb28181-test-server"
 Write-Host " stop    : ssh $Target `"cd $RemoteDir; docker compose -p gb28181test down`""
 Write-Host "=======================================================" -ForegroundColor Green

@@ -7,10 +7,10 @@ BASE="http://127.0.0.1:${PORT}"
 
 echo "=== platform containers ==="
 docker ps -a --filter name=gb28181-test-server --format '{{.Names}} | {{.Status}} | {{.Ports}}'
-docker ps -a --filter name=gb28181-test-web --format '{{.Names}} | {{.Status}} | {{.Ports}}'
+docker ps -a --filter name=webadmin --format '{{.Names}} | {{.Status}} | {{.Ports}}'
 
 echo
-echo "=== console static (served by GB28181.WebAdmin) ==="
+echo "=== console static (served by WebAdmin) ==="
 for p in / /login.html /main.html /pages/overview.html /pages/device.html /pages/device-log.html /pages/playback.html \
          /pages/event.html /pages/media.html \
          /assets/css/shell.css /assets/css/admin.css /assets/js/api.js /assets/js/page.js \
@@ -20,7 +20,7 @@ for p in / /login.html /main.html /pages/overview.html /pages/device.html /pages
 done
 
 echo
-echo "=== api (proxied by GB28181.WebAdmin) ==="
+echo "=== api (proxied by WebAdmin) ==="
 post() {
   printf '  %-42s ' "$1"
   curl -s -m 45 -X POST -H 'Content-Type: application/json' -d "$2" "${BASE}/open/v1$1"
@@ -38,7 +38,7 @@ docker logs --tail 20 gb28181-test-server 2>&1
 
 echo
 echo "=== web log (tail 20) ==="
-docker logs --tail 20 gb28181-test-web 2>&1
+docker logs --tail 20 webadmin 2>&1
 
 echo
 echo "=== platform verify done ==="

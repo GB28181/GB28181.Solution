@@ -129,6 +129,17 @@ namespace GB28181.Service
                     .Warn("启动时回写平台配置失败: " + ex.Message);
             }
 
+            // 流媒体服务器清单同理：数据库为准，回写 Config/mediaServers.json 供 BuiltInMedia 启动读取。
+            try
+            {
+                GB28181.Server.OpenApi.Core.MediaServerStore.ApplyToFile();
+            }
+            catch (System.Exception ex)
+            {
+                GB28181.Logger4Net.LogManager.GetLogger("RpcServer")
+                    .Warn("启动时回写流媒体清单失败: " + ex.Message);
+            }
+
             // 点播会话记录并入主库 gb28181.db（与设备/账号/配置统一备份迁移）；
             // 旧的 state/live_sessions.json 会在后端首次加载时自动导入。
             try
@@ -182,7 +193,7 @@ namespace GB28181.Service
             });
             // app.UseHttpsRedirection();
 
-            // 控制台前端已迁至 GB28181.WebAdmin/web，由 WebAdmin 独立托管；
+            // 控制台前端已迁至 WebAdmin/web，由 WebAdmin 独立托管；
             // 服务端只提供 gRPC / REST / Swagger，不再托管静态页面。
             app.UseSwagger();
             app.UseSwaggerUI(options =>

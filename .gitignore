@@ -163,3 +163,15 @@ packages.config
 # Python 编译缓存（simulator 脚本）
 __pycache__/
 *.pyc
+
+# Docker 一键部署的运行期数据（docker-compose.yml 挂载）
+/state/
+/recordings/
+/logs/
+
+# 运行期写入 Config/ 的镜像文件（来源是 state 数据库）
+GB28181.Server/Config/mediaServers.json
+GB28181.Server/Config/vision.json
+GB28181.Server/Config/schedule.db
+GB28181.Server/Config/schedule.db-*
+GB28181.Server/Config/*.bak

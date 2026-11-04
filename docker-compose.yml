@@ -1,0 +1,58 @@
+# GB28181 视频监控平台 —— 一键部署（服务端 + 监控后台）
+#
+# 用法（Windows / Linux 相同）：
+#   docker compose up -d --build
+#
+# 启动后：
+#   控制台   http://<主机IP>:60501/          （默认 admin / admin123）
+#   服务端   http://<主机IP>:82/             （REST / Swagger，控制台已同源反代）
+#   SIP      <主机IP>:5061/udp
+#   内置流媒体  UDP 9010（RTP）、TCP 8038（FLV/HLS/WebRTC 播放）、UDP 23046（WebRTC）
+#
+# 首次使用请在控制台「系统管理 → 平台接入配置」把 LocalIP 改成主机局域网 IP，
+# 并确认流媒体服务器的 MediaIp 也是同一地址，保存后 `docker compose restart server` 生效。
+#
+# Windows：需 Docker Desktop（WSL2 + Linux 容器）。Docker Desktop 不支持 host 网络，
+#          因此本文件统一使用端口映射；请确认 5061/udp、9010/udp 未被占用。
+# Linux：命令完全相同；如需 SIP/媒体零 NAT，可改用 WebAdmin/deploy 下的 host 网络方案。
+
+name: gb28181
+
+services:
+
+  server:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: gb28181-server:2.0
+    container_name: gb28181-server
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Shanghai
+    ports:
+      - "82:82"
+      - "5061:5061/udp"
+      - "9010:9010/udp"    # 内置流媒体 RTP 收流
+      - "9000:9000/udp"    # 外部流媒体（ZLM/SRS/M7S）收流预留
+      - "8038:8038"        # 内置流媒体 HTTP-FLV / HLS / WebRTC 播放
+      - "23046-23076:23046-23076/udp"  # 内置流媒体 WebRTC 媒体（每个并发播放占 2 个端口）
+    volumes:
+      - ./state:/app/state
+      - ./recordings:/app/recordings
+      - ./logs:/app/Logs
+      - ./GB28181.Server/Config:/app/Config
+
+  webadmin:
+    build:
+      context: .
+      dockerfile: WebAdmin/Dockerfile
+    image: webadmin:2.0
+    container_name: webadmin
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Shanghai
+      Backend: http://server:82
+    ports:
+      - "60501:60501"
+    depends_on:
+      - server
