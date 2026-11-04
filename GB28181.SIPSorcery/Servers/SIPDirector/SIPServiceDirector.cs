@@ -1106,20 +1106,24 @@ namespace GB28181.Servers
                 _recordQueryPending[deviceId] = (new HashSet<string>(channels), DateTime.Now);
             }
 
+            // 父设备 monitor 只解析一次：遍历通道都向它下发。
+            // 注意不能用 GetTargetMonitorService(channelId)：目录处理会把通道也建成 monitor，
+            // 其 DeviceId 是通道编码，RecordFileQueryFor 用 DeviceId 拼 To URI 会导致
+            // 真实 NVR（海康等）按自身编码匹配不到而静默丢弃，检索超时。
+            // 必须用注册设备编码的父设备 monitor（To=设备编码、报文 DeviceID=通道编码）。
+            var parent = ResolveRecordParentMonitor(deviceId, channels);
+            if (parent == null)
+            {
+                logger.Warn("RecordFileQuery: 无法解析父设备 monitor（设备未注册且无目录/落库）: " + deviceId);
+                return 0;
+            }
+
             int sent = 0;
             foreach (string channelId in channels)
             {
                 try
                 {
-                    // 通道可能未单独注册节点：GetTargetMonitorService 支持「通道 → 父设备」反查，
-                    // 向父设备（NVR）下发、报文 DeviceID 用通道编码，NVR 才会返回该通道录像。
-                    var monitor = GetTargetMonitorService(channelId);
-                    if (monitor == null)
-                    {
-                        logger.Warn("RecordFileQuery: 目标通道不可寻址（设备未注册或无目录）: " + channelId);
-                        continue;
-                    }
-                    monitor.RecordFileQueryFor(startTime, endTime, type, channelId);
+                    parent.RecordFileQueryFor(startTime, endTime, type, channelId);
                     sent++;
                 }
                 catch (Exception ex)
@@ -1129,6 +1133,40 @@ namespace GB28181.Servers
             }
             logger.Debug("RecordFileQuery: 已向 " + sent + "/" + channels.Count + " 个通道下发检索: " + deviceId);
             return sent;
+        }
+
+        /// <summary>
+        /// 解析录像检索的父设备 monitor（注册设备编码）：
+        /// 请求编码本身是注册设备 → 直接用；是通道编码 → 反查父设备；
+        /// 仍无 → 从目标通道列表反查任一台父设备。保证 To URI 用设备编码。
+        /// </summary>
+        private ISIPMonitorCore ResolveRecordParentMonitor(string deviceId, List<string> channels)
+        {
+            ISIPMonitorCore parent = GetTargetMonitorService(deviceId);
+            if (parent != null)
+            {
+                return parent;
+            }
+            string parentId = ResolveChannelParent(deviceId);
+            if (parentId != null)
+            {
+                parent = GetTargetMonitorService(parentId);
+                if (parent != null)
+                {
+                    return parent;
+                }
+            }
+            foreach (string ch in channels)
+            {
+                string pid = ResolveChannelParent(ch);
+                if (pid == null) { continue; }
+                parent = GetTargetMonitorService(pid);
+                if (parent != null)
+                {
+                    return parent;
+                }
+            }
+            return null;
         }
 
         /// <summary>

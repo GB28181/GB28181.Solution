@@ -28,11 +28,13 @@ namespace GB28181.BuiltInMedia
         private readonly long _createTicks = Environment.TickCount64;
         private byte[] _lastKeyFrame;
         private AudioChunk _lastAudio;
+        private AudioChunk _lastAac;
         private volatile byte _audioFormat;
         private bool _recordStarted;
         private bool _recordClosed;
         private bool _hevcStarted;
         private HevcToH264Transcoder _hevc;
+        private AudioAacTranscoder _aac;
 
         public uint Ssrc { get; }
         public string Name { get; }
@@ -211,7 +213,11 @@ namespace GB28181.BuiltInMedia
             }
         }
 
-        /// <summary>PS 里解析出的一整段音频（G.711 PCM 原始）：缓存最近一块并分发给 FLV 会话。</summary>
+        /// <summary>
+        /// PS 里解析出的一整段音频（G.711 PCM 原始 / MP2 ES）。
+        /// 分发策略：WebRTC 与录像保持原始音频（G.711 直通、录像落盘原始格式）；
+        /// FLV/HLS 统一转 AAC（G.711/MP2 → ffmpeg → AAC ADTS）。
+        /// </summary>
         private void OnAudioFrame(byte[] pcm, long pts, byte codec)
         {
             if (pcm == null || pcm.Length == 0)
@@ -221,29 +227,72 @@ namespace GB28181.BuiltInMedia
 
             _audioFormat = codec;
             var chunk = new AudioChunk(pcm, codec);
+            WebRtcPlaySession[] rtcSessions;
             HttpFlvSession[] flvSessions;
             WebSocketFlvSession[] wsFlvSessions;
             RecordSession record;
             lock (_sync)
             {
                 _lastAudio = chunk;
+                rtcSessions = _sessions.Values.ToArray();
                 flvSessions = _flvSessions.Values.ToArray();
                 wsFlvSessions = _wsFlvSessions.Values.ToArray();
                 record = _record;
             }
 
-            foreach (var s in flvSessions)
+            foreach (var s in rtcSessions)
             {
-                s.EnqueueAudio(pcm, codec);
-            }
-            foreach (var s in wsFlvSessions)
-            {
-                s.EnqueueAudio(pcm, codec);
+                s.EnqueueAudioRaw(pcm, codec);
             }
             if (record != null)
             {
                 record.EnqueueAudio(pcm, codec);
             }
+
+            if (codec == PsVideoDemuxer.CodecG711A
+                || codec == PsVideoDemuxer.CodecG711U
+                || codec == PsVideoDemuxer.CodecMp2)
+            {
+                AudioAacTranscoder aac;
+                lock (_sync)
+                {
+                    if (_aac == null)
+                    {
+                        _aac = new AudioAacTranscoder(_log, Name, codec, OnAacFrame);
+                    }
+                    aac = _aac;
+                }
+                aac?.Feed(pcm);
+            }
+        }
+
+        /// <summary>AAC 转码输出（ADTS 帧）：缓存最近一帧并分发给 FLV/HLS 会话。</summary>
+        private void OnAacFrame(byte[] adts, long pts90)
+        {
+            if (adts == null || adts.Length == 0)
+            {
+                return;
+            }
+            var chunk = new AudioChunk(adts, PsVideoDemuxer.CodecAac);
+            HttpFlvSession[] flvSessions;
+            WebSocketFlvSession[] wsFlvSessions;
+            HlsSession hls;
+            lock (_sync)
+            {
+                _lastAac = chunk;
+                flvSessions = _flvSessions.Values.ToArray();
+                wsFlvSessions = _wsFlvSessions.Values.ToArray();
+                hls = _hls;
+            }
+            foreach (var s in flvSessions)
+            {
+                s.EnqueueAudioAac(adts);
+            }
+            foreach (var s in wsFlvSessions)
+            {
+                s.EnqueueAudioAac(adts);
+            }
+            hls?.EnqueueAudioAac(adts, pts90);
         }
 
         public byte[] GetLastKeyFrame()
@@ -266,6 +315,15 @@ namespace GB28181.BuiltInMedia
             lock (_sync)
             {
                 return _lastAudio;
+            }
+        }
+
+        /// <summary>最近一帧 AAC ADTS（供新 FLV/HLS 观看者开播即有声），无 AAC 时返回 null。</summary>
+        public AudioChunk GetLastAudioAacChunk()
+        {
+            lock (_sync)
+            {
+                return _lastAac;
             }
         }
 
@@ -362,6 +420,7 @@ namespace GB28181.BuiltInMedia
             HlsSession hls;
             RecordSession record;
             HevcToH264Transcoder hevc;
+            AudioAacTranscoder aac;
             lock (_sync)
             {
                 sessions = _sessions.Values.ToArray();
@@ -370,12 +429,14 @@ namespace GB28181.BuiltInMedia
                 hls = _hls;
                 record = _record;
                 hevc = _hevc;
+                aac = _aac;
                 _sessions.Clear();
                 _flvSessions.Clear();
                 _wsFlvSessions.Clear();
                 _hls = null;
                 _record = null;
                 _hevc = null;
+                _aac = null;
                 _recordStarted = false;
                 _recordClosed = true;
             }
@@ -394,6 +455,7 @@ namespace GB28181.BuiltInMedia
             hls?.Dispose();
             record?.Dispose();
             hevc?.Dispose();
+            aac?.Dispose();
         }
     }
 

@@ -16,6 +16,15 @@ namespace GB28181.BuiltInMedia
         private bool _configSent;
         private uint _lastTimestamp;
 
+        /// <summary>FLV 时间戳（毫秒）：保证单调递增（stepMs 为相对上一帧的最小步进）。</summary>
+        private uint NextTimestamp(int stepMs)
+        {
+            uint wall = (uint)(Environment.TickCount64 - _startTicks);
+            uint next = _lastTimestamp + (uint)Math.Max(1, stepMs);
+            _lastTimestamp = next > wall ? next : wall;
+            return _lastTimestamp;
+        }
+
         public FlvMuxer(byte[] sps, byte[] pps)
         {
             _sps = sps;
@@ -176,8 +185,64 @@ namespace GB28181.BuiltInMedia
         /// <summary>
         /// 把一段音频打成 FLV audio tag。codec 为 FLV SoundFormat：
         /// 7=G711A，8=G711U（8kHz mono PCM 原始），2=MP2/MP3（帧数据）。
+        /// 兼容旧调用：返回拆分后的第一个 tag（MP2 可能多帧）。
         /// </summary>
         public byte[] BuildAudioTag(byte codec, byte[] pcm)
+        {
+            var tags = BuildAudioTags(codec, pcm);
+            return tags.Count > 0 ? tags[0] : null;
+        }
+
+        /// <summary>
+        /// 把一段音频打成 FLV audio tag 列表。MP2 码流按单帧拆分（FLV 规范要求
+        /// 一个音频 tag 只含一个音频帧，多帧塞进一个 tag 会让解析器/播放器错位重同步，
+        /// 表现为音频流异常甚至无声）；G.711 是原始 PCM，整段作为一个 tag。
+        /// </summary>
+        public List<byte[]> BuildAudioTags(byte codec, byte[] pcm)
+        {
+            var tags = new List<byte[]>();
+            if (pcm == null || pcm.Length == 0)
+            {
+                return tags;
+            }
+            if (codec != PsVideoDemuxer.CodecMp2)
+            {
+                var tag = BuildAudioTagRaw(codec, pcm, NextTimestamp(1));
+                if (tag != null)
+                {
+                    tags.Add(tag);
+                }
+                return tags;
+            }
+
+            int pos = 0;
+            while (pos + 4 <= pcm.Length)
+            {
+                int len = MpegAudioFrameLength(pcm, pos);
+                if (len <= 0)
+                {
+                    // 帧头残片：逐字节前移找下一个同步字
+                    pos++;
+                    continue;
+                }
+                if (pos + len > pcm.Length)
+                {
+                    // 帧不完整：留到下次（PsH264 已按完整帧下发，正常情况下不会到这）
+                    break;
+                }
+                var frame = new byte[len];
+                Buffer.BlockCopy(pcm, pos, frame, 0, len);
+                var tag = BuildAudioTagRaw(codec, frame, NextTimestamp(26));
+                if (tag != null)
+                {
+                    tags.Add(tag);
+                }
+                pos += len;
+            }
+            return tags;
+        }
+
+        private byte[] BuildAudioTagRaw(byte codec, byte[] pcm, uint timestamp)
         {
             if (pcm == null || pcm.Length == 0)
             {
@@ -190,13 +255,6 @@ namespace GB28181.BuiltInMedia
                 // codec 未知时不能猜：按其它 SoundFormat 打包会让播放器解码成噪声
                 return null;
             }
-
-            uint timestamp = (uint)(Environment.TickCount64 - _startTicks);
-            if (timestamp <= _lastTimestamp)
-            {
-                timestamp = _lastTimestamp + 1;
-            }
-            _lastTimestamp = timestamp;
 
             // 音频 tag 体只有 1 字节头 + 原始码流。只有 AAC 才在头后多一个 AACPacketType 字节，
             // MP3/MP2 与 G.711 都直接跟码流数据（多插一个字节会让每帧起始偏移 1 字节，
@@ -216,6 +274,51 @@ namespace GB28181.BuiltInMedia
             }
             Buffer.BlockCopy(pcm, 0, body, 1, pcm.Length);
             return BuildAudioTagCore(body, timestamp);
+        }
+
+        /// <summary>
+        /// 从 ADTS 帧头构造 AAC sequence header tag（FLV SoundFormat=10 + AACPacketType=0
+        /// + audioSpecificConfig）。每路 FLV 输出在第一个 raw AAC 帧之前必须发一次；
+        /// 头不合法返回 null（调用方应跳过，等待下一帧）。
+        /// </summary>
+        public byte[] BuildAacSequenceHeaderTag(byte[] adtsFrame)
+        {
+            if (adtsFrame == null || adtsFrame.Length < 7
+                || adtsFrame[0] != 0xFF || (adtsFrame[1] & 0xF6) != 0xF0)
+            {
+                return null;
+            }
+            int profile = (adtsFrame[2] >> 6) & 0x03;          // 0=AAC-LC
+            int freqIdx = (adtsFrame[2] >> 2) & 0x0F;
+            int channels = ((adtsFrame[2] & 0x01) << 2) | ((adtsFrame[3] >> 6) & 0x03);
+            int aot = profile + 1;                             // audioObjectType = profile+1
+            ushort cfg = (ushort)((aot << 11) | (freqIdx << 7) | (channels << 3));
+            var config = new byte[] { (byte)(cfg >> 8), (byte)(cfg & 0xFF) };
+
+            var body = new byte[2 + config.Length];
+            body[0] = 0xAF;                                    // SoundFormat=10(AAC) 44k 16bit stereo
+            body[1] = 0;                                       // AACPacketType = sequence header
+            Buffer.BlockCopy(config, 0, body, 2, config.Length);
+            return BuildAudioTagCore(body, NextTimestamp(1));
+        }
+
+        /// <summary>把一帧 AAC ADTS 打成 FLV audio tag（剥离 ADTS 头，SoundFormat=10 + AACPacketType=1）。</summary>
+        public byte[] BuildAacAudioTag(byte[] adtsFrame)
+        {
+            if (adtsFrame == null || adtsFrame.Length < 7
+                || adtsFrame[0] != 0xFF || (adtsFrame[1] & 0xF6) != 0xF0)
+            {
+                return null;
+            }
+            int headerLen = (adtsFrame[1] & 0x01) == 0 ? 7 : 9;  // protection_absent=0 时带 2 字节 CRC
+            var raw = new byte[adtsFrame.Length - headerLen];
+            Buffer.BlockCopy(adtsFrame, headerLen, raw, 0, raw.Length);
+
+            var body = new byte[2 + raw.Length];
+            body[0] = 0xAF;
+            body[1] = 1;                                       // AACPacketType = raw
+            Buffer.BlockCopy(raw, 0, body, 2, raw.Length);
+            return BuildAudioTagCore(body, NextTimestamp(23));
         }
 
         private byte[] BuildAudioTagCore(byte[] body, uint timestamp)
@@ -246,12 +349,7 @@ namespace GB28181.BuiltInMedia
 
         private byte[] BuildVideoTag(byte[] body)
         {
-            uint timestamp = (uint)(Environment.TickCount64 - _startTicks);
-            if (timestamp <= _lastTimestamp)
-            {
-                timestamp = _lastTimestamp + 1;
-            }
-            _lastTimestamp = timestamp;
+            uint timestamp = NextTimestamp(1);
 
             var tag = new byte[11 + body.Length + 4];
             tag[0] = 9;                                  // TagType = video
@@ -275,6 +373,60 @@ namespace GB28181.BuiltInMedia
             tag[prevSizePos + 3] = (byte)prevSize;
 
             return tag;
+        }
+
+        private static readonly int[] BitrateMpeg1Layer1 = { 0, 32, 64, 96, 128, 160, 192, 224, 256, 288, 320, 352, 384, 416, 448 };
+        private static readonly int[] BitrateMpeg1Layer2 = { 0, 32, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384 };
+        private static readonly int[] BitrateMpeg1Layer3 = { 0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320 };
+        private static readonly int[] BitrateMpeg2Layer1 = { 0, 32, 48, 56, 64, 80, 96, 112, 128, 144, 160, 176, 192, 224, 256 };
+        private static readonly int[] BitrateMpeg2Layer23 = { 0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160 };
+
+        /// <summary>按 MPEG 音频帧头算帧长；不是合法帧头返回 0。与 PsH264 逻辑一致（byte[] 版本）。</summary>
+        private static int MpegAudioFrameLength(byte[] data, int i)
+        {
+            if (i + 4 > data.Length)
+            {
+                return 0;
+            }
+            if (data[i] != 0xFF || (data[i + 1] & 0xE0) != 0xE0)
+            {
+                return 0;
+            }
+
+            int version = (data[i + 1] >> 3) & 0x03;   // 3=MPEG1，2=MPEG2，0=MPEG2.5，1=保留
+            int layer = (data[i + 1] >> 1) & 0x03;     // 3=LayerI，2=LayerII，1=LayerIII
+            int bitrateIdx = (data[i + 2] >> 4) & 0x0F;
+            int sampleRateIdx = (data[i + 2] >> 2) & 0x03;
+            int padding = (data[i + 2] >> 1) & 0x01;
+            if (version == 1 || layer == 0 || bitrateIdx == 0 || bitrateIdx == 0x0F || sampleRateIdx == 3)
+            {
+                return 0;
+            }
+
+            int[] table = version == 3
+                ? (layer == 3 ? BitrateMpeg1Layer1 : layer == 2 ? BitrateMpeg1Layer2 : BitrateMpeg1Layer3)
+                : (layer == 3 ? BitrateMpeg2Layer1 : BitrateMpeg2Layer23);
+            int bitrate = table[bitrateIdx] * 1000;
+
+            int sampleRate = sampleRateIdx == 0 ? 44100 : sampleRateIdx == 1 ? 48000 : 32000;
+            if (version == 2)
+            {
+                sampleRate /= 2;
+            }
+            else if (version == 0)
+            {
+                sampleRate /= 4;
+            }
+
+            if (layer == 3)
+            {
+                return (12 * bitrate / sampleRate + padding) * 4;
+            }
+            if (layer == 2)
+            {
+                return 144 * bitrate / sampleRate + padding;
+            }
+            return layer == 1 ? (144 * bitrate / sampleRate + padding) * 3 : 0;
         }
 
         private static void SplitAnnexB(byte[] data, List<byte[]> nals)

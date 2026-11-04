@@ -157,6 +157,7 @@
 <script src="../config/appsettings.js"></script>
 <script src="../assets/js/api.js"></script>
 <script src="../assets/js/page.js"></script>
+<script src="../assets/js/mpegts.min.js"></script>
 <script>
     $(function () {
         var cfg = window.APP_CONFIG || {};
@@ -308,6 +309,17 @@
                         setPbState('回放中', 'on');
                         GB.log('#logBox', '回放已开始，媒体地址 ' + rip + ':' + rport, 'ok');
                         GB.toast('回放已开始');
+                        // 回放流在媒体服务器上的流名 = 设备回放 SDP 里 y= 的 SSRC 十六进制，
+                        // 取播放地址并自动播放（设备没回 y= 时只能手动填地址）。
+                        var ssrc = Number(GB.Api.field(reply, ['ssrc', 'Ssrc'], 0));
+                        if (ssrc > 0) {
+                            var hex = (ssrc >>> 0).toString(16).toUpperCase();
+                            while (hex.length < 8) { hex = '0' + hex; }
+                            GB.log('#logBox', '回放流 SSRC=' + ssrc + ' → 流名 ' + hex, 'ok');
+                            autoplayPlayback(hex);
+                        } else {
+                            GB.log('#logBox', '设备回放应答未带 SSRC，无法自动生成播放地址；可填「播放地址」后点「播放」', 'warn');
+                        }
                     } else {
                         setPbState('失败', 'off');
                         GB.log('#logBox', '回放失败（code=' + st.code + '）：' + st.msg, 'err');
@@ -318,6 +330,66 @@
                     setPbState('异常', 'off');
                     GB.log('#logBox', GB.fail(xhr, 'StartPlayback 失败'), 'err');
                 });
+        }
+
+        /* ---------------- 回放播放 ---------------- */
+        var mpegtsPlayer = null;
+
+        /** 按回放流名取播放地址并自动播放 */
+        function autoplayPlayback(stream) {
+            GB.Api.getPlayUrl(stream)
+                .done(function (res) {
+                    if (!res || res.success !== true) {
+                        GB.log('#logBox', '获取播放地址失败：' + ((res && res.message) ? res.message : '未知原因'), 'err');
+                        return;
+                    }
+                    var url = res.flv_url || res.hls_url || '';
+                    if (!url) {
+                        GB.log('#logBox', '媒体服务器未返回可播放地址（流名 ' + stream + '）', 'warn');
+                        return;
+                    }
+                    var wan = GB.wanPortsFor(GB.Api.field(ACTIVE_MS, ['id'], ''));
+                    var follow = !(cfg.media && cfg.media.followConsoleHost === false);
+                    if (follow) { url = GB.followHostPort(url, wan.zlm); }
+                    $('#playUrl').val(url);
+                    GB.log('#logBox', '回放播放地址：' + url, 'ok');
+                    playStream(url);
+                })
+                .fail(function (xhr) {
+                    GB.log('#logBox', GB.Api.errText(xhr, '获取播放地址失败'), 'err');
+                });
+        }
+
+        /** FLV 用 mpegts.js 播放（浏览器原生不支持），其余格式交给 video 标签 */
+        function playStream(url) {
+            stopMpegts();
+            var v = $('#video')[0];
+            $('#placeholder').hide();
+            $('#video').show();
+            if (window.mpegts && /\.flv(\?|$)/i.test(url)) {
+                var player = mpegts.createPlayer({ type: 'flv', isLive: true, url: url }, {
+                    liveBufferLatencyChasing: true,
+                    enableStashBuffer: false
+                });
+                mpegtsPlayer = player;
+                player.attachMediaElement(v);
+                player.load();
+                player.play().catch(function () { });
+                GB.log('#logBox', '开始播放（mpegts.js）：' + url);
+            } else {
+                v.src = url;
+                v.play().catch(function (e) {
+                    GB.log('#logBox', '播放失败：' + (e && e.message ? e.message : e), 'err');
+                });
+                GB.log('#logBox', '开始播放：' + url);
+            }
+        }
+
+        function stopMpegts() {
+            if (mpegtsPlayer) {
+                try { mpegtsPlayer.destroy(); } catch (e) { }
+                mpegtsPlayer = null;
+            }
         }
 
         /* ---------------- 回放控制 ---------------- */
@@ -355,7 +427,9 @@
                     session = null;
                     setPbState('未开始');
                     $('#statSession').text('无');
-                    try { $('#video')[0].pause(); } catch (e) { }
+                    stopMpegts();
+                    try { $('#video')[0].pause(); $('#video')[0].src = ''; $('#video').hide(); } catch (e) { }
+                    $('#placeholder').show();
                 });
         }
 
@@ -463,14 +537,7 @@
         $('#btnPlay').on('click', function () {
             var url = $.trim($('#playUrl').val());
             if (!url) { GB.toast('请填写播放地址'); return; }
-            var v = $('#video')[0];
-            $('#placeholder').hide();
-            $('#video').show();
-            v.src = url;
-            v.play().catch(function (e) {
-                GB.log('#logBox', '播放失败：' + (e && e.message ? e.message : e), 'err');
-            });
-            GB.log('#logBox', '开始播放：' + url);
+            playStream(url);
         });
 
         setPbState('未开始');

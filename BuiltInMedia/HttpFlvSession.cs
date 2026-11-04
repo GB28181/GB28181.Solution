@@ -28,6 +28,7 @@ namespace GB28181.BuiltInMedia
         private readonly FlvMuxer _muxer;
 
         private int _disposed;
+        private bool _aacConfigSent;
 
         public Guid Id => _id;
 
@@ -57,13 +58,14 @@ namespace GB28181.BuiltInMedia
             _frames.Writer.TryWrite(MediaFrame.Video(frame));
         }
 
-        public void EnqueueAudio(byte[] pcm, byte codec)
+        /// <summary>音频统一为 AAC ADTS 帧（由流注册表转码后分发）。</summary>
+        public void EnqueueAudioAac(byte[] adts)
         {
-            if (Volatile.Read(ref _disposed) != 0 || pcm == null)
+            if (Volatile.Read(ref _disposed) != 0 || adts == null)
             {
                 return;
             }
-            _frames.Writer.TryWrite(MediaFrame.Audio(pcm, codec));
+            _frames.Writer.TryWrite(MediaFrame.Audio(adts, PsVideoDemuxer.CodecAac));
         }
 
         public async Task RunAsync(CancellationToken ct)
@@ -80,14 +82,10 @@ namespace GB28181.BuiltInMedia
                     {
                         await WriteVideoFrameAsync(keyFrame, linked.Token).ConfigureAwait(false);
                     }
-                    var lastAudio = _stream.GetLastAudioChunk();
-                    if (lastAudio != null)
+                    var lastAac = _stream.GetLastAudioAacChunk();
+                    if (lastAac != null)
                     {
-                        var tag = _muxer.BuildAudioTag(lastAudio.Codec, lastAudio.Data);
-                        if (tag != null)
-                        {
-                            await WriteChunkAsync(tag, linked.Token).ConfigureAwait(false);
-                        }
+                        await WriteAudioAacAsync(lastAac.Data, linked.Token).ConfigureAwait(false);
                     }
 
                     while (!linked.IsCancellationRequested)
@@ -114,11 +112,7 @@ namespace GB28181.BuiltInMedia
                         }
                         else
                         {
-                            var tag = _muxer.BuildAudioTag(frame.Codec, frame.Data);
-                            if (tag != null)
-                            {
-                                await WriteChunkAsync(tag, linked.Token).ConfigureAwait(false);
-                            }
+                            await WriteAudioAacAsync(frame.Data, linked.Token).ConfigureAwait(false);
                         }
                     }
                 }
@@ -151,6 +145,25 @@ namespace GB28181.BuiltInMedia
             for (int i = 0; i < tags.Count; i++)
             {
                 await WriteChunkAsync(tags[i], ct).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>写一帧 AAC：首个 raw 帧前先发一次 sequence header（播放器靠它识别 AAC）。</summary>
+        private async Task WriteAudioAacAsync(byte[] adts, CancellationToken ct)
+        {
+            if (!_aacConfigSent)
+            {
+                var cfg = _muxer.BuildAacSequenceHeaderTag(adts);
+                if (cfg != null)
+                {
+                    await WriteChunkAsync(cfg, ct).ConfigureAwait(false);
+                    _aacConfigSent = true;
+                }
+            }
+            var tag = _muxer.BuildAacAudioTag(adts);
+            if (tag != null)
+            {
+                await WriteChunkAsync(tag, ct).ConfigureAwait(false);
             }
         }
 

@@ -284,6 +284,8 @@ namespace GB28181.Service.Protos.Video
                     Ipaddr = reqeustProcessResult.Result.Item1,
                     Port = reqeustProcessResult.Result.Item2,
                     Hdr = GetHeaderBySipHeader(reqeustProcessResult.Result.Item3),
+                    // 回放流在媒体服务器上的流名 = 设备回放 SDP 里 y= 的 SSRC 十六进制
+                    Ssrc = _sipServiceDirector.GetSessionSsrc(request.Gbid),
                     Status = new Status()
                     {
                         Code = 200,

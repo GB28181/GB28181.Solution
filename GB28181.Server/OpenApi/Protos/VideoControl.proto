@@ -135,6 +135,9 @@ message StartPlaybackReply {
 	Status status = 2;
 	string ipaddr = 3;
 	int32 port = 4;
+	// 设备回放 200 OK 的 SDP 里回的 SSRC（y=）。回放流在媒体服务器上的流名 = SSRC 十六进制，
+	// 页面据此直接取播放地址，不用再去媒体服务器上猜是哪一路流。
+	uint32 ssrc = 5;
 }
 
 // 录像下载请求（字段与回放一致；下载速度用 PlaybackControl 的 Scale 控制）

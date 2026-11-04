@@ -29,11 +29,13 @@ namespace GB28181.BuiltInMedia
         private readonly BuiltInStream _stream;
         private readonly ILog _log;
         private readonly RTCPeerConnection _pc;
-        private readonly Channel<byte[]> _frames;
+        private readonly Channel<MediaFrame> _frames;
         private readonly CancellationTokenSource _cts = new CancellationTokenSource();
         private readonly TaskCompletionSource<bool> _connected =
             new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
 
+        /// <summary>已协商的音频编码（G711A=PCMA / G711U=PCMU），0 表示本会话无音频轨。</summary>
+        private byte _audioCodec;
         private long _lastSendTicks;
         private int _disposed;
 
@@ -51,7 +53,7 @@ namespace GB28181.BuiltInMedia
         {
             _stream = stream;
             _log = log;
-            _frames = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(60)
+            _frames = Channel.CreateBounded<MediaFrame>(new BoundedChannelOptions(120)
             {
                 FullMode = BoundedChannelFullMode.DropOldest,
                 SingleWriter = false,
@@ -115,6 +117,20 @@ namespace GB28181.BuiltInMedia
                         "packetization-mode=1;profile-level-id=42e01f;level-asymmetry-allowed=1"),
                     MediaStreamStatusEnum.SendOnly));
 
+                // 音频轨：G.711 直通（浏览器原生支持 PCMA/PCMU）。会话创建时流已
+                // 识别出音频编码才加轨；音频晚到（会话创建后才出现首帧音频）的会话无声，
+                // 重新播放即可。MP2 源不适用于 WebRTC 音频轨（浏览器不认），不加轨。
+                byte streamAudioFormat = _stream.AudioFormat;
+                if (streamAudioFormat == PsVideoDemuxer.CodecG711A
+                    || streamAudioFormat == PsVideoDemuxer.CodecG711U)
+                {
+                    _audioCodec = streamAudioFormat;
+                    _pc.addTrack(new MediaStreamTrack(
+                        new AudioFormat(streamAudioFormat == PsVideoDemuxer.CodecG711A
+                                ? AudioCodecsEnum.PCMA : AudioCodecsEnum.PCMU, 8000, 1),
+                        MediaStreamStatusEnum.SendOnly));
+                }
+
                 _pc.onconnectionstatechange += state =>
                 {
                     if (state == RTCPeerConnectionState.connected)
@@ -162,7 +178,17 @@ namespace GB28181.BuiltInMedia
             {
                 return;
             }
-            _frames.Writer.TryWrite(frame);
+            _frames.Writer.TryWrite(MediaFrame.Video(frame));
+        }
+
+        /// <summary>原始 G.711 音频（直通 WebRTC 音频轨；与 codec 不匹配的编码会被发送端丢弃）。</summary>
+        public void EnqueueAudioRaw(byte[] pcm, byte codec)
+        {
+            if (Volatile.Read(ref _disposed) != 0 || pcm == null || pcm.Length == 0)
+            {
+                return;
+            }
+            _frames.Writer.TryWrite(MediaFrame.Audio(pcm, codec));
         }
 
         private async Task PumpAsync()
@@ -179,7 +205,7 @@ namespace GB28181.BuiltInMedia
                     }
                 }
 
-                // 丢弃协商期间积压的帧，先补发最近关键帧，保证浏览器能立即解码
+                // 丢弃协商期间积压的帧，先补发最近关键帧与最近音频，保证浏览器能立即解码/出声
                 while (_frames.Reader.TryRead(out _))
                 {
                 }
@@ -187,6 +213,11 @@ namespace GB28181.BuiltInMedia
                 if (keyFrame != null)
                 {
                     SendFrame(keyFrame);
+                }
+                var lastAudio = _stream.GetLastAudioChunk();
+                if (lastAudio != null)
+                {
+                    SendAudioRaw(lastAudio.Data, lastAudio.Codec);
                 }
 
                 while (!_cts.IsCancellationRequested)
@@ -200,7 +231,15 @@ namespace GB28181.BuiltInMedia
                                   + FrameIdleTimeoutSeconds + " 秒没有视频帧，关闭");
                         return;
                     }
-                    SendFrame(await readTask.ConfigureAwait(false));
+                    var media = await readTask.ConfigureAwait(false);
+                    if (media.IsVideo)
+                    {
+                        SendFrame(media.Data);
+                    }
+                    else
+                    {
+                        SendAudioRaw(media.Data, media.Codec);
+                    }
                 }
             }
             catch (OperationCanceledException)
@@ -235,6 +274,23 @@ namespace GB28181.BuiltInMedia
             }
             _lastSendTicks = now;
             _pc.SendVideo(duration, annexB);
+        }
+
+        /// <summary>G.711 音频直通：只发送与本会话已协商编码一致的数据（8kHz，1 字节 = 1 采样）。</summary>
+        private void SendAudioRaw(byte[] pcm, byte codec)
+        {
+            if (_audioCodec == 0 || pcm == null || pcm.Length == 0 || codec != _audioCodec)
+            {
+                return;
+            }
+            try
+            {
+                _pc.SendAudio((uint)Math.Max(1, pcm.Length), pcm);
+            }
+            catch (Exception ex)
+            {
+                _log.Warn("内置流媒体：WebRTC 音频发送失败 " + ex.Message);
+            }
         }
 
         /// <summary>

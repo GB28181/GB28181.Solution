@@ -18,11 +18,13 @@ namespace GB28181.BuiltInMedia
     /// </summary>
     internal sealed class PsVideoDemuxer
     {
-        /// <summary>音频 PES 里解析到的 codec（映射为 FLV SoundFormat：2=MP2/MP3，7=G711A，8=G711U）。</summary>
+        /// <summary>音频 PES 里解析到的 codec（映射为 FLV SoundFormat：2=MP2/MP3，7=G711A，8=G711U）。
+        /// 10=AAC 是统一转码后的内部标记（会话内部用，不是 PS 里直接解析出的）。</summary>
         internal const byte CodecNone = 0;
         internal const byte CodecMp2 = 2;
         internal const byte CodecG711A = 7;
         internal const byte CodecG711U = 8;
+        internal const byte CodecAac = 10;
 
         private readonly List<byte> _buf = new List<byte>(16 * 1024);
         private readonly List<byte> _audioCarry = new List<byte>(8 * 1024);

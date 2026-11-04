@@ -42,6 +42,28 @@
         .session-row .kv-item { display: flex; gap: 8px; min-width: 0; }
         .session-row .kv-label { flex: 0 0 auto; color: var(--text-secondary); font-size: 13px; }
         .session-row .kv-value { color: var(--text); font-size: 13px; word-break: break-all; }
+        /* 播放器下方的播放连接地址（可复制） */
+        .play-addr-line {
+            margin-top: 12px;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            padding: 8px 10px;
+            border: 1px dashed var(--border);
+            border-radius: 6px;
+            background: var(--bg, transparent);
+        }
+        .play-addr-line .kv-label { flex: 0 0 auto; color: var(--text-secondary); font-size: 13px; }
+        .play-addr-text {
+            flex: 1;
+            min-width: 0;
+            font-family: Consolas, Menlo, monospace;
+            font-size: 13px;
+            color: var(--text);
+            word-break: break-all;
+            cursor: pointer;
+        }
+        .btn-copy { flex: 0 0 auto; }
         .advanced-panel {
             margin-top: 14px;
             padding-top: 12px;
@@ -162,6 +184,12 @@
                 选择通道后点「开始预览」发起 INVITE
             </div>
             <video id="video" controls playsinline style="display:none;"></video>
+        </div>
+
+        <div class="play-addr-line" id="playAddrLine" style="display:none;">
+            <span class="kv-label">播放连接地址</span>
+            <span class="play-addr-text" id="playAddrText" title="可点击复制">—</span>
+            <button class="btn btn-plain btn-copy" id="btnCopyAddr">复制</button>
         </div>
 
         <div class="session-row">
@@ -919,11 +947,44 @@
                         if (follow) { url = GB.followHostPort(url, wan.zlm); }
                     }
                     $('#playUrl').val(url);
+                    showPlayAddr(url);
                     GB.log('#logBox', '播放地址：' + url);
                 })
                 .fail(function (xhr) {
                     GB.log('#logBox', GB.Api.errText(xhr, '获取播放地址失败'), 'err');
                 });
+        }
+
+        /* 播放器下方的「播放连接地址」展示 + 复制（地址为空时隐藏） */
+        function showPlayAddr(url) {
+            url = $.trim(url || '');
+            if (!url) { $('#playAddrLine').hide(); return; }
+            $('#playAddrText').text(url);
+            $('#playAddrLine').show();
+        }
+
+        function copyPlayAddr() {
+            var url = $.trim($('#playAddrText').text());
+            if (!url) { GB.toast('没有可复制的播放地址'); return; }
+            function done() { GB.toast('播放地址已复制'); }
+            function fallback() {
+                try {
+                    var ta = document.createElement('textarea');
+                    ta.value = url;
+                    ta.style.position = 'fixed';
+                    ta.style.opacity = '0';
+                    document.body.appendChild(ta);
+                    ta.select();
+                    document.execCommand('copy');
+                    document.body.removeChild(ta);
+                    done();
+                } catch (e) { GB.toast('复制失败，请手动选择复制'); }
+            }
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(url).then(done, fallback);
+            } else {
+                fallback();
+            }
         }
 
         /* WebRTC 播放（按媒体服务器类型选择信令，不限定 ZLMediaKit）
@@ -1103,6 +1164,10 @@
             });
             GB.log('#logBox', '开始播放：' + url);
         });
+
+        /* 播放连接地址：复制按钮 / 点击地址文本直接复制 */
+        $('#btnCopyAddr').on('click', copyPlayAddr);
+        $('#playAddrText').on('click', copyPlayAddr);
 
         /* ---------------------------------------------------- 云台控制 */
         /** 云台指令目标：优先当前点播通道，其次目录选中的通道，最后设备编码 */

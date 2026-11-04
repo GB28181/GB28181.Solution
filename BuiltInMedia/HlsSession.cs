@@ -73,6 +73,23 @@ namespace GB28181.BuiltInMedia
             _frames.Writer.TryWrite(frame);
         }
 
+        /// <summary>AAC ADTS 音频帧（统一转码后分发）：直接写入当前切片；切片未开始（等首关键帧）时丢弃。</summary>
+        public void EnqueueAudioAac(byte[] adts, long pts90)
+        {
+            if (!_running || Volatile.Read(ref _disposed) != 0 || adts == null)
+            {
+                return;
+            }
+            lock (_sync)
+            {
+                if (_disposed != 0 || _current == null)
+                {
+                    return;
+                }
+                _muxer.WriteAudioFrame(_current, adts, pts90, PsVideoDemuxer.CodecAac);
+            }
+        }
+
         /// <summary>播放列表/切片被请求时刷新活跃时间，避免观看中被回收。</summary>
         public void Touch()
         {
@@ -364,7 +381,8 @@ namespace GB28181.BuiltInMedia
         {
             return format == PsVideoDemuxer.CodecG711A
                    || format == PsVideoDemuxer.CodecG711U
-                   || format == PsVideoDemuxer.CodecMp2;
+                   || format == PsVideoDemuxer.CodecMp2
+                   || format == PsVideoDemuxer.CodecAac;
         }
 
         public void WritePatPmt(Stream output)
@@ -497,9 +515,10 @@ namespace GB28181.BuiltInMedia
             section[i++] = 0x00;
             if (_hasAudio)
             {
-                // 音频流：0x03=MP2/MP3，0x90=G711A，0x91=G711U（与 ZLMediaKit 及 PS 侧 PSM 约定一致）。
+                // 音频流：0x0F=AAC（ADTS），0x03=MP2/MP3，0x90=G711A，0x91=G711U。
                 // 不能用 0x81/0x83：0x81 在 MPEG-TS 里是 ATSC AC-3，ffprobe/播放器会按 AC-3 解码。
-                byte streamType = _audioFormat == PsVideoDemuxer.CodecMp2 ? (byte)0x03
+                byte streamType = _audioFormat == PsVideoDemuxer.CodecAac ? (byte)0x0F
+                    : _audioFormat == PsVideoDemuxer.CodecMp2 ? (byte)0x03
                     : _audioFormat == PsVideoDemuxer.CodecG711A ? (byte)0x90 : (byte)0x91;
                 section[i++] = streamType;
                 section[i++] = 0xE0 | (PidAudio >> 8);
