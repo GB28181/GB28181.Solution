@@ -310,7 +310,8 @@ namespace GB28181.BuiltInMedia
             {
                 return null;
             }
-            int headerLen = (adtsFrame[1] & 0x01) == 0 ? 7 : 9;  // protection_absent=0 时带 2 字节 CRC
+            // protection_absent=1 时无 CRC，ADTS 头固定 7 字节；=0 时头尾各带 2 字节 CRC，共 9 字节
+            int headerLen = (adtsFrame[1] & 0x01) == 1 ? 7 : 9;
             var raw = new byte[adtsFrame.Length - headerLen];
             Buffer.BlockCopy(adtsFrame, headerLen, raw, 0, raw.Length);
 

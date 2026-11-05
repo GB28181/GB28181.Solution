@@ -73,12 +73,9 @@ namespace GB28181.BuiltInMedia
                 {
                     await WriteBinaryAsync(FlvMuxer.BuildHeader(), linked.Token).ConfigureAwait(false);
 
-                    // 先补发最近关键帧与最近音频，播放器无需等待下一个 GOP
-                    var keyFrame = _stream.GetLastKeyFrame();
-                    if (keyFrame != null)
-                    {
-                        await WriteVideoFrameAsync(keyFrame, linked.Token).ConfigureAwait(false);
-                    }
+                    // 不补发「最近关键帧」：刚建流时缓存的那一帧可能是从 GOP 中间接入的残缺 IDR，
+                    // 补发会让浏览器解码器直接报 PIPELINE_ERROR_DECODE（实测必现），
+                    // 改为等队列里的下一个完整关键帧（最多一个 GOP）。
                     var lastAac = _stream.GetLastAudioAacChunk();
                     if (lastAac != null)
                     {

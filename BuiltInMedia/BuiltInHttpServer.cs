@@ -197,7 +197,15 @@ namespace GB28181.BuiltInMedia
                             // 播放列表：首个请求触发切片器（所有观看者共享）
                             var hls = hlsStream.EnsureHls(_log);
                             hls.Touch();
-                            await hls.WaitForPlaylistReadyAsync(ct).ConfigureAwait(false);
+                            // 还没切出第一片时不返回空清单（hls.js 会直接判 levelEmptyError 放弃），
+                            // 改为 503，让播放器按重试策略再来问一次。
+                            if (!await hls.WaitForPlaylistReadyAsync(ct).ConfigureAwait(false))
+                            {
+                                await WriteResponseAsync(stream, 503,
+                                    new JObject { ["code"] = -503, ["msg"] = "hls not ready" }.ToString(Formatting.None),
+                                    ct).ConfigureAwait(false);
+                                return;
+                            }
                             var playlist = Encoding.UTF8.GetBytes(hls.BuildPlaylist());
                             await WriteBodyAsync(stream, 200, "application/vnd.apple.mpegurl",
                                 playlist, "no-cache", ct).ConfigureAwait(false);

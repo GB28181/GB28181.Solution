@@ -21,7 +21,7 @@ namespace GB28181.BuiltInMedia
         private const int MaxQueuedFrames = 240;
         private const int MaxSegments = 6;              // 保留最近 6 片（约 12 秒）
         private const int TargetSegmentMs = 2000;       // 至少 2 秒切一刀，必须落在关键帧
-        private const int FirstSegmentWaitMs = 3000;
+        private const int FirstSegmentWaitMs = 8000;    // 等首个关键帧 + 2 秒切片，太短会返回空清单
 
         private readonly Guid _id = Guid.NewGuid();
         private readonly BuiltInStream _stream;
@@ -492,12 +492,13 @@ namespace GB28181.BuiltInMedia
         private byte[] BuildPmt()
         {
             int sectionLength = _hasAudio ? 18 + 5 : 18;
-            var section = new byte[12 + sectionLength];
+            // section_length 占 2 字节（高 4 位与 0xB0 共用），不能额外多写一个字节，
+            // 否则 PMT 头部整体错位，hls.js/mux.js 会解析失败（Found no media）。
+            var section = new byte[3 + sectionLength];
             int i = 0;
-            section[i++] = 0x02;              // table_id = PMT
-            section[i++] = 0xB0;
-            section[i++] = (byte)(sectionLength >> 8);
-            section[i++] = (byte)sectionLength;
+            section[i++] = 0x02;                                  // table_id = PMT
+            section[i++] = (byte)(0xB0 | ((sectionLength >> 8) & 0x0F));
+            section[i++] = (byte)(sectionLength & 0xFF);
             section[i++] = 0x00;              // program_number = 1
             section[i++] = 0x01;
             section[i++] = 0xC1;

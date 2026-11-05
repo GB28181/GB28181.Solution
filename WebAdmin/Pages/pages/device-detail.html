@@ -584,6 +584,7 @@
         var statTimer = null;
         var statPrev = null;
         var statBusy = false;        // getStats 是否在途，避免每秒并发采样
+        var decPrev = null;          // HLS 解码字节数上次采样（算真实码率）
         var playUrls = { stream: '', flv: '', hls: '' };  // 后端返回的播放地址（含外网端口映射）
         var playSeq = 0;             // 播放请求序号：异步取地址期间若已停止/切换，丢弃过期回调
         var retryAction = null;      // 画面覆盖层「重试」要执行的动作
@@ -916,7 +917,8 @@
                     GB.log('#logBox', msg, 'err');
                     showMask('点播未完成', msg, function () { startPreview(); });
                 }).always(function () {
-                    $btn.prop('disabled', false).text('开始预览');
+                    // begin() 里的 $btn 是局部变量，这里拿不到，必须重新取
+                    $('#btnStart').prop('disabled', false).text('开始预览');
                 });
             }
         }
@@ -1415,7 +1417,15 @@
                 var v = $('#video')[0];
                 if (window.Hls && window.Hls.isSupported()) {
                     GB.log('#logBox', 'HLS 拉流：' + url);
-                    var hp = new window.Hls({ liveSyncDurationCount: 3 });
+                    var hp = new window.Hls({
+                        liveSyncDurationCount: 3,
+                        // 首个切片未就绪时服务端返回 503，多试几次再判失败
+                        manifestLoadingMaxRetry: 20,
+                        manifestLoadingRetryDelay: 800,
+                        manifestLoadingMaxRetryTimeout: 10000,
+                        levelLoadingMaxRetry: 20,
+                        levelLoadingRetryDelay: 800
+                    });
                     hlsPlayer = hp;
                     // 必须等清单解析完成再 play()：在此之前 video 还没有可播放的媒体，play() 必然失败
                     hp.on(window.Hls.Events.MANIFEST_PARSED, function () {
@@ -1454,6 +1464,7 @@
             if (statTimer) { clearInterval(statTimer); statTimer = null; }
             statPrev = null;
             statBusy = false;
+            decPrev = null;
         }
 
         function startStats() {
@@ -1515,9 +1526,20 @@
             if (flvPlayer && flvPlayer.statisticsInfo && flvPlayer.statisticsInfo.speed) {
                 var kb = Number(flvPlayer.statisticsInfo.speed) * 8;
                 $('#stBitrate').text(kb >= 1000 ? (kb / 1000).toFixed(2) + ' Mbps' : kb.toFixed(0) + ' kbps');
-            } else if (hlsPlayer && hlsPlayer.bandwidthEstimate) {
-                var b = hlsPlayer.bandwidthEstimate / 1000;
-                $('#stBitrate').text(b >= 1000 ? (b / 1000).toFixed(2) + ' Mbps' : b.toFixed(0) + ' kbps');
+            } else if (hlsPlayer) {
+                // 码率用 video 的解码字节数增量算真实媒体码率：
+                // hls.js 的 bandwidthEstimate 是网络吞吐（局域网下虚高到几十 Mbps），
+                // FRAG_LOADED 的 payload 在 1.5.x 下也取不到可靠字节数。
+                // HLS 是切片式到达，采样窗口太短会忽高忽低，这里按 5 秒窗口统计
+                var decBytes = (v.webkitVideoDecodedByteCount || 0) + (v.webkitAudioDecodedByteCount || 0);
+                var dnow = Date.now();
+                if (!decPrev) {
+                    decPrev = { bytes: decBytes, ts: dnow };
+                } else if (dnow - decPrev.ts >= 5000) {
+                    var hb = decBytes >= decPrev.bytes ? (decBytes - decPrev.bytes) * 8 / (dnow - decPrev.ts) : 0;
+                    $('#stBitrate').text(hb >= 1000 ? (hb / 1000).toFixed(2) + ' Mbps' : hb.toFixed(0) + ' kbps');
+                    decPrev = { bytes: decBytes, ts: dnow };
+                }
             }
         }
 
