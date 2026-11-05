@@ -1,0 +1,559 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8" />
+    <title>云录像</title>
+    <link rel="stylesheet" href="../assets/css/admin.css" />
+    <style>
+        body { padding: 12px; }
+        .toolbar { padding: 10px 14px; gap: 8px; margin-bottom: 10px; }
+        .card { margin-bottom: 10px; }
+        .card-head { padding: 10px 16px; }
+        .card-title .sub { font-weight: 400; }
+
+        /* ---------- 录像计划 ---------- */
+        .plan-tools {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 8px;
+            padding: 10px 16px 0;
+        }
+        .plan-tools .btn { height: 28px; padding: 0 10px; font-size: 12px; }
+        .plan-tools .btn + .btn { margin-left: 0; }
+        .plan-stat { font-size: 12.5px; color: var(--text-secondary); }
+        .plan-stat b { color: var(--primary); font-weight: 600; }
+
+        .plan-scroll { padding: 10px 16px 0; overflow-x: auto; }
+        .plan-grid {
+            display: grid;
+            grid-template-columns: 54px repeat(48, minmax(13px, 1fr));
+            gap: 2px;
+            min-width: 780px;
+            user-select: none;
+        }
+        .plan-grid .gh {
+            height: 18px;
+            font-size: 10.5px;
+            color: #94a3b8;
+            text-align: left;
+            line-height: 14px;
+            white-space: nowrap;
+        }
+        .plan-grid .gh.hour { color: #64748b; font-weight: 600; }
+        .plan-grid .gl {
+            height: 20px;
+            font-size: 12px;
+            color: var(--text-secondary);
+            line-height: 20px;
+        }
+        .plan-grid .gl.weekend { color: #94a3b8; }
+        .slot {
+            height: 20px;
+            border-radius: 3px;
+            background: #f1f5f9;
+            cursor: pointer;
+            transition: background .1s;
+        }
+        .slot.half { background: #e2e8f0; }
+        .slot:hover { background: #dbeafe; }
+        .slot.on { background: #93c5fd; }
+        .slot.on:hover { background: #60a5fa; }
+        .slot.on.half { background: #bfdbfe; }
+
+        .plan-foot {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            padding: 12px 16px;
+            margin-top: 10px;
+            border-top: 1px solid var(--border);
+        }
+        .plan-foot .hint { font-size: 12px; color: var(--text-secondary); line-height: 1.6; }
+        .plan-form { display: flex; flex-wrap: wrap; gap: 10px 18px; padding: 10px 16px 0; }
+        .plan-form .form-item > label { width: 60px; }
+        .plan-form .w-420 { width: 420px; max-width: 100%; }
+
+        /* ---------- 录像记录 ---------- */
+        .rec-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 16px 0; }
+        .rec-tools .form-item > label { font-size: 12px; }
+        .rec-tools input[type="date"] { width: 148px; }
+        .rec-tools .btn { height: 30px; padding: 0 12px; font-size: 12px; }
+        .rec-tools .btn + .btn { margin-left: 0; }
+        .rec-sum { padding: 8px 16px 0; font-size: 12px; color: var(--text-secondary); }
+        .rec-sum b { color: var(--text); font-weight: 600; }
+        .cell-name { font-size: 13px; color: var(--text); }
+        .cell-id { display: block; font-family: Consolas, Monaco, monospace; font-size: 11px; color: #94a3b8; }
+        .node-tag {
+            display: inline-block;
+            padding: 1px 7px;
+            border-radius: 10px;
+            font-size: 11.5px;
+            color: #1d4ed8;
+            background: #eff6ff;
+            border: 1px solid #bfdbfe;
+            white-space: nowrap;
+        }
+        .live-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: #ef4444; margin-right: 4px; }
+        .pager {
+            display: flex;
+            align-items: center;
+            justify-content: flex-end;
+            gap: 10px;
+            padding: 10px 16px;
+            border-top: 1px solid var(--border);
+            font-size: 12.5px;
+            color: var(--text-secondary);
+        }
+        .pager .btn { height: 28px; padding: 0 10px; font-size: 12px; }
+        .pager .btn + .btn { margin-left: 0; }
+        .empty-row { padding: 34px 16px; text-align: center; color: var(--text-secondary); font-size: 13px; }
+        .empty-row .dir { display: block; margin-top: 6px; font-family: Consolas, Monaco, monospace; font-size: 11.5px; color: #94a3b8; }
+    </style>
+</head>
+<body>
+
+<div class="toolbar">
+    <button class="btn btn-plain" id="btnBack">← 返回设备详情</button>
+    <div class="form-item">
+        <label>设备编码</label>
+        <input type="text" id="deviceId" class="w-220" readonly />
+    </div>
+    <div class="form-item">
+        <label>通道</label>
+        <select id="channelSel" class="w-260"><option value="">加载中…</option></select>
+    </div>
+    <div class="grow"></div>
+    <span class="text-secondary" id="nodeHint" style="font-size:12px;"></span>
+    <button class="btn btn-primary" id="btnRefresh">刷新</button>
+</div>
+
+<!-- ====================== 录像计划 ====================== -->
+<div class="card">
+    <div class="card-head">
+        <div class="card-title">录像计划 <span class="sub" id="planSub">按通道配置，30 分钟粒度</span></div>
+        <label class="text-secondary" style="font-size:13px;">
+            <input type="checkbox" id="planEnabled" checked /> 启用
+        </label>
+    </div>
+
+    <div class="plan-form">
+        <div class="form-item">
+            <label>计划名称</label>
+            <input type="text" id="planName" class="w-220" maxlength="40" placeholder="例如：全天录像" />
+        </div>
+        <div class="form-item">
+            <label>说明</label>
+            <input type="text" id="planDesc" class="w-420" maxlength="120" placeholder="可选，例如：工作日白天连续录像" />
+        </div>
+    </div>
+
+    <div class="plan-tools">
+        <button class="btn btn-plain" id="btnAllDay">全天</button>
+        <button class="btn btn-plain" id="btnClearAll">清空</button>
+        <span class="plan-stat" id="planStat"></span>
+        <div class="grow"></div>
+        <span class="text-secondary" style="font-size:12px;">按住鼠标拖动可连续选择</span>
+    </div>
+
+    <div class="plan-scroll">
+        <div class="plan-grid" id="planGrid"></div>
+    </div>
+
+    <div class="plan-foot">
+        <span class="hint">计划保存在平台侧，用于管理该通道的录像时段；下方「录像记录」来自流媒体节点实际落盘的文件。</span>
+        <div class="grow"></div>
+        <button class="btn btn-plain" id="btnPlanDelete">删除计划</button>
+        <button class="btn btn-primary" id="btnSavePlan">保存计划</button>
+    </div>
+</div>
+
+<!-- ====================== 录像记录 ====================== -->
+<div class="card">
+    <div class="card-head">
+        <div class="card-title">录像记录 <span class="sub" id="recSub">—</span></div>
+        <label class="text-secondary" style="font-size:13px;">
+            <input type="checkbox" id="allChannels" /> 本设备全部通道
+        </label>
+    </div>
+
+    <div class="rec-tools">
+        <div class="form-item">
+            <label>日期</label>
+            <input type="date" id="recDate" />
+        </div>
+        <div class="form-item">
+            <label>关键字</label>
+            <input type="text" id="recKeyword" class="w-220" placeholder="文件名 / 设备 / 通道" />
+        </div>
+        <button class="btn btn-primary" id="btnSearch">查询</button>
+        <button class="btn btn-plain" id="btnReset">重置</button>
+    </div>
+
+    <div class="rec-sum" id="recSum"></div>
+
+    <div class="table-wrap" style="margin-top:8px;">
+        <table class="data">
+            <thead>
+            <tr>
+                <th class="nowrap">录像时间</th>
+                <th class="nowrap">时长</th>
+                <th>设备</th>
+                <th>通道</th>
+                <th>文件</th>
+                <th class="nowrap">大小</th>
+                <th class="nowrap">节点</th>
+                <th class="nowrap">操作</th>
+            </tr>
+            </thead>
+            <tbody id="recBody">
+            <tr><td colspan="8" class="empty-row">加载中…</td></tr>
+            </tbody>
+        </table>
+    </div>
+
+    <div class="pager">
+        <span id="pageInfo">—</span>
+        <button class="btn btn-plain" id="btnPrev">上一页</button>
+        <button class="btn btn-plain" id="btnNext">下一页</button>
+    </div>
+</div>
+
+<script src="../assets/common/js/jquery-1.12.4.js"></script>
+<script src="../config/appsettings.js"></script>
+<script src="../assets/js/api.js"></script>
+<script src="../assets/js/page.js"></script>
+<script>
+    $(function () {
+        var DAYS = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
+        var SLOTS_PER_DAY = 48;
+        var SLOT_COUNT = DAYS.length * SLOTS_PER_DAY;
+        var PAGE_SIZE = 20;
+
+        var state = {
+            param: GB.qs('deviceid') || '',
+            deviceId: '',
+            channelId: '',
+            channels: [],
+            slots: blankSlots(),
+            drag: null,      // null / 'on' / 'off'
+            page: 1,
+            totalPages: 1,
+            total: 0
+        };
+
+        function blankSlots() {
+            var arr = [];
+            for (var i = 0; i < SLOT_COUNT; i++) { arr.push('0'); }
+            return arr;
+        }
+
+        function slotIndex(day, slot) { return day * SLOTS_PER_DAY + slot; }
+
+        /* ---------------- 通道 ---------------- */
+        function loadChannels() {
+            GB.Api.adminGet('/channels?includeVirtual=true').done(function (rep) {
+                state.channels = rep.channels || [];
+
+                // URL 上的 deviceid 既可能是通道编码，也可能是设备编码
+                var hit = null;
+                for (var i = 0; i < state.channels.length; i++) {
+                    if (state.channels[i].channelId === state.param) { hit = state.channels[i]; break; }
+                }
+                if (hit) {
+                    state.deviceId = hit.deviceId || '';
+                    state.channelId = hit.channelId;
+                } else {
+                    state.deviceId = state.param;
+                    var first = null;
+                    for (var j = 0; j < state.channels.length; j++) {
+                        if (state.channels[j].deviceId === state.deviceId) { first = state.channels[j]; break; }
+                    }
+                    state.channelId = first ? first.channelId : '';
+                }
+
+                $('#deviceId').val(state.deviceId);
+                renderChannelOptions();
+                onChannelChanged();
+            }).fail(function (xhr) {
+                GB.toast(GB.Api.errText(xhr, '读取通道目录失败'));
+            });
+        }
+
+        function renderChannelOptions() {
+            var list = state.channels.filter(function (c) { return c.deviceId === state.deviceId; });
+            if (!list.length) { list = state.channels; }
+
+            var html = '';
+            if (!list.length) { html = '<option value="">暂无通道</option>'; }
+            list.forEach(function (c) {
+                html += '<option value="' + GB.esc(c.channelId) + '"' +
+                    (c.channelId === state.channelId ? ' selected' : '') + '>' +
+                    GB.esc(c.name || c.channelId) + '（' + GB.esc(c.channelId) + '）</option>';
+            });
+            $('#channelSel').html(html);
+            if (!state.channelId && list.length) { state.channelId = list[0].channelId; }
+        }
+
+        function currentChannel() {
+            for (var i = 0; i < state.channels.length; i++) {
+                if (state.channels[i].channelId === state.channelId) { return state.channels[i]; }
+            }
+            return null;
+        }
+
+        function onChannelChanged() {
+            var ch = currentChannel();
+            $('#planSub').text(ch ? (ch.name || ch.channelId) : '按通道配置，30 分钟粒度');
+            loadPlan();
+            loadRecords(1);
+        }
+
+        /* ---------------- 录像计划 ---------------- */
+        function renderGrid() {
+            var html = '<div class="gh"></div>';
+            for (var s = 0; s < SLOTS_PER_DAY; s++) {
+                var isHour = (s % 2 === 0);
+                var label = isHour ? (s / 2) + ':00' : '';
+                html += '<div class="gh' + (isHour ? ' hour' : '') + '">' + label + '</div>';
+            }
+
+            for (var d = 0; d < DAYS.length; d++) {
+                html += '<div class="gl' + (d >= 5 ? ' weekend' : '') + '">' + DAYS[d] + '</div>';
+                for (var k = 0; k < SLOTS_PER_DAY; k++) {
+                    var on = state.slots[slotIndex(d, k)] === '1';
+                    html += '<div class="slot' + (on ? ' on' : '') + (k % 2 ? ' half' : '') +
+                        '" data-d="' + d + '" data-s="' + k + '" title="' +
+                        DAYS[d] + ' ' + pad(k / 2 | 0) + ':' + (k % 2 ? '30' : '00') + '"></div>';
+                }
+            }
+            $('#planGrid').html(html);
+            updateStat();
+        }
+
+        function pad(n) { return (n < 10 ? '0' : '') + n; }
+
+        function updateStat() {
+            var count = 0, days = 0;
+            for (var d = 0; d < DAYS.length; d++) {
+                var dayCount = 0;
+                for (var s = 0; s < SLOTS_PER_DAY; s++) {
+                    if (state.slots[slotIndex(d, s)] === '1') { dayCount++; }
+                }
+                count += dayCount;
+                if (dayCount > 0) { days++; }
+            }
+            $('#planStat').html('已选 <b>' + count + '</b> 个时段（<b>' + (count / 2) + '</b> 小时），覆盖 <b>' + days + '</b> 天');
+        }
+
+        function setSlot(d, s, value) {
+            state.slots[slotIndex(d, s)] = value ? '1' : '0';
+            var $cell = $('#planGrid .slot[data-d="' + d + '"][data-s="' + s + '"]');
+            $cell.toggleClass('on', !!value);
+        }
+
+        function loadPlan() {
+            if (!state.channelId) { return; }
+            GB.Api.adminGet('/record-plans?channelId=' + encodeURIComponent(state.channelId))
+                .done(function (rep) {
+                    var plan = rep.plan;
+                    var ch = currentChannel();
+                    if (plan) {
+                        $('#planName').val(plan.name || '');
+                        $('#planDesc').val(plan.description || '');
+                        $('#planEnabled').prop('checked', plan.enabled !== false);
+                        state.slots = splitSlots(plan.slots);
+                    } else {
+                        $('#planName').val((ch ? (ch.name || ch.channelId) : '') + ' 录像计划');
+                        $('#planDesc').val('');
+                        $('#planEnabled').prop('checked', true);
+                        state.slots = blankSlots();
+                    }
+                    renderGrid();
+                })
+                .fail(function (xhr) {
+                    GB.toast(GB.Api.errText(xhr, '读取录像计划失败'));
+                });
+        }
+
+        function splitSlots(text) {
+            var arr = blankSlots();
+            if (!text) { return arr; }
+            for (var i = 0; i < SLOT_COUNT && i < text.length; i++) {
+                arr[i] = text.charAt(i) === '1' ? '1' : '0';
+            }
+            return arr;
+        }
+
+        function savePlan() {
+            if (!state.channelId) { GB.toast('请先选择通道'); return; }
+            var name = $.trim($('#planName').val());
+            if (!name) { GB.toast('请填写计划名称'); return; }
+
+            var $btn = $('#btnSavePlan').prop('disabled', true);
+            GB.Api.adminPost('/record-plans', {
+                channelId: state.channelId,
+                deviceId: state.deviceId,
+                name: name,
+                enabled: $('#planEnabled').is(':checked'),
+                description: $.trim($('#planDesc').val()),
+                slots: state.slots.join('')
+            }).done(function (rep) {
+                GB.toast(rep.message || '已保存');
+            }).fail(function (xhr) {
+                GB.toast(GB.Api.errText(xhr, '保存失败'));
+            }).always(function () { $btn.prop('disabled', false); });
+        }
+
+        function deletePlan() {
+            if (!state.channelId) { return; }
+            if (!window.confirm('确定删除该通道的录像计划？')) { return; }
+            GB.Api.adminDelete('/record-plans/' + encodeURIComponent(state.channelId))
+                .done(function (rep) { GB.toast(rep.message || '已删除'); loadPlan(); })
+                .fail(function (xhr) { GB.toast(GB.Api.errText(xhr, '删除失败')); });
+        }
+
+        /* ---------------- 录像记录 ---------------- */
+        function loadRecords(page) {
+            state.page = page || 1;
+
+            var query = ['page=' + state.page, 'pageSize=' + PAGE_SIZE];
+            if ($('#allChannels').is(':checked')) {
+                if (state.deviceId) { query.push('deviceId=' + encodeURIComponent(state.deviceId)); }
+            } else if (state.channelId) {
+                query.push('channelId=' + encodeURIComponent(state.channelId));
+            }
+            var date = $('#recDate').val();
+            if (date) { query.push('date=' + encodeURIComponent(date)); }
+            var kw = $.trim($('#recKeyword').val());
+            if (kw) { query.push('keyword=' + encodeURIComponent(kw)); }
+
+            GB.Api.adminGet('/recordings?' + query.join('&')).done(function (rep) {
+                state.total = rep.total || 0;
+                state.totalPages = Math.max(1, Math.ceil(state.total / PAGE_SIZE));
+
+                $('#nodeHint').text('录像节点：' + (rep.node || '—'));
+                $('#recSub').text((rep.node || '') + ' · 共 ' + state.total + ' 条');
+                $('#recSum').html('合计 <b>' + state.total + '</b> 条，<b>' +
+                    formatSize(rep.totalBytes || 0) + '</b>，时长 <b>' +
+                    formatDuration(rep.totalDuration || 0) + '</b>' +
+                    (rep.recordDir ? ' · 目录 <span class="mono" style="font-size:11.5px;">' + GB.esc(rep.recordDir) + '</span>' : ''));
+
+                renderRecords(rep.records || [], rep.recordDir);
+                $('#pageInfo').text('第 ' + state.page + ' / ' + state.totalPages + ' 页');
+                $('#btnPrev').prop('disabled', state.page <= 1);
+                $('#btnNext').prop('disabled', state.page >= state.totalPages);
+            }).fail(function (xhr) {
+                GB.toast(GB.Api.errText(xhr, '读取录像记录失败'));
+                $('#recBody').html('<tr><td colspan="8" class="empty-row">读取失败</td></tr>');
+            });
+        }
+
+        function renderRecords(records, dir) {
+            if (!records.length) {
+                $('#recBody').html('<tr><td colspan="8" class="empty-row">暂无录像记录' +
+                    (dir ? '<span class="dir">' + GB.esc(dir) + '</span>' : '') + '</td></tr>');
+                return;
+            }
+
+            var html = '';
+            records.forEach(function (r) {
+                html += '<tr>' +
+                    '<td class="nowrap">' + GB.esc(r.startTime) +
+                    (r.recording ? ' <span class="live-dot"></span><span style="font-size:11.5px;color:#ef4444;">录制中</span>' : '') + '</td>' +
+                    '<td class="nowrap">' + formatDuration(r.duration) + '</td>' +
+                    '<td>' + entityCell(r.deviceName, r.deviceId) + '</td>' +
+                    '<td>' + entityCell(r.channelName, r.channelId) + '</td>' +
+                    '<td class="mono nowrap">' + GB.esc(r.fileName) + '</td>' +
+                    '<td class="nowrap">' + formatSize(r.size) + '</td>' +
+                    '<td class="nowrap"><span class="node-tag">' + GB.esc(r.node || '—') + '</span></td>' +
+                    '<td class="actions nowrap"><a href="/admin/api/recordings/' +
+                    encodeURIComponent(r.fileName) + '/download">下载</a></td>' +
+                    '</tr>';
+            });
+            $('#recBody').html(html);
+        }
+
+        /* 名称与编码相同（设备没有别名）时只显示一次 */
+        function entityCell(name, id) {
+            var text = name && name !== id ? GB.esc(name) : '';
+            var html = '';
+            if (text) { html += '<span class="cell-name">' + text + '</span>'; }
+            if (id) {
+                html += '<span class="cell-id"' + (text ? '' : ' style="font-size:12px;color:#334155;"') + '>' +
+                    GB.esc(id) + '</span>';
+            }
+            return html || '—';
+        }
+
+        function formatSize(n) {
+            n = n || 0;
+            if (n >= 1073741824) { return (n / 1073741824).toFixed(2) + ' GB'; }
+            if (n >= 1048576) { return (n / 1048576).toFixed(1) + ' MB'; }
+            if (n >= 1024) { return (n / 1024).toFixed(0) + ' KB'; }
+            return n + ' B';
+        }
+
+        function formatDuration(seconds) {
+            var total = Math.round(seconds || 0);
+            var h = Math.floor(total / 3600);
+            var m = Math.floor((total % 3600) / 60);
+            var s = total % 60;
+            return pad(h) + ':' + pad(m) + ':' + pad(s);
+        }
+
+        /* ---------------- 事件 ---------------- */
+        $('#channelSel').on('change', function () {
+            state.channelId = $(this).val();
+            onChannelChanged();
+        });
+
+        $('#planGrid').on('mousedown', '.slot', function (e) {
+            e.preventDefault();
+            var value = !$(this).hasClass('on');
+            state.drag = value ? 'on' : 'off';
+            setSlot(+$(this).attr('data-d'), +$(this).attr('data-s'), value);
+            updateStat();
+        }).on('mouseover', '.slot', function () {
+            if (!state.drag) { return; }
+            setSlot(+$(this).attr('data-d'), +$(this).attr('data-s'), state.drag === 'on');
+            updateStat();
+        }).on('mousemove', function () { /* 阻止拖选文本 */ });
+
+        $(document).on('mouseup', function () { state.drag = null; });
+
+        $('#btnAllDay').on('click', function () {
+            state.slots = state.slots.map(function () { return '1'; });
+            renderGrid();
+        });
+        $('#btnClearAll').on('click', function () {
+            state.slots = blankSlots();
+            renderGrid();
+        });
+        $('#btnSavePlan').on('click', savePlan);
+        $('#btnPlanDelete').on('click', deletePlan);
+
+        $('#btnSearch').on('click', function () { loadRecords(1); });
+        $('#recKeyword').on('keydown', function (e) { if (e.keyCode === 13) { loadRecords(1); } });
+        $('#btnReset').on('click', function () {
+            $('#recDate').val('');
+            $('#recKeyword').val('');
+            $('#allChannels').prop('checked', false);
+            loadRecords(1);
+        });
+        $('#allChannels').on('change', function () { loadRecords(1); });
+        $('#btnPrev').on('click', function () { if (state.page > 1) { loadRecords(state.page - 1); } });
+        $('#btnNext').on('click', function () { if (state.page < state.totalPages) { loadRecords(state.page + 1); } });
+
+        $('#btnRefresh').on('click', function () { loadPlan(); loadRecords(state.page); });
+        $('#btnBack').on('click', function () {
+            GB.nav('/pages/device-detail.html?deviceid=' + encodeURIComponent(state.deviceId || state.param));
+        });
+
+        /* ---------------- 启动 ---------------- */
+        renderGrid();
+        loadChannels();
+    });
+</script>
+</body>
+</html>

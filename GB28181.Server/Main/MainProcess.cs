@@ -3,6 +3,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using GB28181.Config;
 using GB28181.Logger4Net;
+using GB28181.Server.Data;
+using GB28181.Server.Services;
 using GB28181.Servers;
 using GB28181.Servers.SIPMessages;
 using GB28181.Sys;
@@ -50,6 +52,7 @@ namespace GB28181.Server.Main
             _registryServiceToken.Cancel();
             // 原实现漏了这项：设备状态上报线程不会随 Stop 退出
             _deviceStatusReportToken.Cancel();
+            CascadeService.StopAll();
         }
 
         public void Run()
@@ -93,6 +96,8 @@ namespace GB28181.Server.Main
                     _mainSipService.OnCatalogReceived += messageCenter.OnCatalogReceived;
                     //_mainSipService.OnNotifyCatalogReceived += messageHandler.OnNotifyCatalogReceived;
                     _mainSipService.OnAlarmReceived += messageCenter.OnAlarmReceived;
+                    // 报警逐条入库，供设备详情「预警信息」页面按设备/通道查询
+                    _mainSipService.OnAlarmReceived += AlarmRecordRepository.Save;
                     //_mainSipService.OnRecordInfoReceived += messageHandler.OnRecordInfoReceived;
                     _mainSipService.OnDeviceStatusReceived += messageCenter.OnDeviceStatusReceived;
                     _mainSipService.OnDeviceInfoReceived += messageCenter.OnDeviceInfoReceived;
@@ -101,6 +106,8 @@ namespace GB28181.Server.Main
                     _mainSipService.OnDeviceConfigDownloadReceived += messageCenter.OnDeviceConfigDownloadReceived;
                     _mainSipService.OnResponseCodeReceived += messageCenter.OnResponseCodeReceived;
                     _mainSipService.Start();
+                    // SIP 通道绑定后再向上级平台发起注册（设备级联）
+                    CascadeService.Start(_mainSipService.Transport);
 
                 });
 

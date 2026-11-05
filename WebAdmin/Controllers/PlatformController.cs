@@ -15,4 +15,7 @@ public sealed class PlatformController : ControllerBase
 
     [HttpGet("/pages/platform.html")]
     public IActionResult Index() => _pages.Get("pages/platform.html");
+
+    [HttpGet("/pages/cascade.html")]
+    public IActionResult Cascade() => _pages.Get("pages/cascade.html");
 }

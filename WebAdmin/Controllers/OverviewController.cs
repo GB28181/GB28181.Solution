@@ -15,4 +15,7 @@ public sealed class OverviewController : ControllerBase
 
     [HttpGet("/pages/overview.html")]
     public IActionResult Index() => _pages.Get("pages/overview.html");
+
+    [HttpGet("/pages/dashboard.html")]
+    public IActionResult Dashboard() => _pages.Get("pages/dashboard.html");
 }

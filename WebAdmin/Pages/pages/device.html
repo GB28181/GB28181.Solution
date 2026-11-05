@@ -8,79 +8,189 @@
         /* 本页紧凑排版 */
         body { padding: 12px; }
         .toolbar { padding: 10px 14px; gap: 8px; margin-bottom: 10px; }
-        .stat-row { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 10px; }
-        .stat { padding: 10px 14px; }
-        .stat .value { margin-top: 2px; font-size: 20px; }
         .card { margin-bottom: 10px; }
         .card-head { padding: 10px 14px; }
-        table.data th, table.data td { padding: 6px 10px; }
-        @media (max-width: 720px) {
-            .stat-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-        }
-        /* 左：位置树　右：设备列表 */
+
+        /* 左：设备目录树　右：设备 / 通道卡片 */
         .device-layout {
             display: grid;
-            grid-template-columns: 236px minmax(0, 1fr);
+            grid-template-columns: 262px minmax(0, 1fr);
             gap: 10px;
             align-items: start;
         }
-        @media (max-width: 980px) {
+        @media (max-width: 860px) {
             .device-layout { grid-template-columns: 1fr; }
         }
-        .loc-body { padding: 8px; max-height: calc(100vh - 300px); overflow: auto; }
-        .loc-item {
+        .side-cards { display: flex; flex-direction: column; gap: 10px; }
+        .side-cards .card { margin-bottom: 0; }
+
+        /* ---------- 目录树 ---------- */
+        .tree-body { padding: 6px; max-height: calc(100vh - 190px); overflow: auto; }
+        .tree-row {
             display: flex;
             align-items: center;
-            gap: 6px;
+            gap: 5px;
             padding: 5px 8px;
             border-radius: 6px;
             font-size: 13px;
             cursor: pointer;
             white-space: nowrap;
+            user-select: none;
         }
-        .loc-item:hover { background: #f1f5f9; }
-        .loc-item.active { background: #eff6ff; color: #1e40af; }
-        .loc-item .loc-name { flex: 1; overflow: hidden; text-overflow: ellipsis; }
-        .loc-item .loc-count { color: var(--text-secondary); font-size: 12px; }
-        .loc-item.active .loc-count { color: #1e40af; }
+        .tree-row:hover { background: #f1f5f9; }
+        .tree-row.active { background: #eff6ff; color: #1e40af; }
+        .tree-row.active .tc { color: #1e40af; }
+        .tree-row .tw { flex: none; width: 13px; text-align: center; color: #94a3b8; font-size: 10px; }
+        .tree-row .ti { flex: none; width: 16px; text-align: center; font-size: 13px; }
+        .tree-row .tt { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+        .tree-row .tc { flex: none; font-size: 11.5px; color: var(--text-secondary); }
+        .tree-row.dev .tt { color: #334155; }
+        .tree-row.dev.active .tt { color: #1e40af; }
+        /* 设备节点：第一行设备名称、第二行设备编码 */
+        .tree-row.dev { align-items: flex-start; padding-top: 4px; padding-bottom: 4px; }
+        .tree-row.dev .td { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+        .tree-row.dev .td-name {
+            font-size: 13px;
+            color: #334155;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+        .tree-row.dev .td-code {
+            font-family: Consolas, Menlo, monospace;
+            font-size: 11px;
+            line-height: 1.2;
+            color: #94a3b8;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+        .tree-row.dev.active .td-name { color: #1e40af; }
+        .tree-row.dev.active .td-code { color: #3b82f6; }
+        .tree-row.dev .dot { margin-top: 6px; }
+        .dot { flex: none; width: 6px; height: 6px; margin-right: 2px; border-radius: 50%; }
+        .dot.on { background: #16a34a; }
+        .dot.off { background: #cbd5e1; }
         .loc-actions { padding: 8px; border-top: 1px solid var(--border); display: flex; gap: 6px; flex-wrap: wrap; }
         .loc-actions .btn { height: 28px; padding: 0 8px; font-size: 12px; }
         .loc-actions .btn + .btn { margin-left: 0; }
-        .tag {
-            display: inline-block;
-            padding: 0 6px;
-            margin-right: 4px;
-            border-radius: 4px;
-            background: #eef2ff;
-            color: #3730a3;
-            font-size: 12px;
-            line-height: 18px;
-            white-space: nowrap;
+
+        /* ---------- 卡片网格 ---------- */
+        .dev-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(246px, 1fr));
+            gap: 10px;
+            padding: 12px;
         }
-        .tag.virtual { background: #fef3c7; color: #92400e; }
-        .tag.standard2022 { background: #dcfce7; color: #166534; }
-        td.tags-cell { min-width: 96px; }
-        /* 名称即详情入口：按链接样式展示，悬停加深并出现下划线 */
-        .device-link { color: #1d4ed8; text-decoration: none; cursor: pointer; }
-        .device-link:hover { color: #1e40af; text-decoration: underline; text-underline-offset: 2px; }
-        /* 名称旁的复制按钮：点它只复制，不跳详情 */
-        .copy-name {
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-            width: 20px;
-            height: 20px;
-            margin-left: 4px;
-            padding: 0;
-            border: 0;
-            border-radius: 4px;
-            background: transparent;
-            color: #94a3b8;
+        .dev-card {
+            position: relative;
+            padding: 12px 12px 10px;
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            background: #fff;
+            overflow: hidden;
             cursor: pointer;
-            vertical-align: middle;
+            transition: border-color .15s, box-shadow .15s;
         }
-        .copy-name:hover { color: #1d4ed8; background: #eff6ff; }
-        .copy-name svg { width: 13px; height: 13px; }
+        .dev-card:hover { border-color: #c7d7ee; box-shadow: 0 6px 18px rgba(15, 23, 42, .08); }
+        .dev-card.offline { background: #fcfdff; }
+        .ribbon {
+            position: absolute;
+            top: 13px; right: -30px;
+            width: 108px;
+            padding: 2px 0;
+            transform: rotate(45deg);
+            text-align: center;
+            font-size: 11px;
+            font-weight: 600;
+            color: #fff;
+            letter-spacing: 1px;
+        }
+        .ribbon.on { background: #16a34a; }
+        .ribbon.off { background: #ef4444; }
+        .dev-head { display: flex; align-items: flex-start; gap: 9px; padding-right: 36px; }
+        .dev-ico {
+            flex: none;
+            width: 32px; height: 32px;
+            display: flex; align-items: center; justify-content: center;
+            border-radius: 8px;
+            background: #eff6ff;
+            font-size: 16px;
+        }
+        .dev-card.offline .dev-ico { background: #f1f5f9; }
+        .dev-name { font-size: 14px; font-weight: 700; line-height: 1.35; word-break: break-all; }
+        .dev-id { margin-top: 2px; font-family: Consolas, Monaco, monospace; font-size: 11.5px; color: #94a3b8; word-break: break-all; }
+        .dev-kvs { margin-top: 8px; }
+        .kv { display: flex; gap: 8px; font-size: 12.5px; line-height: 1.95; }
+        .kv .k { flex: none; width: 58px; color: #94a3b8; }
+        .kv .v { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #334155; }
+        .kv .v.mono { font-family: Consolas, Monaco, monospace; font-size: 12px; }
+        .bar { margin-top: 1px; height: 5px; border-radius: 3px; background: #eef2f7; overflow: hidden; }
+        .bar i { display: block; height: 100%; border-radius: 3px; background: linear-gradient(90deg, #60a5fa, #2563eb); }
+        .dev-acts {
+            display: flex; justify-content: flex-end; gap: 5px;
+            margin-top: 9px; padding-top: 9px;
+            border-top: 1px dashed var(--border);
+        }
+        .icon-btn {
+            width: 26px; height: 26px;
+            display: inline-flex; align-items: center; justify-content: center;
+            padding: 0;
+            border: 1px solid transparent;
+            border-radius: 6px;
+            background: #f8fafc;
+            color: #64748b;
+            font-size: 12.5px;
+            line-height: 1;
+            cursor: pointer;
+        }
+        .icon-btn:hover { border-color: currentColor; }
+        .icon-btn.b { color: #2563eb; background: #eff6ff; }
+        .icon-btn.g { color: #16a34a; background: #f0fdf4; }
+        .icon-btn.o { color: #ea580c; background: #fff7ed; }
+        .icon-btn.p { color: #7c3aed; background: #f5f3ff; }
+        .icon-btn.n { color: #64748b; background: #f1f5f9; }
+
+        /* ---------- 通道卡片 ---------- */
+        .ch-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(232px, 1fr));
+            gap: 10px;
+            padding: 12px;
+        }
+        .ch-card {
+            display: flex;
+            flex-direction: column;
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            background: #fff;
+            overflow: hidden;
+            cursor: pointer;
+            transition: border-color .15s, box-shadow .15s;
+        }
+        .ch-card:hover { border-color: #c7d7ee; box-shadow: 0 6px 18px rgba(15, 23, 42, .08); }
+        .ch-shot {
+            display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px;
+            height: 112px;
+            background: linear-gradient(160deg, #f8fafc, #eef2f7);
+            border-bottom: 1px solid var(--border);
+            color: #94a3b8;
+            font-size: 12px;
+        }
+        .ch-shot .cam { font-size: 22px; opacity: .55; }
+        .ch-body { flex: 1; padding: 10px 12px 8px; }
+        .ch-name { font-size: 14px; font-weight: 700; margin-bottom: 5px; word-break: break-all; }
+        .ch-foot {
+            display: flex; align-items: center; justify-content: space-between; gap: 8px;
+            padding: 7px 12px;
+            border-top: 1px solid var(--border);
+            background: #fcfdff;
+        }
+        .ch-acts { display: flex; gap: 5px; }
+
+        .empty-box { padding: 48px 16px; text-align: center; color: var(--text-secondary); font-size: 13px; }
+        .empty-box .big { font-size: 28px; opacity: .35; display: block; margin-bottom: 8px; }
+
         /* 弹窗 */
         .mask {
             position: fixed;
@@ -114,10 +224,9 @@
 
 <div class="toolbar">
     <div class="form-item">
-        <label>快速进入</label>
-        <input type="text" id="jumpId" class="w-220" placeholder="输入设备编码后回车" />
+        <label>搜索</label>
+        <input type="text" id="kw" class="w-220" placeholder="名称 / 编码 / 厂商，回车打开设备" />
     </div>
-    <button class="btn btn-plain" id="btnJump">打开设备</button>
     <button class="btn btn-plain" id="btnOpLog">查看操作日志</button>
     <div class="grow"></div>
     <button class="btn btn-plain" id="btnTagVirtual" title="把通道名为 Channel 1/2 的模拟设备标上「虚拟设备」">标记虚拟设备</button>
@@ -127,86 +236,42 @@
     <button class="btn btn-primary" id="btnRefresh">刷新</button>
 </div>
 
-<div class="stat-row">
-    <div class="stat">
-        <div class="label">设备总数</div>
-        <div class="value" id="statTotal">0</div>
-    </div>
-    <div class="stat">
-        <div class="label">在线</div>
-        <div class="value ok" id="statOnline">0</div>
-    </div>
-    <div class="stat">
-        <div class="label">离线</div>
-        <div class="value" id="statOffline">0</div>
-    </div>
-    <div class="stat">
-        <div class="label">最近刷新</div>
-        <div class="value" id="statTime" style="font-size:14px;">—</div>
-    </div>
-</div>
-
 <div class="device-layout">
-    <!-- 左侧：设备位置树 -->
-    <aside class="card">
-        <div class="card-head">
-            <div class="card-title">设备位置</div>
-            <button class="btn btn-plain" id="btnLocAdd" style="height:26px;padding:0 8px;font-size:12px;">＋ 新增</button>
-        </div>
-        <div class="loc-body" id="locBody">
-            <div class="loc-item active" data-key="all">
-                <span class="loc-name">全部设备</span><span class="loc-count" id="cntAll">0</span>
+    <!-- 左侧：设备目录树（目录 → 设备） -->
+    <aside class="side-cards">
+        <div class="card">
+            <div class="card-head">
+                <div class="card-title">设备目录</div>
+                <button class="btn btn-plain" id="btnLocAdd" style="height:26px;padding:0 8px;font-size:12px;">＋ 新增</button>
             </div>
-            <div class="loc-item" data-key="none">
-                <span class="loc-name">未设位置</span><span class="loc-count" id="cntNone">0</span>
+            <div class="tree-body" id="locTree"></div>
+            <div class="loc-actions" id="locActions" style="display:none;">
+                <button class="btn btn-plain" id="btnLocAddChild">新增子目录</button>
+                <button class="btn btn-plain" id="btnLocRename">重命名</button>
+                <button class="btn btn-plain" id="btnLocDelete">删除</button>
             </div>
-            <div id="locTree"></div>
-        </div>
-        <div class="loc-actions" id="locActions" style="display:none;">
-            <button class="btn btn-plain" id="btnLocAddChild">新增子位置</button>
-            <button class="btn btn-plain" id="btnLocRename">重命名</button>
-            <button class="btn btn-plain" id="btnLocDelete">删除</button>
         </div>
     </aside>
 
-    <!-- 右侧：设备列表 -->
+    <!-- 右侧：设备卡片 / 通道卡片 -->
     <div class="card">
         <div class="card-head">
-            <div class="card-title">设备列表 <span class="sub" id="locHint">全部设备</span></div>
+            <button class="btn btn-plain" id="btnBack" style="display:none;height:26px;padding:0 8px;font-size:12px;">← 返回</button>
+            <div class="card-title" id="listTitle">设备列表 <span class="sub" id="locHint">全部设备</span></div>
             <span class="pill brand" id="listHint">加载中…</span>
         </div>
-        <div class="table-wrap">
-            <table class="data">
-                <thead>
-                <tr>
-                    <th class="nowrap">序号</th>
-                    <th class="nowrap">名称</th>
-                    <th class="nowrap">设备编码</th>
-                    <th class="nowrap">位置</th>
-                    <th class="nowrap">标签</th>
-                    <th class="nowrap">状态</th>
-                    <th class="nowrap">通道数</th>
-                    <th class="nowrap">协议版本</th>
-                    <th class="nowrap">最后心跳</th>
-                    <th class="nowrap">上线时间</th>
-                    <th class="nowrap">操作</th>
-                </tr>
-                </thead>
-                <tbody id="tbody">
-                <tr><td colspan="11" class="empty">加载中…</td></tr>
-                </tbody>
-            </table>
-        </div>
+        <div class="dev-grid" id="devGrid"></div>
+        <div class="ch-grid" id="chGrid" style="display:none;"></div>
     </div>
 </div>
 
-<!-- 位置名称弹窗 -->
+<!-- 目录名称弹窗 -->
 <div class="mask" id="locMask">
     <div class="dialog">
-        <div class="dialog-head" id="locDialogTitle">新增位置</div>
+        <div class="dialog-head" id="locDialogTitle">新增目录</div>
         <div class="dialog-body">
             <div class="row">
-                <label>位置名称</label>
+                <label>目录名称</label>
                 <input type="text" id="locName" placeholder="如 一号楼 / 大门" maxlength="40" />
             </div>
             <div class="dialog-tip" id="locDialogTip"></div>
@@ -232,8 +297,15 @@
                 <input type="text" id="eAlias" placeholder="给设备起个名字，如 大门球机" maxlength="60" />
             </div>
             <div class="row">
-                <label>所属位置</label>
+                <label>所属目录</label>
                 <select id="eLocation"></select>
+            </div>
+            <div class="row">
+                <label>设备形态</label>
+                <select id="eForm">
+                    <option value="normal">普通设备</option>
+                    <option value="virtual">虚拟设备</option>
+                </select>
             </div>
             <div class="row">
                 <label>标签</label>
@@ -254,21 +326,51 @@
 <script src="../assets/js/page.js"></script>
 <script>
     $(function () {
+        var VIRTUAL_GROUP = '模拟设备组';
+
         var state = {
-            rows: [],
-            locations: [],
-            channelNames: {},   // deviceId -> 第一个通道名（名称未设置时兜底显示）
-            selected: 'all',   // 'all' | 'none' | 位置 Id（字符串）
+            rows: [],            // 设备
+            locations: [],       // 分类目录
+            channels: [],        // 通道（含模拟设备）
+            channelNames: {},    // deviceId -> 第一个通道名（名称未设置时兜底）
+            chanBrief: {},       // deviceId -> { manufacturer, model }（卡片厂商/型号）
+            selected: 'all',     // all | none | virtual | loc:<id> | dev:<deviceId>
+            lastFolder: 'all',   // 从通道视图返回时恢复
+            collapsed: {},       // 折叠的目录 key
+            keyword: '',
+            maxChannels: 1,
             timer: null,
-            loading: false
+            tick: 0,
+            loading: false,
+            chanAt: 0
         };
+
+        /* 虚拟设备：显式标记的，以及挂在「模拟设备组」目录下的 */
+        function isVirtual(r) {
+            return r.deviceForm === 'virtual' || r.locationName === VIRTUAL_GROUP;
+        }
 
         function openDevice(id) {
             if (!id) { return; }
             GB.nav('/pages/device-detail.html?deviceid=' + encodeURIComponent(id));
         }
 
-        /* ---------------- 位置树 ---------------- */
+        function findDevice(id) {
+            for (var i = 0; i < state.rows.length; i++) {
+                if (state.rows[i].deviceId === id) { return state.rows[i]; }
+            }
+            return null;
+        }
+
+        function deviceName(r) {
+            return r.alias || state.channelNames[r.deviceId] || r.deviceId || '';
+        }
+
+        function isViewingDevice() { return state.selected.indexOf('dev:') === 0; }
+
+        function currentDeviceId() { return isViewingDevice() ? state.selected.slice(4) : ''; }
+
+        /* ---------------- 分类目录树 ---------------- */
         function locById(id) {
             for (var i = 0; i < state.locations.length; i++) {
                 if (String(state.locations[i].id) === String(id)) { return state.locations[i]; }
@@ -278,12 +380,13 @@
 
         function childrenOf(parentId) {
             return state.locations.filter(function (l) {
+                if (l.name === VIRTUAL_GROUP) { return false; }
                 var p = l.parentId === null || l.parentId === undefined ? '' : String(l.parentId);
                 return p === (parentId === null || parentId === undefined ? '' : String(parentId));
             });
         }
 
-        /** 选中节点及其所有下级位置的 Id 集合 */
+        /** 选中节点及其所有下级目录的 Id 集合 */
         function subtreeIds(id) {
             var ids = {};
             (function walk(pid, depth) {
@@ -296,39 +399,83 @@
             return ids;
         }
 
-        function renderTree() {
-            var html = '';
-            function walk(parentId, depth) {
-                if (depth > 24) { return; }   // 防环兜底：树异常成环时不再递归
-                childrenOf(parentId).forEach(function (l) {
-                    var key = String(l.id);
-                    html += '<div class="loc-item' + (state.selected === key ? ' active' : '') +
-                        '" data-key="' + key + '" style="padding-left:' + (8 + depth * 14) + 'px">' +
-                        '<span class="loc-name">' + GB.esc(l.name) + '</span>' +
-                        '<span class="loc-count">' + countIn(key) + '</span></div>';
-                    walk(l.id, depth + 1);
-                });
-            }
-            walk(null, 0);
-            $('#locTree').html(html);
-            $('#locBody .loc-item[data-key="all"]').toggleClass('active', state.selected === 'all');
-            $('#locBody .loc-item[data-key="none"]').toggleClass('active', state.selected === 'none');
-            $('#cntAll').text(state.rows.length);
-            $('#cntNone').text(state.rows.filter(function (r) { return !r.locationId; }).length);
-            $('#locActions').toggle(state.selected !== 'all' && state.selected !== 'none');
-            var cur = locById(state.selected);
-            $('#locHint').text(state.selected === 'all' ? '全部设备'
-                : state.selected === 'none' ? '未设位置'
-                    : (cur ? cur.name : '全部设备'));
+        function normalRows() { return state.rows.filter(function (r) { return !isVirtual(r); }); }
+        function virtualRows() { return state.rows.filter(isVirtual); }
+
+        function locDevices(locId) {
+            var ids = subtreeIds(locId);
+            ids[String(locId)] = true;
+            return normalRows().filter(function (r) {
+                return r.locationId !== null && r.locationId !== undefined && ids[String(r.locationId)];
+            });
         }
 
-        /** 该位置（含下级）下的设备数 */
-        function countIn(id) {
-            var ids = subtreeIds(id);
-            ids[String(id)] = true;
-            return state.rows.filter(function (r) {
-                return r.locationId !== null && r.locationId !== undefined && ids[String(r.locationId)];
-            }).length;
+        function treeRow(key, icon, name, count, depth, caret, badge) {
+            return '<div class="tree-row folder' + (state.selected === key ? ' active' : '') +
+                '" data-key="' + GB.esc(key) + '" style="padding-left:' + (8 + depth * 14) + 'px">' +
+                '<span class="tw"' + (caret ? ' data-toggle="' + GB.esc(key) + '"' : '') + '>' + (caret || '') + '</span>' +
+                '<span class="ti">' + icon + '</span>' +
+                '<span class="tt">' + GB.esc(name) + '</span>' +
+                (badge || '<span class="tc">' + count + '</span>') +
+                '</div>';
+        }
+
+        function deviceRowHtml(r, depth) {
+            var id = r.deviceId || '';
+            // 树上分两行：第一行名称（未设置时显示“未命名设备”），第二行设备编码
+            var name = r.alias || state.channelNames[r.deviceId] || '';
+            return '<div class="tree-row dev' + (state.selected === 'dev:' + id ? ' active' : '') +
+                '" data-key="dev:' + GB.esc(id) + '" style="padding-left:' + (8 + depth * 14) + 'px"' +
+                ' title="' + GB.esc((name ? name + ' / ' : '') + id) + '">' +
+                '<span class="tw"></span>' +
+                '<span class="dot ' + (r.online ? 'on' : 'off') + '"></span>' +
+                '<span class="td">' +
+                '<span class="td-name">' + GB.esc(name || '未命名设备') + '</span>' +
+                '<span class="td-code">' + GB.esc(id) + '</span>' +
+                '</span>' +
+                '</div>';
+        }
+
+        function locNodes(parentId, depth) {
+            var html = '';
+            childrenOf(parentId).forEach(function (l) {
+                var key = 'loc:' + l.id;
+                var devs = locDevices(l.id);
+                var kids = childrenOf(l.id).length > 0 || devs.length > 0;
+                var open = !state.collapsed[key];
+                html += treeRow(key, '📁', l.name, devs.length, depth, kids ? (open ? '▾' : '▸') : '');
+                if (kids && open) {
+                    html += locNodes(l.id, depth + 1);
+                    devs.forEach(function (r) { html += deviceRowHtml(r, depth + 1); });
+                }
+            });
+            return html;
+        }
+
+        function renderTree() {
+            var unclassified = normalRows().filter(function (r) { return !r.locationId; });
+            var vrows = virtualRows();
+            var allOpen = !state.collapsed['none'];
+            var vOpen = !state.collapsed['virtual'];
+
+            var html = treeRow('all', '📂', '全部设备', normalRows().length, 0, '');
+            html += treeRow('none', '🗂', '未分类', unclassified.length, 0, allOpen ? '▾' : '▸');
+            if (allOpen) {
+                unclassified.forEach(function (r) { html += deviceRowHtml(r, 1); });
+            }
+            html += locNodes(null, 0);
+            html += treeRow('virtual', '🛰', VIRTUAL_GROUP, vrows.length, 0, vOpen ? '▾' : '▸');
+            if (vOpen) {
+                vrows.forEach(function (r) { html += deviceRowHtml(r, 1); });
+            }
+            $('#locTree').html(html);
+
+            $('#locActions').toggle(isViewingDevice() === false && state.selected.indexOf('loc:') === 0);
+            var cur = state.selected.indexOf('loc:') === 0 ? locById(state.selected.slice(4)) : null;
+            $('#locHint').text(state.selected === 'all' ? '全部设备'
+                : state.selected === 'none' ? '未分类'
+                    : state.selected === 'virtual' ? VIRTUAL_GROUP
+                        : cur ? cur.name : '全部设备');
         }
 
         function loadLocations(then) {
@@ -339,101 +486,154 @@
             });
         }
 
-        /* ---------------- 设备列表 ---------------- */
-        function visibleRows() {
-            if (state.selected === 'all') { return state.rows; }
-            if (state.selected === 'none') {
-                return state.rows.filter(function (r) { return !r.locationId; });
-            }
-            var ids = subtreeIds(state.selected);
-            ids[String(state.selected)] = true;
-            return state.rows.filter(function (r) {
-                return r.locationId !== null && r.locationId !== undefined && ids[String(r.locationId)];
+        /* ---------------- 数据可见范围 ---------------- */
+        function visibleDevices() {
+            if (state.selected === 'all') { return normalRows(); }
+            if (state.selected === 'none') { return normalRows().filter(function (r) { return !r.locationId; }); }
+            if (state.selected === 'virtual') { return virtualRows(); }
+            if (state.selected.indexOf('loc:') === 0) { return locDevices(state.selected.slice(4)); }
+            return [];
+        }
+
+        function matched(text) {
+            if (!state.keyword) { return true; }
+            return String(text || '').toLowerCase().indexOf(state.keyword) >= 0;
+        }
+
+        function emptyHtml(text) {
+            return '<div class="empty-box" style="grid-column:1/-1;"><span class="big">📭</span>' + GB.esc(text) + '</div>';
+        }
+
+        /* ---------------- 设备卡片 ---------------- */
+        function devCardHtml(r) {
+            var id = r.deviceId || '';
+            var name = deviceName(r);
+            var brief = state.chanBrief[id] || {};
+            var ver = r.effectiveVersion ? ('GB/T 28181-' + r.effectiveVersion) : '—';
+            var addr = r.remoteEp ? ('sip://' + r.remoteEp) : '—';
+            var ch = r.channelCount || 0;
+            var pct = Math.max(6, Math.round(ch / state.maxChannels * 100));
+            var beat = r.lastKeepalive || '—';
+            var reg = r.lastRegister || r.firstRegister || '—';
+
+            return '<div class="dev-card' + (r.online ? '' : ' offline') + '" data-id="' + GB.esc(id) + '">' +
+                '<div class="ribbon ' + (r.online ? 'on' : 'off') + '">' + (r.online ? '在线' : '离线') + '</div>' +
+                '<div class="dev-head">' +
+                    '<div class="dev-ico">' + (isVirtual(r) ? '🛰' : '📹') + '</div>' +
+                    '<div style="min-width:0;">' +
+                        '<div class="dev-name">' + GB.esc(name) + '</div>' +
+                        '<div class="dev-id">' + GB.esc(id) + '</div>' +
+                    '</div>' +
+                '</div>' +
+                '<div class="dev-kvs">' +
+                    '<div class="kv"><span class="k">厂商</span><span class="v">' + GB.esc(brief.manufacturer || '未上报') + '</span></div>' +
+                    '<div class="kv"><span class="k">型号</span><span class="v">' + GB.esc(brief.model || '未上报') + '</span></div>' +
+                    '<div class="kv"><span class="k">国标版本</span><span class="v">' + GB.esc(ver) + '</span></div>' +
+                    '<div class="kv"><span class="k">地址</span><span class="v mono">' + GB.esc(addr) + '</span></div>' +
+                    '<div class="kv"><span class="k">通道数量</span><span class="v">' + ch + '</span></div>' +
+                    '<div class="bar"><i style="width:' + pct + '%"></i></div>' +
+                    '<div class="kv"><span class="k">最近心跳</span><span class="v" title="' + GB.esc(beat) + '">' + GB.esc(beat) + '</span></div>' +
+                    '<div class="kv"><span class="k">注册时间</span><span class="v" title="' + GB.esc(reg) + '">' + GB.esc(reg) + '</span></div>' +
+                '</div>' +
+                '<div class="dev-acts">' +
+                    '<button type="button" class="icon-btn g" data-act="channels" title="查看通道">▶</button>' +
+                    '<button type="button" class="icon-btn b" data-act="detail" title="设备详情">ⓘ</button>' +
+                    '<button type="button" class="icon-btn o" data-act="edit" title="编辑设备">✎</button>' +
+                    '<button type="button" class="icon-btn n" data-act="copy" title="复制设备编码">⧉</button>' +
+                    '<button type="button" class="icon-btn p" data-act="log" title="设备日志">☰</button>' +
+                '</div>' +
+                '</div>';
+        }
+
+        function renderDevices() {
+            var rows = visibleDevices().filter(function (r) {
+                var brief = state.chanBrief[r.deviceId] || {};
+                return matched(deviceName(r)) || matched(r.deviceId) ||
+                    matched(brief.manufacturer) || matched(brief.model) || matched(r.alias);
             });
-        }
 
-        function tagsHtml(tags) {
-            if (!tags) { return '<span class="text-secondary">—</span>'; }
-            return tags.split(/[,，]/).filter(function (t) { return $.trim(t); }).map(function (t) {
-                t = $.trim(t);
-                /* 模拟/虚拟类设备统一黄色；GB/T 28181-2022 用绿色区分 */
-                var cls = '';
-                if (t === '虚拟设备' || t === '模拟设备' || t === '角色测试设备') { cls = ' virtual'; }
-                else if (t === 'GB/T 28181-2022') { cls = ' standard2022'; }
-                return '<span class="tag' + cls + '">' + GB.esc(t) + '</span>';
-            }).join('');
-        }
+            $('#devGrid').show();
+            $('#chGrid').hide();
+            $('#btnBack').hide();
+            $('#listTitle').html('设备列表 <span class="sub" id="locHint"></span>');
+            renderTree();
 
-        function render() {
-            var rows = visibleRows();
-            var $tb = $('#tbody');
             if (!rows.length) {
-                $tb.html('<tr><td colspan="11" class="empty">' +
-                    (state.rows.length ? '该位置下暂无设备' : '暂无已注册设备（设备注册成功后会自动出现）') +
-                    '</td></tr>');
+                $('#devGrid').html(emptyHtml(state.rows.length ? '该目录下暂无设备' : '暂无已注册设备（设备注册成功后会自动出现）'));
             } else {
-                var html = '';
-                rows.forEach(function (it, i) {
-                    var id = it.deviceId || '';
-                    var alias = it.alias || '';
-                    /* 名称没设置时兜底显示该设备第一个通道名（灰色，标记来源） */
-                    var nameText = alias
-                        ? GB.esc(alias)
-                        : (state.channelNames[id]
-                            ? '<span class="text-secondary" title="来自通道目录">' + GB.esc(state.channelNames[id]) + '</span>'
-                            : '<span class="text-secondary">—</span>');
-                    var nameHtml = '<a href="javascript:;" class="device-link" data-id="' +
-                        GB.esc(id) + '">' + nameText + '</a>' +
-                        '<button type="button" class="copy-name" data-id="' + GB.esc(id) +
-                        '" title="复制名称">' +
-                        '<svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4">' +
-                        '<rect x="5.5" y="5.5" width="8" height="8" rx="1.2"/>' +
-                        '<path d="M10.5 5.5V3.7c0-.66-.54-1.2-1.2-1.2H3.7c-.66 0-1.2.54-1.2 1.2v5.6c0 .66.54 1.2 1.2 1.2h1.8"/>' +
-                        '</svg></button>';
-                    var location = it.locationName || '';
-                    var online = it.online === true;
-                    var channels = it.channelCount || 0;
-                    var effVer = it.effectiveVersion || '';
-                    var repVer = it.reportedVersion || '';
-                    var verSrc = it.effectiveVersionSource || '';
-                    var verTip = repVer ? ('设备上报 X-GB-Ver: ' + repVer) : '设备未上报 X-GB-Ver';
-                    if (verSrc) { verTip += '（来源: ' + verSrc + '）'; }
-                    var verHtml = effVer
-                        ? '<span class="pill' + (effVer === '2022' ? ' brand' : '') + '" title="' + GB.esc(verTip) + '">GB ' + GB.esc(effVer) + '</span>'
-                        : '<span title="尚未记录协议版本">—</span>';
-
-                    html += '<tr data-id="' + GB.esc(id) + '">' +
-                        '<td class="nowrap">' + (i + 1) + '</td>' +
-                        '<td>' + nameHtml + '</td>' +
-                        '<td class="mono nowrap">' + GB.esc(id) + '</td>' +
-                        '<td class="nowrap">' + (location ? GB.esc(location) : '<span class="text-secondary">未设位置</span>') + '</td>' +
-                        '<td class="tags-cell">' + tagsHtml(it.tags || '') + '</td>' +
-                        '<td class="nowrap"><span class="pill ' + (online ? 'on' : 'off') + '">' + (online ? '在线' : '离线') + '</span></td>' +
-                        '<td class="nowrap">' + (channels > 0 ? channels : '—') + '</td>' +
-                        '<td class="nowrap">' + verHtml + '</td>' +
-                        '<td class="nowrap">' + GB.esc(it.lastKeepalive || '—') + '</td>' +
-                        '<td class="nowrap">' + GB.esc(it.onlineSince || '—') + '</td>' +
-                        '<td class="actions">' +
-                        '<button class="btn btn-plain" data-act="edit" data-id="' + GB.esc(id) + '">编辑</button>' +
-                        '</td></tr>';
-                });
-                $tb.html(html);
+                $('#devGrid').html(rows.map(devCardHtml).join(''));
             }
-
             var online = state.rows.filter(function (x) { return x.online === true; }).length;
-            $('#statTotal').text(state.rows.length);
-            $('#statOnline').text(online);
-            $('#statOffline').text(state.rows.length - online);
-            $('#statTime').text(new Date().toLocaleTimeString());
-            $('#listHint').text(rows.length ? ('共 ' + rows.length + ' 台') : '暂无设备');
+            $('#listHint').text('共 ' + rows.length + ' 台 · 在线 ' + online + ' · 离线 ' + (state.rows.length - online));
+        }
+
+        /* ---------------- 通道卡片 ---------------- */
+        function channelOnline(status) {
+            var s = String(status == null ? '' : status).trim().toLowerCase();
+            return s === 'on' || s === 'online' || s === '0' || s === 'true';
+        }
+
+        function chanCardHtml(c) {
+            var online = channelOnline(c.status);
+            var raw = String(c.status == null ? '' : c.status).trim();
+            var stText = !raw ? '未知' : (online ? '在线' : '离线');
+            var stCls = !raw ? '' : (online ? 'on' : 'off');
+
+            return '<div class="ch-card" data-cid="' + GB.esc(c.channelId) + '" data-did="' + GB.esc(c.deviceId) + '">' +
+                '<div class="ch-shot"><span class="cam">📷</span><span>暂无快照</span></div>' +
+                '<div class="ch-body">' +
+                    '<div class="ch-name">' + GB.esc(c.name || c.channelId || '未命名通道') + '</div>' +
+                    '<div class="kv"><span class="k">通道 ID</span><span class="v mono" title="' + GB.esc(c.channelId) + '">' + GB.esc(c.channelId) + '</span></div>' +
+                    '<div class="kv"><span class="k">所属设备</span><span class="v mono" title="' + GB.esc(c.deviceId) + '">' + GB.esc(c.deviceId) + '</span></div>' +
+                    '<div class="kv"><span class="k">厂商</span><span class="v">' + GB.esc(c.manufacturer || '未上报') + '</span></div>' +
+                    '<div class="kv"><span class="k">型号</span><span class="v">' + GB.esc(c.model || '未上报') + '</span></div>' +
+                    '<div class="kv"><span class="k">位置</span><span class="v">' + GB.esc(c.address || '未标注') + '</span></div>' +
+                    '<div class="kv"><span class="k">更新时间</span><span class="v" title="' + GB.esc(c.updatedAt) + '">' + GB.esc(c.updatedAt || '—') + '</span></div>' +
+                '</div>' +
+                '<div class="ch-foot">' +
+                    '<span class="pill ' + stCls + '">' + stText + '</span>' +
+                    '<div class="ch-acts">' +
+                        '<button type="button" class="icon-btn b" data-act="detail" title="设备详情">ⓘ</button>' +
+                        '<button type="button" class="icon-btn n" data-act="copy" title="复制通道编码">⧉</button>' +
+                    '</div>' +
+                '</div>' +
+                '</div>';
+        }
+
+        function renderChannels() {
+            var id = currentDeviceId();
+            var dev = findDevice(id);
+            var name = dev ? deviceName(dev) : id;
+            var list = state.channels.filter(function (c) {
+                return c.deviceId === id &&
+                    (matched(c.name) || matched(c.channelId) || matched(c.manufacturer) || matched(c.model));
+            });
+
+            $('#devGrid').hide();
+            $('#chGrid').show().html(list.length
+                ? list.map(chanCardHtml).join('')
+                : emptyHtml(dev && dev.channelCount > 0 ? '通道目录加载中或该设备暂无通道' : '该设备暂无通道'));
+
+            $('#btnBack').show();
+            $('#listTitle').html(GB.esc(name) + ' <span class="sub">通道列表</span>');
+            var online = list.filter(function (c) { return channelOnline(c.status); }).length;
+            $('#listHint').text('共 ' + list.length + ' 个通道 · 在线 ' + online);
             renderTree();
         }
 
+        function render() {
+            if (isViewingDevice()) { renderChannels(); } else { renderDevices(); }
+        }
+
+        /* ---------------- 加载 ---------------- */
         function load(silent) {
             if (state.loading) { return; }
             state.loading = true;
             $.getJSON('/admin/api/devices').done(function (rep) {
                 state.rows = (rep && rep.devices) || [];
+                var max = 1;
+                state.rows.forEach(function (r) { if ((r.channelCount || 0) > max) { max = r.channelCount; } });
+                state.maxChannels = max;
                 render();
             }).fail(function (xhr) {
                 if (!silent) { GB.toast(GB.Api.errText(xhr, '读取设备列表失败')); }
@@ -442,43 +642,146 @@
             });
         }
 
+        /** 通道（含虚拟设备）：名称兜底、厂商型号、通道卡片都用这份数据 */
+        function loadChannels(then) {
+            GB.Api.adminGet('/channels?includeVirtual=true').done(function (rep) {
+                var list = (rep && rep.channels) || [];
+                var names = {}, brief = {};
+                list.forEach(function (c) {
+                    if (!c.deviceId) { return; }
+                    if (!names[c.deviceId] && c.name) { names[c.deviceId] = c.name; }
+                    if (!brief[c.deviceId]) { brief[c.deviceId] = { manufacturer: c.manufacturer, model: c.model }; }
+                });
+                state.channels = list;
+                state.channelNames = names;
+                state.chanBrief = brief;
+                state.chanAt = Date.now();
+                render();
+                if (then) { then(); }
+            }).fail(function (xhr) {
+                if (!state.chanWarned) {
+                    state.chanWarned = true;
+                    GB.toast(GB.Api.errText(xhr, '读取通道目录失败'));
+                }
+            });
+        }
+
         function setupTimer() {
             if (state.timer) { clearInterval(state.timer); state.timer = null; }
             if ($('#autoRefresh').is(':checked')) {
                 state.timer = setInterval(function () {
-                    if (!document.hidden) { load(true); }
+                    if (document.hidden) { return; }
+                    load(true);
+                    state.tick++;
+                    if (isViewingDevice() && state.tick % 2 === 0) { loadChannels(); }
                 }, 3000);
             }
         }
 
-        /* 名称兜底：取每个设备第一个通道名（只取一次，刷新时同步） */
-        function loadChannelNames() {
-            GB.Api.adminGet('/channels').done(function (rep) {
-                var list = (rep && rep.channels) || [];
-                var map = {};
-                list.forEach(function (c) {
-                    if (!c.deviceId || !c.name) { return; }
-                    if (!map[c.deviceId]) { map[c.deviceId] = c.name; }
-                });
-                state.channelNames = map;
-                render();
-            });
-        }
+        /* ---------------- 目录树交互 ---------------- */
+        $('#locTree').on('click', '.tw[data-toggle]', function (e) {
+            e.stopPropagation();
+            var key = String($(this).data('toggle'));
+            if (state.collapsed[key]) { delete state.collapsed[key]; } else { state.collapsed[key] = true; }
+            renderTree();
+        });
 
-        /* ---------------- 位置树交互 ---------------- */
-        $('#locBody').on('click', '.loc-item', function () {
-            state.selected = String($(this).data('key'));
+        $('#locTree').on('click', '.tree-row', function () {
+            var key = String($(this).data('key'));
+            if (key.indexOf('dev:') === 0) {
+                if (!isViewingDevice()) { state.lastFolder = state.selected; }
+                state.selected = key;
+                var id = key.slice(4);
+                if (Date.now() - state.chanAt > 10000) { loadChannels(); } else { render(); }
+                return;
+            }
+            state.selected = key;
+            /* 选中目录时自动展开，方便继续向下点设备 */
+            delete state.collapsed[key];
+            state.keyword = '';
+            $('#kw').val('');
             render();
         });
 
+        $('#btnBack').on('click', function () {
+            state.selected = state.lastFolder || 'all';
+            render();
+        });
+
+        /* ---------------- 右侧卡片交互 ---------------- */
+        $('#devGrid').on('click', '.icon-btn', function (e) {
+            e.stopPropagation();
+            var act = $(this).data('act');
+            var id = $(this).closest('.dev-card').attr('data-id');
+            if (act === 'detail') { openDevice(id); return; }
+            if (act === 'channels') {
+                if (!isViewingDevice()) { state.lastFolder = state.selected; }
+                state.selected = 'dev:' + id;
+                if (Date.now() - state.chanAt > 10000) { loadChannels(); } else { render(); }
+                return;
+            }
+            if (act === 'edit') { openEdit(id); return; }
+            if (act === 'log') { GB.nav('/pages/device-log.html?deviceid=' + encodeURIComponent(id)); return; }
+            if (act === 'copy') {
+                copyText(id).then(function () { GB.toast('已复制编码：' + id); })
+                    .catch(function () { GB.toast('复制失败，请手动选择编码'); });
+            }
+        });
+
+        $('#devGrid').on('click', '.dev-card', function (e) {
+            if ($(e.target).closest('.icon-btn').length) { return; }
+            var id = $(this).attr('data-id');
+            if (!isViewingDevice()) { state.lastFolder = state.selected; }
+            state.selected = 'dev:' + id;
+            if (Date.now() - state.chanAt > 10000) { loadChannels(); } else { render(); }
+        });
+
+        $('#chGrid').on('click', '.icon-btn', function (e) {
+            e.stopPropagation();
+            var $card = $(this).closest('.ch-card');
+            var act = $(this).data('act');
+            if (act === 'copy') {
+                var cid = $card.attr('data-cid');
+                copyText(cid).then(function () { GB.toast('已复制通道编码：' + cid); })
+                    .catch(function () { GB.toast('复制失败，请手动选择编码'); });
+                return;
+            }
+            openDevice($card.attr('data-did'));
+        });
+
+        /* 点通道 → 设备详细页 */
+        $('#chGrid').on('click', '.ch-card', function (e) {
+            if ($(e.target).closest('.icon-btn').length) { return; }
+            openDevice($(this).attr('data-did'));
+        });
+
+        /* ---------------- 搜索 ---------------- */
+        function onSearch() {
+            state.keyword = $.trim($('#kw').val()).toLowerCase();
+            render();
+        }
+        $('#kw').on('input', onSearch);
+        $('#kw').on('keydown', function (e) {
+            if (e.keyCode !== 13) { return; }
+            var val = $.trim($(this).val());
+            if (!val) { return; }
+            var hit = null;
+            state.rows.forEach(function (r) {
+                if (r.deviceId === val) { hit = r; }
+            });
+            if (hit) { openDevice(hit.deviceId); return; }
+            onSearch();
+        });
+
+        /* ---------------- 分类目录增删改 ---------------- */
         var locMode = 'add-root';   // add-root | add-child | rename
         var locEditId = 0;
 
-        function openLocDialog(mode, id, defaultParent) {
+        function openLocDialog(mode, id) {
             locMode = mode;
             locEditId = id || 0;
             var cur = locById(id);
-            var title = mode === 'rename' ? '重命名位置' : (mode === 'add-child' ? '新增子位置' : '新增位置');
+            var title = mode === 'rename' ? '重命名目录' : (mode === 'add-child' ? '新增子目录' : '新增目录');
             $('#locDialogTitle').text(title);
             $('#locName').val(cur ? cur.name : '');
             $('#locDialogTip').text(mode === 'add-child'
@@ -492,32 +795,32 @@
 
         $('#btnLocAdd').on('click', function () { openLocDialog('add-root', 0); });
         $('#btnLocAddChild').on('click', function () {
-            var id = parseInt(state.selected, 10);
+            var id = parseInt(state.selected.slice(4), 10);
             if (!id) { return; }
             openLocDialog('add-child', id);
         });
         $('#btnLocRename').on('click', function () {
-            var id = parseInt(state.selected, 10);
+            var id = parseInt(state.selected.slice(4), 10);
             if (!id) { return; }
             openLocDialog('rename', id);
         });
         $('#btnLocDelete').on('click', function () {
-            var id = parseInt(state.selected, 10);
+            var id = parseInt(state.selected.slice(4), 10);
             var cur = locById(id);
             if (!id || !cur) { return; }
-            if (!window.confirm('确定删除位置「' + cur.name + '」及其下级位置？\n该位置下的设备会移到「未设位置」。')) { return; }
+            if (!window.confirm('确定删除目录「' + cur.name + '」及其下级目录？\n该目录下的设备会移到「未分类」。')) { return; }
             $.ajax({ url: '/admin/api/locations/' + id, type: 'DELETE', dataType: 'json' })
                 .done(function (rep) {
                     GB.toast((rep && rep.message) || '已删除');
-                    if (String(state.selected) === String(id)) { state.selected = 'all'; }
+                    state.selected = 'all';
                     loadLocations(function () { load(true); });
                 })
-                .fail(function (xhr) { GB.toast(GB.Api.errText(xhr, '删除位置失败')); });
+                .fail(function (xhr) { GB.toast(GB.Api.errText(xhr, '删除目录失败')); });
         });
         $('#locCancel').on('click', closeLocDialog);
         $('#locSave').on('click', function () {
             var name = $.trim($('#locName').val());
-            if (!name) { GB.toast('请填写位置名称'); return; }
+            if (!name) { GB.toast('请填写目录名称'); return; }
             var body = { id: locMode === 'rename' ? locEditId : 0, name: name, parentId: null };
             if (locMode === 'add-child') { body.parentId = locEditId; }
             if (locMode === 'rename') {
@@ -528,17 +831,17 @@
                 .done(function (rep) {
                     if (rep && rep.success === false) { GB.toast(rep.message || '保存失败'); return; }
                     closeLocDialog();
-                    if (locMode === 'add-child') { state.selected = String(locEditId); }
-                    else if (rep && rep.id) { state.selected = String(rep.id); }
+                    if (locMode === 'add-child') { state.selected = 'loc:' + locEditId; }
+                    else if (rep && rep.id) { state.selected = 'loc:' + rep.id; }
                     loadLocations(function () { load(true); });
                 })
-                .fail(function (xhr) { GB.toast(GB.Api.errText(xhr, '保存位置失败')); });
+                .fail(function (xhr) { GB.toast(GB.Api.errText(xhr, '保存目录失败')); });
         });
         $('#locName').on('keydown', function (e) { if (e.keyCode === 13) { $('#locSave').click(); } });
 
         /* ---------------- 设备编辑 ---------------- */
         function fillLocationSelect(selectedId) {
-            var html = '<option value="">未设位置</option>';
+            var html = '<option value="">未分类</option>';
             function walk(parentId, depth) {
                 childrenOf(parentId).forEach(function (l) {
                     var pad = '';
@@ -552,13 +855,13 @@
         }
 
         function openEdit(id) {
-            var row = null;
-            state.rows.forEach(function (r) { if (r.deviceId === id) { row = r; } });
+            var row = findDevice(id);
             if (!row) { return; }
             $('#eDeviceId').val(id);
             $('#eAlias').val(row.alias || '');
             fillLocationSelect(row.locationId);
             $('#eTags').val(row.tags || '');
+            $('#eForm').val(row.deviceForm === 'virtual' ? 'virtual' : 'normal');
             $('#devMask').addClass('show');
             setTimeout(function () { $('#eAlias').focus(); }, 50);
         }
@@ -572,7 +875,8 @@
             var body = {
                 alias: $.trim($('#eAlias').val()),
                 locationId: locVal ? parseInt(locVal, 10) : null,
-                tags: $.trim($('#eTags').val())
+                tags: $.trim($('#eTags').val()),
+                deviceForm: $('#eForm').val()
             };
             var $btn = $(this).prop('disabled', true).text('保存中…');
             GB.Api.adminPost('/devices/' + encodeURIComponent(id) + '/profile', body)
@@ -586,8 +890,7 @@
                 .always(function () { $btn.prop('disabled', false).text('保存'); });
         });
 
-        /* ---------------- 事件 ---------------- */
-        /* 复制文本：https/localhost 用 Clipboard API；http 公网地址回退到 execCommand */
+        /* ---------------- 其它事件 ---------------- */
         function copyText(text) {
             if (navigator.clipboard && window.isSecureContext) {
                 return navigator.clipboard.writeText(text);
@@ -607,38 +910,9 @@
             });
         }
 
-        /* 点名称 = 进详情；点名称旁的复制图标 = 只复制名称，不跳转 */
-        $('#tbody').on('click', '.copy-name', function (e) {
-            e.preventDefault();
-            e.stopPropagation();
-            var id = $(this).attr('data-id');
-            var row = null;
-            state.rows.forEach(function (r) { if (r.deviceId === id) { row = r; } });
-            var text = (row && row.alias) || state.channelNames[id] || id || '';
-            if (!text) { return; }
-            copyText(text).then(function () {
-                GB.toast('已复制：' + text);
-            }).catch(function () {
-                GB.toast('复制失败，请手动选择名称');
-            });
-        });
-        $('#tbody').on('click', 'a.device-link', function (e) {
-            e.preventDefault();
-            e.stopPropagation();
-            /* 拖选名称文字时不跳转，方便复制 */
-            var sel = window.getSelection ? String(window.getSelection()) : '';
-            if (sel && sel.length > 0) { return; }
-            openDevice($(this).data('id'));
-        });
-        $('#tbody').on('click', 'button[data-act="edit"]', function (e) {
-            e.stopPropagation();
-            openEdit($(this).data('id'));
-        });
-
-        $('#btnRefresh').on('click', function () { load(false); });
+        $('#btnRefresh').on('click', function () { load(false); loadChannels(); });
         $('#autoRefresh').on('change', setupTimer);
 
-        /* 模拟器设备打「虚拟设备」标签（幂等，可手动再点） */
         function tagVirtual(silent) {
             GB.Api.adminPost('/devices/tag-virtual', {}).done(function (rep) {
                 if (!silent && rep && rep.message) { GB.toast(rep.message); }
@@ -649,20 +923,11 @@
         }
         $('#btnTagVirtual').on('click', function () { tagVirtual(false); });
 
-        function jump() {
-            var id = $.trim($('#jumpId').val());
-            if (!id) { GB.toast('请输入设备编码'); $('#jumpId').focus(); return; }
-            openDevice(id);
-        }
-        $('#btnJump').on('click', jump);
-        $('#jumpId').on('keydown', function (e) { if (e.keyCode === 13) { jump(); } });
-
         /* 操作日志已合并进「设备日志」页的第二个 Tab：这里直接跳到该 Tab */
         $('#btnOpLog').on('click', function () { GB.nav('/pages/device-log.html?tab=op'); });
 
         loadLocations(function () { load(true); });
-        loadChannelNames();
-        tagVirtual(true);
+        loadChannels();
         setupTimer();
     });
 </script>

@@ -1,0 +1,616 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8" />
+    <title>设备级联</title>
+    <link rel="stylesheet" href="../assets/css/admin.css" />
+    <style>
+        .cascade-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+        .cascade-desc { margin: 0; color: var(--text-secondary); font-size: 13px; line-height: 1.7; }
+        .sub { color: var(--text-secondary); font-size: 12px; }
+        table.data td { vertical-align: middle; }
+        .up-name { font-weight: 600; }
+        .sub-pills { display: flex; flex-wrap: wrap; gap: 4px; }
+        .sub-pill {
+            font-size: 11px;
+            line-height: 18px;
+            padding: 0 6px;
+            border-radius: 4px;
+            background: #f8fafc;
+            border: 1px solid var(--border);
+            color: var(--text-faint);
+            white-space: nowrap;
+        }
+        .row-ops { display: flex; gap: 6px; flex-wrap: wrap; }
+        .row-ops .btn { height: 26px; padding: 0 8px; font-size: 12px; }
+        .switch { position: relative; display: inline-block; width: 38px; height: 20px; }
+        .switch input { display: none; }
+        .switch i {
+            position: absolute; inset: 0;
+            background: #cbd5e1; border-radius: 999px;
+            transition: background .2s; cursor: pointer;
+        }
+        .switch i::after {
+            content: '';
+            position: absolute; width: 16px; height: 16px; left: 2px; top: 2px;
+            background: #fff; border-radius: 50%;
+            box-shadow: 0 1px 3px rgba(15, 23, 42, .25);
+            transition: transform .2s;
+        }
+        .switch input:checked + i { background: var(--primary, #2563eb); }
+        .switch input:checked + i::after { transform: translateX(18px); }
+
+        .wizard-card { max-width: 720px; }
+        .stepper { display: flex; gap: 4px; padding: 14px 24px 0; }
+        .stepper .step { flex: 1; text-align: center; font-size: 12px; color: var(--text-faint); }
+        .stepper .dot {
+            width: 24px; height: 24px; line-height: 24px;
+            margin: 0 auto 6px;
+            border-radius: 50%;
+            background: #f1f5f9;
+            border: 1px solid var(--border);
+            color: var(--text-secondary);
+            font-size: 12px;
+        }
+        .stepper .step.active { color: var(--primary, #2563eb); font-weight: 600; }
+        .stepper .step.active .dot { background: var(--primary, #2563eb); border-color: var(--primary, #2563eb); color: #fff; }
+        .stepper .step.done .dot { background: #eff6ff; border-color: #bfdbfe; color: #1e40af; }
+        .wizard-body { min-height: 320px; }
+        .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 16px; }
+        .form-grid .span-2 { grid-column: span 2; }
+        .channel-box {
+            max-height: 210px;
+            overflow: auto;
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 6px 12px;
+            background: #fff;
+        }
+        .channel-box label {
+            display: flex; align-items: center; gap: 8px;
+            padding: 5px 0; font-size: 13px; cursor: pointer;
+        }
+        .channel-box label span.sid { color: var(--text-faint); font-family: Consolas, Menlo, monospace; font-size: 12px; }
+        .summary-grid {
+            display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 10px 20px;
+            padding: 14px 16px;
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            background: #f8fafc;
+        }
+        .summary-grid .k { color: var(--text-secondary); font-size: 12px; }
+        .summary-grid .v { font-size: 13px; word-break: break-all; }
+        .wizard-note {
+            margin: 14px 0 0;
+            padding: 10px 12px;
+            border-radius: 8px;
+            background: #fffbeb;
+            border: 1px solid #fde68a;
+            color: #92400e;
+            font-size: 12px;
+            line-height: 1.7;
+        }
+        .step-actions { display: flex; gap: 8px; justify-content: flex-end; }
+        .page-note { margin-top: 12px; }
+        @media (max-width: 760px) {
+            .form-grid { grid-template-columns: 1fr; }
+            .form-grid .span-2 { grid-column: span 1; }
+        }
+    </style>
+</head>
+<body>
+
+<div class="card">
+    <div class="card-head cascade-head">
+        <div>
+            <div class="card-title">设备级联</div>
+            <p class="cascade-desc">
+                把本平台作为下级平台注册到上级平台（SIP REGISTER）。注册成功后由上级平台下发目录/订阅请求，
+                本页负责绑定关系、共享通道与注册状态。
+            </p>
+        </div>
+        <div class="row-ops">
+            <button class="btn btn-plain" id="btnRefresh">刷新</button>
+            <button class="btn btn-primary" id="btnAdd">+ 新增上级平台</button>
+        </div>
+    </div>
+    <div class="table-wrap">
+        <table class="data">
+            <thead>
+            <tr>
+                <th class="nowrap">上级平台</th>
+                <th class="nowrap">上级地址</th>
+                <th class="nowrap">本平台身份</th>
+                <th class="nowrap">共享通道</th>
+                <th class="nowrap">运行状态</th>
+                <th class="nowrap">启用</th>
+                <th class="nowrap">上级订阅</th>
+                <th class="nowrap">注册/心跳（秒）</th>
+                <th class="nowrap">操作</th>
+            </tr>
+            </thead>
+            <tbody id="tbody">
+            <tr><td colspan="9" class="empty">加载中…</td></tr>
+            </tbody>
+        </table>
+    </div>
+    <div class="card-body page-note">
+        <p class="text-secondary" style="font-size:12px;margin:0;line-height:1.8;">
+            说明：当前版本实现 SIP 注册绑定、共享通道配置与注册状态回显。
+            上级平台订阅「目录 / PTZ / 告警 / 位置」后，还需按 GB/T 28181 完成目录推送与点播转发，
+            该部分未在本页实现，因此订阅一列统一显示「未订阅」。
+        </p>
+    </div>
+</div>
+
+<!-- ====================== 新增 / 编辑上级平台 ====================== -->
+<div class="modal-mask" id="wizardMask">
+    <div class="modal-card wizard-card">
+        <div class="modal-head" id="wizardTitle">新增上级平台</div>
+        <div class="stepper" id="stepper">
+            <div class="step" data-step="1"><div class="dot">1</div>上级平台</div>
+            <div class="step" data-step="2"><div class="dot">2</div>本平台身份</div>
+            <div class="step" data-step="3"><div class="dot">3</div>注册与协议</div>
+            <div class="step" data-step="4"><div class="dot">4</div>目录与发布</div>
+            <div class="step" data-step="5"><div class="dot">5</div>完成确认</div>
+        </div>
+        <div class="modal-body wizard-body">
+
+            <!-- 第一步：上级平台 -->
+            <div class="step-pane" data-pane="1">
+                <div class="form-grid">
+                    <div class="field span-2">
+                        <label>平台名称 <span style="color:#dc2626;">*</span></label>
+                        <input type="text" id="fName" placeholder="例如：市局视频专网平台" />
+                    </div>
+                    <div class="field">
+                        <label>上级平台 ID <span style="color:#dc2626;">*</span></label>
+                        <input type="text" id="fUpperId" maxlength="20" placeholder="20 位 SIP 编码" />
+                        <div class="hint">上级平台自身的 SIP 编码</div>
+                    </div>
+                    <div class="field">
+                        <label>上级域 <span style="color:#dc2626;">*</span></label>
+                        <input type="text" id="fUpperDomain" maxlength="20" placeholder="例如：37010000" />
+                        <div class="hint">本平台 REGISTER 的 SIP 域（To 头域名）</div>
+                    </div>
+                    <div class="field">
+                        <label>上级地址 <span style="color:#dc2626;">*</span></label>
+                        <input type="text" id="fUpperAddr" placeholder="IP 或域名" />
+                    </div>
+                    <div class="field">
+                        <label>上级端口 <span style="color:#dc2626;">*</span></label>
+                        <input type="number" id="fUpperPort" value="5060" min="1" max="65535" />
+                    </div>
+                    <div class="field">
+                        <label>传输协议</label>
+                        <select id="fTransport">
+                            <option value="UDP">UDP</option>
+                            <option value="TCP">TCP</option>
+                        </select>
+                    </div>
+                    <div class="field">
+                        <label>认证用户名</label>
+                        <input type="text" id="fAuthUser" placeholder="留空则使用本平台 ID" />
+                        <div class="hint">上级平台开启鉴权时填写</div>
+                    </div>
+                    <div class="field">
+                        <label>认证密码</label>
+                        <input type="password" id="fAuthPassword" autocomplete="new-password" placeholder="留空则不携带鉴权" />
+                        <div class="hint" id="pwdHint" style="display:none;">已保存密码，留空表示不修改</div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 第二步：本平台身份 -->
+            <div class="step-pane" data-pane="2" style="display:none;">
+                <div class="form-grid">
+                    <div class="field span-2">
+                        <label>本平台 ID <span style="color:#dc2626;">*</span></label>
+                        <input type="text" id="fLocalId" maxlength="20" placeholder="20 位 SIP 编码" />
+                        <div class="hint">默认取「平台配置」里的 LocalID，可按上级平台要求覆盖（用于 REGISTER 的 From / To / Contact）</div>
+                    </div>
+                    <div class="field">
+                        <label>本平台 SIP 地址 <span style="color:#dc2626;">*</span></label>
+                        <input type="text" id="fLocalIp" placeholder="本机对外 IP" />
+                        <div class="hint">上级平台回访本平台的地址，需可达</div>
+                    </div>
+                    <div class="field">
+                        <label>本平台 SIP 端口 <span style="color:#dc2626;">*</span></label>
+                        <input type="number" id="fLocalPort" min="1" max="65535" />
+                        <div class="hint">与「平台配置」的 LocalPort 一致</div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 第三步：注册与协议 -->
+            <div class="step-pane" data-pane="3" style="display:none;">
+                <div class="form-grid">
+                    <div class="field">
+                        <label>注册有效期（秒）</label>
+                        <input type="number" id="fExpiry" value="3600" min="60" max="7200" />
+                        <div class="hint">REGISTER 的 Expires，提前 5 秒续注册；范围 60-7200</div>
+                    </div>
+                    <div class="field">
+                        <label>心跳周期（秒）</label>
+                        <input type="number" id="fHeartbeat" value="60" min="5" max="3600" />
+                        <div class="hint">记录上级平台要求的心跳间隔，供对接核对</div>
+                    </div>
+                    <div class="field span-2">
+                        <label class="field-inline" style="font-size:13px;">
+                            <input type="checkbox" id="fEnabled" checked />
+                            保存后立即启用并向该上级平台发起注册
+                        </label>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 第四步：目录与发布 -->
+            <div class="step-pane" data-pane="4" style="display:none;">
+                <div class="field">
+                    <label>共享通道范围</label>
+                    <label class="field-inline"><input type="radio" name="shareMode" value="all" checked /> 共享全部普通设备通道</label>
+                    <label class="field-inline" style="margin-top:8px;"><input type="radio" name="shareMode" value="part" /> 仅共享指定通道</label>
+                </div>
+                <div class="field" id="channelWrap" style="display:none;">
+                    <label>选择通道（<span id="chSelCount">0</span> / <span id="chTotal">0</span>）</label>
+                    <div class="channel-box" id="channelBox"></div>
+                </div>
+                <p class="wizard-note">
+                    共享通道决定向上级平台发布的目录范围。目录订阅、PTZ / 告警 / 位置订阅与点播转发属于上级平台对接阶段，
+                    当前版本仅保存配置与 SIP 注册绑定，不会主动推送目录。
+                </p>
+            </div>
+
+            <!-- 第五步：完成确认 -->
+            <div class="step-pane" data-pane="5" style="display:none;">
+                <div class="summary-grid" id="summaryBox"></div>
+                <p class="wizard-note" id="summaryNote">
+                    保存后会立即按配置发起 REGISTER，注册结果回显在列表的「运行状态」列。
+                    若状态长期显示「等待注册」，请检查网络连通性、上级域 / 平台 ID 与鉴权信息。
+                </p>
+            </div>
+
+        </div>
+        <div class="modal-foot">
+            <div class="step-actions">
+                <button class="btn btn-plain" id="btnCancel">取消</button>
+                <button class="btn btn-plain" id="btnPrev">上一步</button>
+                <button class="btn btn-primary" id="btnNext">下一步</button>
+                <button class="btn btn-primary" id="btnSave" style="display:none;">保存并注册</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script src="../assets/common/js/jquery-1.12.4.js"></script>
+<script src="../assets/js/api.js"></script>
+<script src="../assets/js/page.js"></script>
+<script>
+    $(function () {
+        var state = {
+            rows: [],
+            local: { localId: '', localIp: '', localPort: 0, msgProtocol: 'UDP' },
+            channels: [],
+            editingId: 0,
+            step: 1,
+            shareAll: true,
+            selected: [],
+            hasPassword: false
+        };
+
+        var STEP_TITLES = ['上级平台', '本平台身份', '注册与协议', '目录与发布', '完成确认'];
+
+        /* ---------------- 列表 ---------------- */
+        function loadLocal() {
+            GB.Api.adminGet('/cascade/local').done(function (r) {
+                state.local = {
+                    localId: r.localId || '',
+                    localIp: r.localIp || '',
+                    localPort: r.localPort || 0,
+                    msgProtocol: r.msgProtocol || 'UDP'
+                };
+                loadChannels();
+            }).fail(function () {
+                loadChannels();
+            });
+        }
+
+        function loadChannels() {
+            GB.Api.adminGet('/channels').done(function (r) {
+                state.channels = (r.channels || []).map(function (c) {
+                    return { id: c.channelId || c.deviceId || '', name: c.name || '' };
+                }).filter(function (c) { return !!c.id; });
+            });
+        }
+
+        function loadList(silent) {
+            GB.Api.adminGet('/cascade/platforms').done(function (r) {
+                state.rows = r.platforms || [];
+                render();
+            }).fail(function (xhr) {
+                if (!silent) { GB.toast(GB.Api.errText(xhr)); }
+                $('#tbody').html('<tr><td colspan="9" class="empty">加载失败</td></tr>');
+            });
+        }
+
+        function stateClass(text) {
+            if (text === '已注册') { return 'on'; }
+            if (text === '注册失败') { return 'off'; }
+            return 'brand';
+        }
+
+        function render() {
+            if (!state.rows.length) {
+                $('#tbody').html('<tr><td colspan="9" class="empty">还没有上级平台，点击右上角「新增上级平台」开始绑定</td></tr>');
+                return;
+            }
+
+            var html = state.rows.map(function (row) {
+                var shared = row.shareAll
+                    ? '全部通道'
+                    : (row.sharedChannels || []).length + '个通道';
+                var sharedTitle = (row.sharedChannels || []).join(', ');
+                var stateText = row.state || (row.enabled ? '等待注册' : '已停用');
+                var errTitle = row.lastError ? ' title="' + GB.esc(row.lastError) + '"' : '';
+                var lastReg = row.lastRegisterAt ? '上次注册 ' + row.lastRegisterAt : '尚未注册成功';
+                var transport = (row.transport || 'UDP');
+                return '<tr data-id="' + row.id + '">'
+                    + '<td><div class="up-name">' + GB.esc(row.name) + '</div>'
+                    + '<div class="sub mono">' + GB.esc(row.upperId) + '</div>'
+                    + '<div class="sub">' + GB.esc(row.upperDomain) + '</div></td>'
+                    + '<td class="nowrap"><span class="mono">' + GB.esc(row.upperAddr) + ':' + row.upperPort + '</span>'
+                    + '<div class="sub">' + GB.esc(transport) + '</div></td>'
+                    + '<td><div class="mono">' + GB.esc(row.localId || state.local.localId) + '</div>'
+                    + '<div class="sub">' + GB.esc((row.localIp || state.local.localIp) + ':' + (row.localPort || state.local.localPort)) + '</div></td>'
+                    + '<td class="nowrap" title="' + GB.esc(sharedTitle) + '">' + GB.esc(shared) + '</td>'
+                    + '<td class="nowrap"><span class="pill ' + stateClass(stateText) + '"' + errTitle + '>' + GB.esc(stateText) + '</span>'
+                    + '<div class="sub">' + GB.esc(lastReg) + '</div></td>'
+                    + '<td><label class="switch"><input type="checkbox" class="toggle"' + (row.enabled ? ' checked' : '')
+                    + ' /><i></i></label></td>'
+                    + '<td><div class="sub-pills">'
+                    + '<span class="sub-pill">目录</span><span class="sub-pill">PTZ</span>'
+                    + '<span class="sub-pill">告警</span><span class="sub-pill">位置</span>'
+                    + '</div><div class="sub">未订阅</div></td>'
+                    + '<td class="nowrap mono">' + row.registerExpiry + '/' + row.heartbeatInterval + '</td>'
+                    + '<td><div class="row-ops">'
+                    + '<button class="btn btn-plain act-edit">编辑</button>'
+                    + '<button class="btn btn-plain act-restart">重试</button>'
+                    + '<button class="btn btn-plain act-del" style="color:#dc2626;">删除</button>'
+                    + '</div></td>'
+                    + '</tr>';
+            }).join('');
+
+            $('#tbody').html(html);
+        }
+
+        function rowById(id) {
+            for (var i = 0; i < state.rows.length; i++) {
+                if (String(state.rows[i].id) === String(id)) { return state.rows[i]; }
+            }
+            return null;
+        }
+
+        /* ---------------- 列表操作 ---------------- */
+        $('#tbody').on('click', '.act-edit', function () {
+            var row = rowById($(this).closest('tr').attr('data-id'));
+            if (row) { openWizard(row); }
+        });
+
+        $('#tbody').on('click', '.act-restart', function () {
+            var id = $(this).closest('tr').attr('data-id');
+            GB.Api.adminPost('/cascade/platforms/' + id + '/restart', {}).done(function (r) {
+                GB.toast(r.message || '已重新发起注册');
+                setTimeout(function () { loadList(true); }, 1200);
+            }).fail(function (xhr) { GB.toast(GB.Api.errText(xhr)); });
+        });
+
+        $('#tbody').on('click', '.act-del', function () {
+            var row = rowById($(this).closest('tr').attr('data-id'));
+            if (!row) { return; }
+            if (!confirm('确定删除上级平台「' + row.name + '」？删除后会停止向该平台注册。')) { return; }
+            GB.Api.adminDelete('/cascade/platforms/' + row.id).done(function (r) {
+                GB.toast(r.message || '已删除');
+                loadList(true);
+            }).fail(function (xhr) { GB.toast(GB.Api.errText(xhr)); });
+        });
+
+        $('#tbody').on('change', '.toggle', function () {
+            var id = $(this).closest('tr').attr('data-id');
+            var on = $(this).prop('checked');
+            GB.Api.adminPost('/cascade/platforms/' + id + '/enabled?enabled=' + (on ? 'true' : 'false'), {})
+                .done(function (r) {
+                    GB.toast(r.message || '已更新');
+                    setTimeout(function () { loadList(true); }, 800);
+                })
+                .fail(function (xhr) {
+                    GB.toast(GB.Api.errText(xhr));
+                    loadList(true);
+                });
+        });
+
+        $('#btnRefresh').on('click', function () { loadList(false); });
+
+        /* ---------------- 向导 ---------------- */
+        function openWizard(row) {
+            state.step = 1;
+            state.editingId = row ? row.id : 0;
+            state.hasPassword = row ? !!row.hasPassword : false;
+
+            $('#wizardTitle').text(row ? '编辑上级平台' : '新增上级平台');
+            $('#fName').val(row ? row.name : '');
+            $('#fUpperId').val(row ? row.upperId : '');
+            $('#fUpperDomain').val(row ? row.upperDomain : '');
+            $('#fUpperAddr').val(row ? row.upperAddr : '');
+            $('#fUpperPort').val(row ? row.upperPort : 5060);
+            $('#fTransport').val(row ? (row.transport || 'UDP') : 'UDP');
+            $('#fAuthUser').val(row ? (row.authUser || '') : '');
+            $('#fAuthPassword').val('');
+            $('#fAuthPassword').attr('placeholder', state.hasPassword ? '留空表示不修改' : '留空则不携带鉴权');
+            $('#pwdHint').toggle(state.hasPassword);
+
+            $('#fLocalId').val(row && row.localId ? row.localId : state.local.localId);
+            $('#fLocalIp').val(row && row.localIp ? row.localIp : state.local.localIp);
+            $('#fLocalPort').val(row && row.localPort ? row.localPort : state.local.localPort);
+
+            $('#fExpiry').val(row ? row.registerExpiry : 3600);
+            $('#fHeartbeat').val(row ? row.heartbeatInterval : 60);
+            $('#fEnabled').prop('checked', row ? !!row.enabled : true);
+
+            state.shareAll = row ? !!row.shareAll : true;
+            state.selected = row ? (row.sharedChannels || []).slice() : [];
+            $('input[name=shareMode][value=' + (state.shareAll ? 'all' : 'part') + ']').prop('checked', true);
+            renderChannels();
+
+            showStep(1);
+            $('#wizardMask').addClass('show');
+        }
+
+        function renderChannels() {
+            $('#chTotal').text(state.channels.length);
+            $('#chSelCount').text(state.selected.length);
+            $('#channelWrap').toggle(!state.shareAll);
+
+            var html = state.channels.map(function (c) {
+                var checked = state.selected.indexOf(c.id) >= 0 ? ' checked' : '';
+                return '<label><input type="checkbox" class="chk" value="' + GB.esc(c.id) + '"' + checked + ' />'
+                    + '<span>' + GB.esc(c.name || c.id) + '</span>'
+                    + '<span class="sid">' + GB.esc(c.id) + '</span></label>';
+            }).join('');
+            $('#channelBox').html(html || '<div class="empty" style="padding:16px;">当前没有普通设备通道</div>');
+        }
+
+        $('#channelBox').on('change', '.chk', function () {
+            var id = $(this).val();
+            var index = state.selected.indexOf(id);
+            if ($(this).prop('checked')) {
+                if (index < 0) { state.selected.push(id); }
+            } else if (index >= 0) {
+                state.selected.splice(index, 1);
+            }
+            $('#chSelCount').text(state.selected.length);
+        });
+
+        $('input[name=shareMode]').on('change', function () {
+            state.shareAll = $(this).val() === 'all';
+            $('#channelWrap').toggle(!state.shareAll);
+        });
+
+        function showStep(step) {
+            state.step = step;
+            $('.step-pane').hide();
+            $('.step-pane[data-pane=' + step + ']').show();
+            $('#stepper .step').each(function () {
+                var n = parseInt($(this).attr('data-step'), 10);
+                $(this).toggleClass('active', n === step).toggleClass('done', n < step);
+            });
+            $('#btnPrev').toggle(step > 1);
+            $('#btnNext').toggle(step < 5);
+            $('#btnSave').toggle(step === 5);
+            if (step === 5) { renderSummary(); }
+        }
+
+        function validate(step) {
+            if (step === 1) {
+                if (!$.trim($('#fName').val())) { GB.toast('请填写平台名称'); return false; }
+                if (!/^\d{20}$/.test($.trim($('#fUpperId').val()))) { GB.toast('上级平台 ID 应为 20 位数字'); return false; }
+                if (!$.trim($('#fUpperDomain').val())) { GB.toast('请填写上级域'); return false; }
+                if (!$.trim($('#fUpperAddr').val())) { GB.toast('请填写上级地址'); return false; }
+                var port = parseInt($('#fUpperPort').val(), 10);
+                if (!(port > 0 && port <= 65535)) { GB.toast('上级端口不正确'); return false; }
+            }
+            if (step === 2) {
+                if (!/^\d{20}$/.test($.trim($('#fLocalId').val()))) { GB.toast('本平台 ID 应为 20 位数字'); return false; }
+                if (!$.trim($('#fLocalIp').val())) { GB.toast('请填写本平台 SIP 地址'); return false; }
+                var lp = parseInt($('#fLocalPort').val(), 10);
+                if (!(lp > 0 && lp <= 65535)) { GB.toast('本平台 SIP 端口不正确'); return false; }
+            }
+            if (step === 3) {
+                var expiry = parseInt($('#fExpiry').val(), 10);
+                if (!(expiry >= 60 && expiry <= 7200)) { GB.toast('注册有效期应在 60-7200 秒之间'); return false; }
+                var hb = parseInt($('#fHeartbeat').val(), 10);
+                if (!(hb > 0 && hb <= 3600)) { GB.toast('心跳周期不正确'); return false; }
+            }
+            if (step === 4 && !state.shareAll && !state.selected.length) {
+                GB.toast('请至少选择一个共享通道');
+                return false;
+            }
+            return true;
+        }
+
+        function renderSummary() {
+            var shared = state.shareAll ? '全部普通设备通道' : (state.selected.length + ' 个通道：' + state.selected.join('、'));
+            var items = [
+                ['平台名称', $.trim($('#fName').val())],
+                ['上级平台 ID', $.trim($('#fUpperId').val())],
+                ['上级域 / 地址', $.trim($('#fUpperDomain').val()) + ' · ' + $.trim($('#fUpperAddr').val()) + ':' + $.trim($('#fUpperPort').val())],
+                ['传输协议', $('#fTransport').val()],
+                ['本平台 ID', $.trim($('#fLocalId').val())],
+                ['本平台地址', $.trim($('#fLocalIp').val()) + ':' + $.trim($('#fLocalPort').val())],
+                ['注册 / 心跳', $('#fExpiry').val() + ' / ' + $('#fHeartbeat').val() + ' 秒'],
+                ['共享通道', shared]
+            ];
+            $('#summaryBox').html(items.map(function (it) {
+                return '<div><div class="k">' + GB.esc(it[0]) + '</div><div class="v">' + GB.esc(it[1]) + '</div></div>';
+            }).join(''));
+        }
+
+        $('#btnAdd').on('click', function () { openWizard(null); });
+        $('#btnCancel').on('click', function () { $('#wizardMask').removeClass('show'); });
+        $('#btnPrev').on('click', function () { if (state.step > 1) { showStep(state.step - 1); } });
+        $('#btnNext').on('click', function () {
+            if (!validate(state.step)) { return; }
+            showStep(state.step + 1);
+        });
+
+        $('#btnSave').on('click', function () {
+            for (var s = 1; s <= 4; s++) {
+                if (!validate(s)) { showStep(s); return; }
+            }
+
+            var payload = {
+                id: state.editingId || null,
+                name: $.trim($('#fName').val()),
+                upperId: $.trim($('#fUpperId').val()),
+                upperDomain: $.trim($('#fUpperDomain').val()),
+                upperAddr: $.trim($('#fUpperAddr').val()),
+                upperPort: parseInt($('#fUpperPort').val(), 10),
+                transport: $('#fTransport').val(),
+                authUser: $.trim($('#fAuthUser').val()),
+                authPassword: $('#fAuthPassword').val(),
+                localId: $.trim($('#fLocalId').val()),
+                localIp: $.trim($('#fLocalIp').val()),
+                localPort: parseInt($('#fLocalPort').val(), 10),
+                sharedChannels: state.shareAll ? '' : state.selected.join(','),
+                enabled: $('#fEnabled').prop('checked'),
+                registerExpiry: parseInt($('#fExpiry').val(), 10),
+                heartbeatInterval: parseInt($('#fHeartbeat').val(), 10)
+            };
+
+            var $btn = $(this).prop('disabled', true).text('保存中…');
+            GB.Api.adminPost('/cascade/platforms', payload).done(function (r) {
+                GB.toast(r.message || '已保存');
+                $('#wizardMask').removeClass('show');
+                loadList(true);
+            }).fail(function (xhr) {
+                GB.toast(GB.Api.errText(xhr));
+            }).always(function () {
+                $btn.prop('disabled', false).text('保存并注册');
+            });
+        });
+
+        $('#wizardMask').on('click', function (e) {
+            if (e.target === this) { $(this).removeClass('show'); }
+        });
+
+        /* ---------------- 启动 ---------------- */
+        loadLocal();
+        loadList(true);
+        // 注册是异步的，列表定时刷新状态；弹窗打开时不打断
+        setInterval(function () {
+            if (!$('#wizardMask').hasClass('show')) { loadList(true); }
+        }, 15000);
+    });
+</script>
+</body>
+</html>

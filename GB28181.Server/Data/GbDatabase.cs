@@ -17,7 +17,7 @@ namespace GB28181.Server.Data
     internal static class GbDatabase
     {
         /// <summary>当前 schema 版本，新增表/字段时 +1 并追加一段迁移 SQL</summary>
-        internal const int SchemaVersion = 10;
+        internal const int SchemaVersion = 14;
 
         private static readonly object _lock = new object();
         private static bool _created;
@@ -119,7 +119,22 @@ CREATE TABLE IF NOT EXISTS schema_version (
                     {
                         ApplyMigration(conn, 10, V10);
                     }
-                    // 后续版本在这里继续 if (current < 11) ApplyMigration(conn, 11, V11);
+                    if (current < 11)
+                    {
+                        ApplyMigration(conn, 11, V11);
+                    }
+                    if (current < 12)
+                    {
+                        ApplyMigration(conn, 12, V12);
+                    }
+                    if (current < 13)
+                    {
+                        ApplyMigration(conn, 13, V13);
+                    }
+                    if (current < 14)
+                    {
+                        ApplyMigration(conn, 14, V14);
+                    }
                 });
 
                 _created = true;
@@ -401,6 +416,99 @@ CREATE TABLE IF NOT EXISTS gb_live_session (
 );
 
 CREATE INDEX IF NOT EXISTS idx_gb_live_session_device ON gb_live_session(device_id);
+";
+
+        /// <summary>
+        /// v11：gb_device 增加设备形态字段（normal=普通设备 / virtual=虚拟设备）。
+        /// 历史数据按「虚拟设备」标签与「模拟设备组」位置回填，其余一律按普通设备处理。
+        /// </summary>
+        private const string V11 = @"
+ALTER TABLE gb_device ADD COLUMN device_form TEXT NOT NULL DEFAULT 'normal';
+
+UPDATE gb_device SET device_form = 'virtual'
+WHERE IFNULL(tags, '') LIKE '%虚拟设备%'
+   OR location_id IN (SELECT id FROM gb_location WHERE name = '模拟设备组');
+";
+
+        /// <summary>
+        /// v12：云录像计划（按通道一条）。slots 用 7×48 的 0/1 串表示周一至周日、
+        /// 每 30 分钟一格的录像时段，长度固定 336；页面只负责编辑，执行由节点侧录像能力承担。
+        /// </summary>
+        private const string V12 = @"
+CREATE TABLE IF NOT EXISTS gb_record_plan (
+  channel_id  TEXT PRIMARY KEY,
+  device_id   TEXT NULL,
+  name        TEXT NULL,
+  enabled     INTEGER NOT NULL DEFAULT 1,
+  description TEXT NULL,
+  slots       TEXT NULL,
+  updated_at  TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_gb_record_plan_device ON gb_record_plan(device_id);
+";
+
+        /// <summary>
+        /// v13：设备级联（向 SIP 上级平台注册）。一行代表一个上级平台，
+        /// 本平台以「本平台 ID」作为 SIP 用户向上级发起 REGISTER；
+        /// 共享通道用逗号分隔的通道编码，空串表示共享全部普通设备通道。
+        /// </summary>
+        private const string V13 = @"
+CREATE TABLE IF NOT EXISTS gb_cascade_platform (
+  id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+  name               TEXT NOT NULL,
+  upper_id           TEXT NOT NULL,
+  upper_domain       TEXT NOT NULL,
+  upper_addr         TEXT NOT NULL,
+  upper_port         INTEGER NOT NULL DEFAULT 5060,
+  transport          TEXT NOT NULL DEFAULT 'UDP',
+  auth_user          TEXT NULL,
+  auth_password      TEXT NULL,
+  local_id           TEXT NULL,
+  local_ip           TEXT NULL,
+  local_port         INTEGER NOT NULL DEFAULT 0,
+  shared_channels    TEXT NULL,
+  enabled            INTEGER NOT NULL DEFAULT 1,
+  register_expiry    INTEGER NOT NULL DEFAULT 3600,
+  heartbeat_interval INTEGER NOT NULL DEFAULT 60,
+  state              TEXT NULL,
+  last_error         TEXT NULL,
+  last_register_at   TEXT NULL,
+  created_at         TEXT NOT NULL,
+  updated_at         TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_gb_cascade_upper ON gb_cascade_platform(upper_id);
+";
+
+        /// <summary>
+        /// v14：设备预警（报警）历史 + 报警订阅状态。
+        /// 报警由设备通过 SIP MESSAGE(Notify) 主动上报，服务端收到后逐条入库，按设备/通道编码检索；
+        /// 订阅状态单独一张表，记录页面上的开关意图（SIP 订阅本身没有取消接口，关闭只改本地状态）。
+        /// </summary>
+        private const string V14 = @"
+CREATE TABLE IF NOT EXISTS gb_alarm_record (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  device_id   TEXT NOT NULL,
+  alarm_time  TEXT NULL,
+  priority    TEXT NULL,
+  method      TEXT NULL,
+  alarm_type  TEXT NULL,
+  description TEXT NULL,
+  longitude   REAL NULL,
+  latitude    REAL NULL,
+  created_at  TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_gb_alarm_device ON gb_alarm_record(device_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_gb_alarm_time ON gb_alarm_record(alarm_time);
+
+CREATE TABLE IF NOT EXISTS gb_alarm_subscription (
+  device_id  TEXT PRIMARY KEY,
+  enabled    INTEGER NOT NULL DEFAULT 0,
+  last_error TEXT NULL,
+  updated_at TEXT NOT NULL
+);
 ";
     }
 }

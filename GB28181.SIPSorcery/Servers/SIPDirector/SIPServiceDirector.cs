@@ -108,11 +108,38 @@ namespace GB28181.Servers
             AppCache.Remove(AppCache.MakeKey(CacheGroupConfig, deviceId ?? ""));
         }
 
+        /// <summary>保活记录：最后一次心跳时间 + 业务类型 + 是否收到过心跳</summary>
+        private sealed class KeepAliveEntry
+        {
+            public DateTime LastSeen;
+            public int BusinessType;    // 0=实时 1=回放 2=下载
+            public bool HeartbeatSeen;  // 收到过 KeepAlive 才参与超时停流
+        }
+
         public void SetKeepAlive(string key)
         {
+            SetKeepAlive(key, -1);
+        }
+
+        public void SetKeepAlive(string key, int businessType)
+        {
             if (string.IsNullOrEmpty(key)) { return; }
-            AppCache.Set(AppCache.MakeKey(CacheGroupKeepAlive, key), DateTime.Now,
-                TimeSpan.FromSeconds(KeepAliveSlidingSeconds));
+            string cacheKey = AppCache.MakeKey(CacheGroupKeepAlive, key);
+            if (!AppCache.TryGet<KeepAliveEntry>(cacheKey, out KeepAliveEntry entry) || entry == null)
+            {
+                entry = new KeepAliveEntry { BusinessType = businessType < 0 ? 0 : businessType };
+            }
+            entry.LastSeen = DateTime.Now;
+            if (businessType >= 0)
+            {
+                entry.BusinessType = businessType;
+            }
+            else
+            {
+                // 不带业务类型的调用来自 KeepAlive 接口：说明客户端确实在心跳
+                entry.HeartbeatSeen = true;
+            }
+            AppCache.Set(cacheKey, entry, TimeSpan.FromSeconds(KeepAliveSlidingSeconds));
         }
 
         public bool ContainsKeepAlive(string key)
@@ -139,10 +166,24 @@ namespace GB28181.Servers
 
         public IEnumerable<KeyValuePair<string, DateTime>> GetAllKeepAlive()
         {
-            foreach (var kv in AppCache.GetAll<DateTime>(AppCache.MakeKey(CacheGroupKeepAlive, "")))
+            foreach (var kv in AppCache.GetAll<KeepAliveEntry>(AppCache.MakeKey(CacheGroupKeepAlive, "")))
             {
                 string rawKey = kv.Key.Substring(CacheGroupKeepAlive.Length + 1);
-                yield return new KeyValuePair<string, DateTime>(rawKey, kv.Value);
+                yield return new KeyValuePair<string, DateTime>(rawKey, kv.Value.LastSeen);
+            }
+        }
+
+        public IEnumerable<KeepAliveInfo> GetAllKeepAliveInfo()
+        {
+            foreach (var kv in AppCache.GetAll<KeepAliveEntry>(AppCache.MakeKey(CacheGroupKeepAlive, "")))
+            {
+                yield return new KeepAliveInfo
+                {
+                    Key = kv.Key.Substring(CacheGroupKeepAlive.Length + 1),
+                    LastSeen = kv.Value.LastSeen,
+                    BusinessType = kv.Value.BusinessType,
+                    HeartbeatSeen = kv.Value.HeartbeatSeen
+                };
             }
         }
         #endregion

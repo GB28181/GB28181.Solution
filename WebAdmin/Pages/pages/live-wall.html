@@ -1,0 +1,730 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8" />
+    <title>多屏直播</title>
+    <link rel="stylesheet" href="../assets/css/admin.css" />
+    <style>
+        html, body { height: 100%; }
+        body { padding: 8px; box-sizing: border-box; overflow: hidden; }
+
+        .lw { display: flex; gap: 8px; height: calc(100vh - 16px); }
+
+        /* ---------------- 左侧设备目录 ---------------- */
+        .lw-side {
+            width: 252px;
+            flex: 0 0 auto;
+            display: flex;
+            flex-direction: column;
+            background: #fff;
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            overflow: hidden;
+        }
+        .lw-side-head {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            padding: 9px 12px;
+            border-bottom: 1px solid var(--border);
+            font-size: 13px;
+            font-weight: 600;
+        }
+        .lw-side-head .grow { flex: 1; }
+        .lw-side-head .btn { height: 26px; padding: 0 8px; font-size: 12px; }
+        .lw-tree { flex: 1; overflow: auto; padding: 4px 0 10px; }
+
+        .tr-row {
+            display: flex;
+            align-items: flex-start;
+            gap: 6px;
+            padding: 5px 10px;
+            cursor: pointer;
+            font-size: 12.5px;
+            color: #334155;
+        }
+        .tr-row:hover { background: #f1f5f9; }
+        .tr-row .caret {
+            flex: 0 0 12px;
+            width: 12px;
+            font-size: 10px;
+            line-height: 18px;
+            color: #94a3b8;
+            text-align: center;
+        }
+        .tr-row .dot {
+            flex: 0 0 6px;
+            width: 6px;
+            height: 6px;
+            border-radius: 50%;
+            background: #cbd5e1;
+            margin-top: 6px;
+        }
+        .tr-row .dot.on { background: #22c55e; }
+        .tr-row .txt { flex: 1; min-width: 0; }
+        .tr-row .nm {
+            display: block;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+        .tr-row .cd {
+            display: block;
+            font-family: Consolas, Menlo, monospace;
+            font-size: 11px;
+            color: #94a3b8;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+        .tr-row .cnt { flex: 0 0 auto; font-size: 11px; color: #94a3b8; margin-top: 2px; }
+        .tr-row.ch { padding-left: 30px; }
+        .tr-row.ch .play {
+            flex: 0 0 auto;
+            width: 22px;
+            height: 22px;
+            margin-top: -1px;
+            border: 1px solid var(--border);
+            border-radius: 4px;
+            background: #fff;
+            color: var(--primary);
+            font-size: 11px;
+            line-height: 20px;
+            text-align: center;
+            cursor: pointer;
+        }
+        .tr-row.ch .play:hover { background: #eff6ff; border-color: #bfdbfe; }
+        .tr-row.ch.playing .nm { color: #1d4ed8; font-weight: 600; }
+        .tr-empty { padding: 24px 12px; text-align: center; color: #94a3b8; font-size: 12.5px; }
+
+        /* ---------------- 右侧画面区 ---------------- */
+        .lw-right {
+            flex: 1;
+            min-width: 0;
+            display: flex;
+            flex-direction: column;
+            background: #0b0d11;
+            border-radius: 8px;
+            overflow: hidden;
+        }
+        .lw-toolbar {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            padding: 7px 12px;
+            background: #14181f;
+            color: #cbd5e1;
+            font-size: 12.5px;
+        }
+        .lw-toolbar .grow { flex: 1; }
+        .lw-toolbar .seg { display: flex; gap: 2px; background: #0b0d11; padding: 2px; border-radius: 6px; }
+        .lw-toolbar .seg button {
+            border: 0;
+            background: transparent;
+            color: #94a3b8;
+            font-size: 12px;
+            padding: 3px 10px;
+            border-radius: 4px;
+            cursor: pointer;
+        }
+        .lw-toolbar .seg button.on { background: #2563eb; color: #fff; }
+        .lw-toolbar .lw-btn {
+            border: 1px solid #2b3444;
+            background: #171d27;
+            color: #cbd5e1;
+            font-size: 12px;
+            padding: 3px 10px;
+            border-radius: 4px;
+            cursor: pointer;
+        }
+        .lw-toolbar .lw-btn:hover { background: #1f2937; }
+
+        .wall {
+            flex: 1;
+            display: grid;
+            gap: 3px;
+            padding: 3px;
+            min-height: 0;
+        }
+        .wall.n1 { grid-template-columns: 1fr; grid-template-rows: 1fr; }
+        .wall.n2 { grid-template-columns: repeat(2, 1fr); grid-template-rows: 1fr; }
+        .wall.n4 { grid-template-columns: repeat(2, 1fr); grid-template-rows: repeat(2, 1fr); }
+        .wall.n6 { grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(2, 1fr); }
+        .wall.n8 { grid-template-columns: repeat(4, 1fr); grid-template-rows: repeat(2, 1fr); }
+
+        .cell {
+            position: relative;
+            display: flex;
+            flex-direction: column;
+            min-width: 0;
+            min-height: 0;
+            background: #000;
+            border: 1px solid #1d2530;
+            border-radius: 3px;
+            overflow: hidden;
+            cursor: pointer;
+        }
+        .cell.active { border-color: #3b82f6; box-shadow: inset 0 0 0 1px #3b82f6; }
+        .cell-head {
+            position: absolute;
+            left: 0;
+            right: 0;
+            top: 0;
+            z-index: 2;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            padding: 3px 8px;
+            font-size: 11.5px;
+            color: #cbd5e1;
+            background: linear-gradient(rgba(0, 0, 0, .6), rgba(0, 0, 0, 0));
+            pointer-events: none;
+        }
+        .cell-head .t { font-weight: 600; }
+        .cell-head .st { margin-left: auto; color: #94a3b8; }
+        .cell-head .st.on { color: #4ade80; }
+        .cell-head .st.err { color: #f87171; }
+        .cell-head .close {
+            pointer-events: auto;
+            border: 0;
+            background: rgba(15, 23, 42, .7);
+            color: #cbd5e1;
+            width: 18px;
+            height: 18px;
+            line-height: 16px;
+            border-radius: 3px;
+            font-size: 11px;
+            cursor: pointer;
+        }
+        .cell-head .close:hover { background: #dc2626; color: #fff; }
+        .cell-body {
+            flex: 1;
+            min-height: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            position: relative;
+        }
+        .cell video {
+            width: 100%;
+            height: 100%;
+            object-fit: contain;
+            background: #000;
+            display: none;
+        }
+        .cell-ph { text-align: center; color: #334155; }
+        .cell-ph .logo { font-size: 30px; font-weight: 700; letter-spacing: 3px; color: #1e293b; }
+        .cell-ph .sub { margin-top: 6px; font-size: 11.5px; color: #475569; }
+    </style>
+</head>
+<body>
+
+<div class="lw">
+    <!-- ================= 左侧：设备目录 ================= -->
+    <div class="lw-side">
+        <div class="lw-side-head">
+            <span>设备目录</span>
+            <span class="grow"></span>
+            <button class="btn btn-plain" id="btnReload">刷新</button>
+        </div>
+        <div class="lw-tree" id="tree">
+            <div class="tr-empty">加载中…</div>
+        </div>
+    </div>
+
+    <!-- ================= 右侧：多画面 ================= -->
+    <div class="lw-right">
+        <div class="lw-toolbar">
+            <span>窗口布局</span>
+            <div class="seg" id="segCount">
+                <button data-n="1">1</button>
+                <button data-n="2">2</button>
+                <button data-n="4" class="on">4</button>
+                <button data-n="6">6</button>
+                <button data-n="8">8</button>
+            </div>
+            <div class="grow"></div>
+            <span id="tipText">先点选画面窗口，再点左侧通道播放</span>
+            <button class="lw-btn" id="btnStopAll">全部停止</button>
+        </div>
+        <div class="wall n4" id="wall"></div>
+    </div>
+</div>
+
+<script src="../assets/common/js/jquery-1.12.4.js"></script>
+<script src="../config/appsettings.js"></script>
+<script src="../assets/js/api.js"></script>
+<script src="../assets/js/page.js"></script>
+<script>
+    $(function () {
+        var cfg = window.APP_CONFIG || {};
+        var MAX_CELLS = 8;
+
+        var state = {
+            devices: [],
+            channels: [],
+            collapsed: {},
+            count: 4,          // 当前窗口数
+            active: 0,         // 当前选中窗口下标
+            cells: [],         // { channel, pc, session, stream, keep, attempt }
+            ms: null           // 当前流媒体服务器
+        };
+
+        /* ============================================================
+         * 画面窗口
+         * ============================================================ */
+        function buildWall() {
+            var html = '';
+            for (var i = 0; i < MAX_CELLS; i++) {
+                html += '<div class="cell" data-idx="' + i + '">' +
+                    '<div class="cell-head">' +
+                    '<span class="t">窗口 ' + pad(i + 1) + '</span>' +
+                    '<span class="st">待接入</span>' +
+                    '<button class="close" data-stop="' + i + '" title="停止">✕</button>' +
+                    '</div>' +
+                    '<div class="cell-body">' +
+                    '<video autoplay muted playsinline></video>' +
+                    '<div class="cell-ph"><div class="logo">预览</div>' +
+                    '<div class="sub">点选本窗口后，点左侧通道播放</div></div>' +
+                    '</div>' +
+                    '</div>';
+            }
+            $('#wall').html(html);
+            state.cells = [];
+            for (var j = 0; j < MAX_CELLS; j++) {
+                state.cells.push({
+                    $cell: $('#wall .cell[data-idx="' + j + '"]'),
+                    video: $('#wall .cell[data-idx="' + j + '"] video')[0],
+                    channel: null,
+                    pc: null,
+                    session: null,
+                    stream: '',
+                    keep: null,
+                    attempt: 0
+                });
+            }
+            applyCount(state.count);
+            setActive(0);
+        }
+
+        function pad(n) { return n < 10 ? '0' + n : '' + n; }
+
+        function applyCount(n) {
+            state.count = n;
+            $('#wall').attr('class', 'wall n' + n);
+            for (var i = 0; i < MAX_CELLS; i++) {
+                var visible = i < n;
+                state.cells[i].$cell.toggle(visible);
+                if (!visible) { stopCell(i); }
+            }
+            if (state.active >= n) { setActive(0); }
+            $('#segCount button').removeClass('on').filter('[data-n="' + n + '"]').addClass('on');
+        }
+
+        function setActive(idx) {
+            state.active = idx;
+            state.cells.forEach(function (c, i) { c.$cell.toggleClass('active', i === idx); });
+        }
+
+        function setStatus(idx, text, cls) {
+            var $st = state.cells[idx].$cell.find('.st').removeClass('on err').text(text);
+            if (cls) { $st.addClass(cls); }
+        }
+
+        function showVideo(idx, on) {
+            var c = state.cells[idx];
+            c.$cell.find('video').toggle(on);
+            c.$cell.find('.cell-ph').toggle(!on);
+        }
+
+        /* ============================================================
+         * 流媒体地址（与设备详情页同一套规则）
+         * ============================================================ */
+        function mediaTarget() {
+            var m = cfg.media || {};
+            var follow = m.followConsoleHost !== false;
+            var ip = follow ? GB.host() : (m.ipaddr || '');
+            var port = Number(m.port || 0);
+            if (!ip || !port) {
+                var ms = state.ms || {};
+                if (!ip) { ip = GB.Api.field(ms, ['mediaIp'], ''); }
+                if (!port) { port = Number(GB.Api.field(ms, ['rtpPort'], 0)) || 0; }
+            }
+            return { ip: ip, port: port };
+        }
+
+        function msParts() {
+            var ms = state.ms || {};
+            var type = String(GB.Api.field(ms, ['type'], 'zlm')).toLowerCase();
+            var app = GB.Api.field(ms, ['app'], '') || (type === 'zlm' ? 'rtp' : 'live');
+            var wan = GB.wanPortsFor(GB.Api.field(ms, ['id'], ''));
+            var follow = !(cfg.zlm && cfg.zlm.followConsoleHost === false);
+            var rawApi = String(GB.Api.field(ms, ['apiBase'], (cfg.zlm && cfg.zlm.base) || '')).replace(/\/+$/, '');
+            var apiBase = follow ? GB.followHostPort(rawApi, wan.zlm) : rawApi;
+            return { type: type, app: app, apiBase: apiBase };
+        }
+
+        function rtcTarget(p, stream) {
+            var app = encodeURIComponent(p.app || 'rtp');
+            var name = encodeURIComponent(stream);
+            if (p.type === 'srs') {
+                return { url: p.apiBase + '/rtc/open/v1/whep/?app=' + app + '&stream=' + name, retry: false };
+            }
+            if (p.type === 'm7s') {
+                return { url: p.apiBase + '/webrtc/play?app=' + app + '&stream=' + name, retry: false };
+            }
+            return {
+                url: p.apiBase + '/index/api/webrtc?app=' + app + '&stream=' + name + '&type=play',
+                retry: true
+            };
+        }
+
+        function readRtcAnswer(res) {
+            var ct = (res.headers.get('content-type') || '').toLowerCase();
+            if (ct.indexOf('json') >= 0) { return res.json(); }
+            return res.text().then(function (t) {
+                var s = $.trim(t);
+                if (s.charAt(0) === '{') {
+                    try { return JSON.parse(s); } catch (e) { }
+                }
+                return { code: res.ok ? 0 : -500, sdp: res.ok ? s : '', msg: res.ok ? '' : s };
+            });
+        }
+
+        /* ============================================================
+         * 播放 / 停止
+         * ============================================================ */
+        function playChannel(idx, ch) {
+            if (!ch || !ch.channelId) { return; }
+            var target = mediaTarget();
+            if (!target.ip || !target.port) {
+                GB.toast('未配置流媒体收流地址，请先到「流媒体服务器」检查');
+                return;
+            }
+            // 同一通道已在别的窗口播放：先停掉，避免重复 INVITE
+            state.cells.forEach(function (c, i) {
+                if (i !== idx && c.channel && c.channel.channelId === ch.channelId) { stopCell(i); }
+            });
+
+            stopCell(idx);
+            var cell = state.cells[idx];
+            cell.channel = ch;
+            cell.before = {};
+            setActive(idx);
+            setStatus(idx, '点播中…');
+            cell.$cell.find('.cell-ph .sub').text(ch.name || ch.channelId);
+
+            // 先记下点播前已有的流名：固定 SSRC 的设备会复用流名，只按创建时间会认错流
+            GB.Api.listStreams().done(function (reply) {
+                var list = GB.Api.field(reply, ['streams'], []) || [];
+                list.forEach(function (s) {
+                    var n = GB.Api.field(s, ['stream'], '');
+                    if (n) { cell.before[n] = true; }
+                });
+            }).always(function () {
+                if (cell.channel !== ch) { return; }
+                doStart(idx, ch, target);
+            });
+        }
+
+        function doStart(idx, ch, target) {
+            var cell = state.cells[idx];
+            GB.Api.startLive(ch.channelId, target.ip, target.port).done(function (reply) {
+                if (cell.channel !== ch) { return; }
+                var st = GB.Api.statusOf(reply);
+                var hdr = GB.Api.field(reply, ['hdr', 'Hdr'], {}) || {};
+                cell.session = {
+                    gbid: ch.channelId,
+                    sessionid: GB.Api.field(hdr, ['sessionid', 'Sessionid'], ''),
+                    sequence: GB.Api.field(hdr, ['sequence', 'Sequence'], '')
+                };
+                if (st.code !== 200) {
+                    setStatus(idx, '点播失败', 'err');
+                    GB.toast('点播失败：' + st.msg);
+                    return;
+                }
+                startKeep(idx);
+                var ssrc = Number(GB.Api.field(reply, ['ssrc'], 0));
+                if (ssrc > 0) {
+                    var hex = (ssrc >>> 0).toString(16).toUpperCase();
+                    while (hex.length < 8) { hex = '0' + hex; }
+                    cell.stream = hex;
+                    rtcPlay(idx, 1);
+                } else {
+                    findStream(idx, 1);
+                }
+            }).fail(function (xhr) {
+                if (cell.channel !== ch) { return; }
+                setStatus(idx, '点播异常', 'err');
+                GB.toast(GB.Api.errText(xhr, 'StartLive 失败'));
+            });
+        }
+
+        /* 设备没回 SSRC 时，用「点播前不存在的流」做兜底识别 */
+        function findStream(idx, attempt) {
+            var cell = state.cells[idx];
+            var ch = cell.channel;
+            if (!ch) { return; }
+            GB.Api.listStreams().done(function (reply) {
+                var list = GB.Api.field(reply, ['streams'], []) || [];
+                var hit = '';
+                for (var i = 0; i < list.length; i++) {
+                    var name = GB.Api.field(list[i], ['stream'], '');
+                    if (name && !cell.before[name]) { hit = name; break; }
+                }
+                if (hit && cell.channel === ch) {
+                    cell.stream = hit;
+                    rtcPlay(idx, 1);
+                } else if (attempt < 20 && cell.channel === ch) {
+                    setTimeout(function () { findStream(idx, attempt + 1); }, 1500);
+                } else if (cell.channel === ch) {
+                    setStatus(idx, '未找到媒体流', 'err');
+                }
+            }).fail(function () {
+                if (attempt < 20 && cell.channel === ch) {
+                    setTimeout(function () { findStream(idx, attempt + 1); }, 1500);
+                } else if (cell.channel === ch) {
+                    setStatus(idx, '查找媒体流失败', 'err');
+                }
+            });
+        }
+
+        function rtcPlay(idx, attempt) {
+            var cell = state.cells[idx];
+            var p = msParts();
+            var stream = cell.stream;
+            if (!p.apiBase) { setStatus(idx, '未配置流媒体', 'err'); return; }
+            if (!window.RTCPeerConnection) { GB.toast('当前浏览器不支持 WebRTC'); return; }
+            if (!stream) { setStatus(idx, '无媒体流', 'err'); return; }
+
+            closePc(idx);
+            var pc = new RTCPeerConnection({ iceServers: [] });
+            cell.pc = pc;
+            pc.addTransceiver('video', { direction: 'recvonly' });
+            pc.addTransceiver('audio', { direction: 'recvonly' });
+
+            pc.ontrack = function (ev) {
+                if (cell.pc !== pc) { return; }
+                if (ev.streams && ev.streams[0]) { cell.video.srcObject = ev.streams[0]; }
+                showVideo(idx, true);
+                try { cell.video.play(); } catch (e) { }
+                setStatus(idx, '播放中', 'on');
+            };
+
+            var target = rtcTarget(p, stream);
+            pc.createOffer()
+                .then(function (offer) { return pc.setLocalDescription(offer); })
+                .then(function () {
+                    return fetch(target.url, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/sdp' },
+                        body: pc.localDescription.sdp
+                    });
+                })
+                .then(function (res) { return readRtcAnswer(res); })
+                .then(function (j) {
+                    var sdp = j && (j.sdp || j.answer) ? (j.sdp || j.answer) : '';
+                    if (!sdp) {
+                        // 流刚点播、媒体服务器还没注册完成：稍后重试
+                        if (target.retry && attempt < 12 && cell.pc === pc) {
+                            try { pc.close(); } catch (e2) { }
+                            if (cell.pc === pc) { cell.pc = null; }
+                            setTimeout(function () { rtcPlay(idx, attempt + 1); }, 1500);
+                            return;
+                        }
+                        var msg = (j && (j.msg || j.error)) ? (j.msg || j.error) : '媒体服务器未返回 SDP';
+                        throw new Error(msg);
+                    }
+                    if (cell.pc !== pc) { return; }
+                    return pc.setRemoteDescription({ type: 'answer', sdp: sdp });
+                })
+                .catch(function (e) {
+                    if (cell.pc !== pc) { return; }
+                    setStatus(idx, '播放失败', 'err');
+                    GB.toast('窗口 ' + pad(idx + 1) + ' 播放失败：' + (e && e.message ? e.message : e));
+                });
+        }
+
+        function closePc(idx) {
+            var cell = state.cells[idx];
+            if (cell.pc) { try { cell.pc.close(); } catch (e) { } cell.pc = null; }
+            try { cell.video.srcObject = null; cell.video.pause(); } catch (e) { }
+        }
+
+        function startKeep(idx) {
+            var cell = state.cells[idx];
+            stopKeep(idx);
+            cell.keep = setInterval(function () {
+                if (!cell.session) { return; }
+                GB.Api.keepAlive({
+                    gbid: cell.session.gbid,
+                    sessionid: cell.session.sessionid,
+                    sequence: cell.session.sequence
+                }).fail(function () { });
+            }, 30000);
+        }
+
+        function stopKeep(idx) {
+            var cell = state.cells[idx];
+            if (cell.keep) { clearInterval(cell.keep); cell.keep = null; }
+        }
+
+        function stopCell(idx) {
+            var cell = state.cells[idx];
+            if (!cell) { return; }
+            stopKeep(idx);
+            closePc(idx);
+            if (cell.session) {
+                var s = cell.session;
+                cell.session = null;
+                GB.Api.stop({ gbid: s.gbid, sessionid: s.sessionid, sequence: s.sequence, businessType: 0 });
+            }
+            cell.channel = null;
+            cell.stream = '';
+            cell.attempt = 0;
+            showVideo(idx, false);
+            cell.$cell.find('.cell-ph .sub').text('点选本窗口后，点左侧通道播放');
+            setStatus(idx, '待接入');
+            renderTree();
+        }
+
+        /* 关页面 / 刷新时兜底停止所有会话 */
+        window.addEventListener('pagehide', function (e) {
+            if (e.persisted) { return; }
+            state.cells.forEach(function (c) {
+                if (!c.session) { return; }
+                try {
+                    var body = JSON.stringify({
+                        hdr: { sequence: c.session.sequence || 0, sessionid: c.session.sessionid || '' },
+                        gbid: c.session.gbid,
+                        business_type: 0
+                    });
+                    navigator.sendBeacon((GB.Api.prefix || '/open/v1') + '/VideoSession/Stop',
+                        new Blob([body], { type: 'application/json' }));
+                } catch (err) { /* 交给服务端心跳超时清理 */ }
+                c.session = null;
+            });
+        });
+
+        /* ============================================================
+         * 左侧设备目录
+         * ============================================================ */
+        function loadTree() {
+            GB.Api.adminGet('/devices').done(function (rep) {
+                state.devices = (rep && rep.devices) || [];
+                renderTree();
+            }).fail(function (xhr) {
+                $('#tree').html('<div class="tr-empty">' + GB.esc(GB.Api.errText(xhr, '读取设备失败')) + '</div>');
+            });
+            GB.Api.adminGet('/channels?includeVirtual=true').done(function (rep) {
+                state.channels = (rep && rep.channels) || [];
+                renderTree();
+            }).fail(function () {
+                state.channels = [];
+                renderTree();
+            });
+        }
+
+        function channelsOf(deviceId) {
+            return state.channels.filter(function (c) { return c.deviceId === deviceId; });
+        }
+
+        function isPlayingChannel(channelId) {
+            return state.cells.some(function (c) { return c.channel && c.channel.channelId === channelId; });
+        }
+
+        function renderTree() {
+            if (!state.devices.length) {
+                $('#tree').html('<div class="tr-empty">暂无设备</div>');
+                return;
+            }
+            var html = '';
+            state.devices.forEach(function (d) {
+                var id = d.deviceId || '';
+                var chs = channelsOf(id);
+                var name = d.alias || (chs[0] && chs[0].name) || '未命名设备';
+                var open = !state.collapsed[id];
+                html += '<div class="tr-row dev" data-dev="' + GB.esc(id) + '">' +
+                    '<span class="caret" data-toggle="' + GB.esc(id) + '">' + (open ? '▾' : '▸') + '</span>' +
+                    '<span class="dot' + (d.online ? ' on' : '') + '"></span>' +
+                    '<span class="txt"><span class="nm" title="' + GB.esc(name) + '">' + GB.esc(name) + '</span>' +
+                    '<span class="cd">' + GB.esc(id) + '</span></span>' +
+                    '<span class="cnt">' + chs.length + '</span>' +
+                    '</div>';
+
+                if (!open) { return; }
+                if (!chs.length) {
+                    html += '<div class="tr-row ch" style="cursor:default;color:#94a3b8;padding-left:30px;">' +
+                        '<span class="txt"><span class="nm">暂无通道（点击「刷新」或到设备详情查询目录）</span></span></div>';
+                    return;
+                }
+                chs.forEach(function (c) {
+                    var cid = c.channelId || '';
+                    var cname = c.name || cid;
+                    html += '<div class="tr-row ch' + (isPlayingChannel(cid) ? ' playing' : '') +
+                        '" data-ch="' + GB.esc(cid) + '" data-did="' + GB.esc(id) + '">' +
+                        '<span class="txt"><span class="nm" title="' + GB.esc(cname) + '">' + GB.esc(cname) + '</span>' +
+                        '<span class="cd">' + GB.esc(cid) + '</span></span>' +
+                        '<span class="play" title="在选中的窗口播放">▶</span>' +
+                        '</div>';
+                });
+            });
+            $('#tree').html(html);
+        }
+
+        /* ============================================================
+         * 事件
+         * ============================================================ */
+        $('#segCount').on('click', 'button', function () {
+            var n = parseInt($(this).data('n'), 10) || 4;
+            applyCount(n);
+        });
+
+        $('#wall').on('click', '.cell', function (e) {
+            if ($(e.target).hasClass('close')) { return; }
+            setActive(parseInt($(this).data('idx'), 10));
+        });
+        $('#wall').on('click', '.close', function (e) {
+            e.stopPropagation();
+            stopCell(parseInt($(this).data('stop'), 10));
+        });
+
+        $('#tree').on('click', '.caret, .tr-row.dev', function (e) {
+            var id = $(this).data('toggle') || $(this).data('dev');
+            if (!id) { return; }
+            if (state.collapsed[id]) { delete state.collapsed[id]; } else { state.collapsed[id] = true; }
+            renderTree();
+            e.stopPropagation();
+        });
+
+        $('#tree').on('click', '.tr-row.ch', function (e) {
+            if ($(e.target).hasClass('play') || true) { e.stopPropagation(); }
+            var cid = String($(this).data('ch'));
+            var did = String($(this).data('did'));
+            var ch = null;
+            for (var i = 0; i < state.channels.length; i++) {
+                if (state.channels[i].channelId === cid) { ch = state.channels[i]; break; }
+            }
+            if (!ch) { ch = { channelId: cid, deviceId: did, name: cid }; }
+            playChannel(state.active, ch);
+        });
+
+        $('#btnReload').on('click', function () {
+            $('#tree').html('<div class="tr-empty">加载中…</div>');
+            loadTree();
+        });
+
+        $('#btnStopAll').on('click', function () {
+            for (var i = 0; i < MAX_CELLS; i++) { stopCell(i); }
+        });
+
+        /* ============================================================
+         * 初始化
+         * ============================================================ */
+        buildWall();
+        loadTree();
+        GB.Api.getActiveMediaServer().done(function (ms) { state.ms = ms; }).fail(function () { });
+    });
+</script>
+</body>
+</html>

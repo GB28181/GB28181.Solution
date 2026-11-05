@@ -126,6 +126,95 @@
         }
         .ptz-card .ptz-pad .btn { width: 46px; height: 34px; }
         .catalog-wrap { max-height: 360px; overflow: auto; }
+        /* ---------- 播放器：工具栏 / 失败覆盖层 / 协议条 / 实时参数 ---------- */
+        .player-box { position: relative; }
+        .player-tools {
+            position: absolute;
+            right: 8px;
+            top: 8px;
+            z-index: 3;
+            display: flex;
+            gap: 6px;
+        }
+        .player-tools .ptool {
+            border: 1px solid rgba(148, 163, 184, .35);
+            background: rgba(15, 23, 42, .6);
+            color: #e2e8f0;
+            font-size: 12px;
+            line-height: 1;
+            padding: 5px 9px;
+            border-radius: 4px;
+            cursor: pointer;
+        }
+        .player-tools .ptool:hover { background: rgba(37, 99, 235, .8); border-color: rgba(147, 197, 253, .7); }
+        .player-tools .ptool.on { background: rgba(37, 99, 235, .8); border-color: rgba(147, 197, 253, .7); }
+        .player-mask {
+            position: absolute;
+            inset: 0;
+            z-index: 2;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            background: #0b1220;
+            color: #cbd5e1;
+            text-align: center;
+            padding: 16px;
+        }
+        .player-mask .pm-icon { font-size: 26px; color: #fbbf24; }
+        .player-mask .pm-title { font-size: 14px; font-weight: 600; color: #e2e8f0; }
+        .player-mask .pm-msg { font-size: 12.5px; color: #94a3b8; max-width: 82%; word-break: break-all; }
+        .player-mask .btn { margin-top: 4px; }
+        .proto-bar {
+            margin-top: 10px;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            padding: 6px 10px;
+            background: #0b1220;
+            border-radius: 6px;
+        }
+        .proto-bar .pb-label { font-size: 12px; color: #94a3b8; }
+        .proto-bar .pb-seg { display: flex; gap: 2px; background: #111a2b; padding: 2px; border-radius: 5px; }
+        .proto-bar .pb-seg button {
+            border: 0;
+            background: transparent;
+            color: #94a3b8;
+            font-size: 12px;
+            padding: 3px 10px;
+            border-radius: 4px;
+            cursor: pointer;
+        }
+        .proto-bar .pb-seg button:hover { color: #e2e8f0; }
+        .proto-bar .pb-seg button.on { background: #2563eb; color: #fff; }
+        .proto-bar .pb-seg button:disabled { opacity: .38; cursor: not-allowed; }
+        .proto-bar .pb-seg button:disabled:hover { color: #94a3b8; }
+        .proto-bar .pb-tip { margin-left: auto; font-size: 11.5px; color: #64748b; }
+        .stat-bar {
+            margin-top: 8px;
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
+            gap: 6px;
+        }
+        .stat-bar .si {
+            padding: 6px 8px;
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            background: var(--bg, transparent);
+            min-width: 0;
+        }
+        .stat-bar .si .k { display: block; font-size: 11px; color: var(--text-secondary); }
+        .stat-bar .si .v {
+            display: block;
+            margin-top: 2px;
+            font-family: Consolas, Menlo, monospace;
+            font-size: 12.5px;
+            color: var(--text);
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
         @media (max-width: 720px) {
             .preview-controls { flex-direction: column; align-items: stretch; }
             .preview-controls .grow { display: none; }
@@ -142,7 +231,9 @@
     </div>
     <span class="pill" id="onlinePill">未知</span>
     <div class="grow"></div>
-    <button class="btn btn-plain" id="btnPlayback">录像回放</button>
+    <button class="btn btn-plain" id="btnPlayback">本地录像回放</button>
+    <button class="btn btn-plain" id="btnCloudRecord">云录像</button>
+    <button class="btn btn-plain" id="btnAlarm">预警信息</button>
     <button class="btn btn-plain" id="btnEvents">事件中心</button>
     <button class="btn btn-plain" id="btnVision">视频内容识别</button>
     <button class="btn btn-plain" id="btnState">查询状态</button>
@@ -173,7 +264,7 @@
             <button class="btn btn-danger" id="btnStop">停止</button>
             <button class="btn btn-plain" id="btnFindStream">查找媒体流</button>
             <button class="btn btn-plain" id="btnSnap">截图</button>
-            <button class="btn btn-primary" id="btnRtc">WebRTC 播放</button>
+            <button class="btn btn-primary" id="btnRtc" title="按当前选择的播放协议重新连接">重新播放</button>
             <div class="grow"></div>
             <button class="btn btn-plain" id="btnAdvanced">高级设置 ▾</button>
         </div>
@@ -183,7 +274,37 @@
                 尚未开始预览<br />
                 选择通道后点「开始预览」发起 INVITE
             </div>
-            <video id="video" controls playsinline style="display:none;"></video>
+            <video id="video" controls playsinline muted style="display:none;"></video>
+            <div class="player-tools">
+                <button class="ptool" id="btnSound" title="开启/关闭声音">静音</button>
+                <button class="ptool" id="btnPip" title="小窗播放（画中画）">小窗</button>
+                <button class="ptool" id="btnClosePlayer" title="关闭画面并停止点播">关闭</button>
+            </div>
+            <div class="player-mask" id="playerMask" style="display:none;">
+                <div class="pm-icon">⚠</div>
+                <div class="pm-title" id="pmTitle">点播未完成</div>
+                <div class="pm-msg" id="pmMsg"></div>
+                <button class="btn btn-primary" id="btnRetry">重试</button>
+            </div>
+        </div>
+
+        <div class="proto-bar">
+            <span class="pb-label">播放协议</span>
+            <div class="pb-seg" id="protoSeg">
+                <button data-p="webrtc" class="on">WebRTC</button>
+                <button data-p="ws-flv">WS-FLV</button>
+                <button data-p="http-flv">HTTP-FLV</button>
+                <button data-p="hls">HLS</button>
+            </div>
+            <span class="pb-tip" id="protoTip">WebRTC 延迟最低，其余协议可在画面卡顿时切换</span>
+        </div>
+
+        <div class="stat-bar" id="statBar">
+            <div class="si"><span class="k">分辨率</span><span class="v" id="stRes">—</span></div>
+            <div class="si"><span class="k">帧率</span><span class="v" id="stFps">—</span></div>
+            <div class="si"><span class="k">码率</span><span class="v" id="stBitrate">—</span></div>
+            <div class="si"><span class="k">编码</span><span class="v" id="stCodec">—</span></div>
+            <div class="si"><span class="k">丢包/丢帧</span><span class="v" id="stLoss">—</span></div>
         </div>
 
         <div class="play-addr-line" id="playAddrLine" style="display:none;">
@@ -442,6 +563,8 @@
 <script src="../config/appsettings.js"></script>
 <script src="../assets/js/api.js"></script>
 <script src="../assets/js/page.js"></script>
+<script src="../assets/js/flv.min.js"></script>
+<script src="../assets/js/hls.min.js"></script>
 <script>
     $(function () {
         var cfg = window.APP_CONFIG || {};
@@ -455,6 +578,16 @@
         var ACTIVE_MS = null;        // 当前流媒体服务器配置
         var currentStream = '';      // ZLM 上的真实流名
         var startedAt = 0;           // 本次点播开始时间（秒）
+        var protocol = 'webrtc';     // 当前播放协议
+        var flvPlayer = null;
+        var hlsPlayer = null;
+        var statTimer = null;
+        var statPrev = null;
+        var statBusy = false;        // getStats 是否在途，避免每秒并发采样
+        var playUrls = { stream: '', flv: '', hls: '' };  // 后端返回的播放地址（含外网端口映射）
+        var playSeq = 0;             // 播放请求序号：异步取地址期间若已停止/切换，丢弃过期回调
+        var retryAction = null;      // 画面覆盖层「重试」要执行的动作
+        var streamMeta = { width: 0, height: 0, codec: '' };
 
         $('#deviceId').val(deviceId);
         $('#ctlDevice').text(deviceId || '—');
@@ -496,7 +629,13 @@
             GB.nav('/pages/' + page + '?deviceid=' + encodeURIComponent(target));
         }
         $('#btnPlayback').on('click', function () { openWithDevice('playback.html'); });
+        $('#btnCloudRecord').on('click', function () { openWithDevice('cloud-record.html'); });
         $('#btnEvents').on('click', function () { openWithDevice('event.html'); });
+        /* 预警信息按设备维度查询/订阅，固定带设备编码（不能带通道编码） */
+        $('#btnAlarm').on('click', function () {
+            if (!deviceId) { GB.toast('缺少设备编码'); return; }
+            GB.nav('/pages/device-alarm.html?deviceid=' + encodeURIComponent(deviceId));
+        });
         $('#btnVision').on('click', function () { openWithDevice('videovision.html'); });
 
         $('#btnRefreshAll').on('click', function () {
@@ -702,19 +841,28 @@
             if (!gbid) { GB.toast('请先查询目录并选择通道'); return; }
             if (!ip || !port) { GB.toast('请填写媒体地址与端口'); return; }
 
-            var $btn = $('#btnStart').prop('disabled', true).text('请求中…');
-            setState('请求中', 'brand');
+            // 重新点播前先停掉上一次的会话与播放器：否则旧通道会继续推流（最长到心跳超时），
+            // 旧画面和旧参数也会残留到新流就绪之前；等 Stop 返回再发新 INVITE，避免新旧会话打交叉。
+            stopPreview(begin);
 
-            // 先记下「点播前已存在的流名」：设备用固定 SSRC 时，重复点播会复用同一个流名，
-            // 只靠创建时间会认错流（这就是自研模拟器第一次预览失败的原因）。
-            GB.Api.listStreams().done(function (reply) {
-                var list = GB.Api.field(reply, ['streams'], []) || [];
-                streamsBefore = {};
-                list.forEach(function (s) {
-                    var name = GB.Api.field(s, ['stream'], '');
-                    if (name) { streamsBefore[name] = true; }
-                });
-            }).always(doStart);
+            function begin() {
+                var $btn = $('#btnStart').prop('disabled', true).text('请求中…');
+                setState('请求中', 'brand');
+                streamMeta = { width: 0, height: 0, codec: '' };
+                playUrls = { stream: '', flv: '', hls: '' };
+                $('#statBar .v').text('—');
+
+                // 先记下「点播前已存在的流名」：设备用固定 SSRC 时，重复点播会复用同一个流名，
+                // 只靠创建时间会认错流（这就是自研模拟器第一次预览失败的原因）。
+                GB.Api.listStreams().done(function (reply) {
+                    var list = GB.Api.field(reply, ['streams'], []) || [];
+                    streamsBefore = {};
+                    list.forEach(function (s) {
+                        var name = GB.Api.field(s, ['stream'], '');
+                        if (name) { streamsBefore[name] = true; }
+                    });
+                }).always(doStart);
+            }
 
             function doStart() {
                 GB.log('#logBox', '调用 StartLive：通道=' + gbid + '，媒体=' + ip + ':' + port);
@@ -726,7 +874,6 @@
                     var seq = GB.Api.field(hdr, ['sequence', 'Sequence'], '');
                     var sid = GB.Api.field(hdr, ['sessionid', 'Sessionid'], '');
 
-                    session = { gbid: gbid, sessionid: sid, sequence: seq };
                     $('#infoGbid').text(gbid);
                     /* 显示本次实际下发的媒体接收地址（跟随当前浏览地址），
                        设备 200 OK 里的 ipaddr/port 是设备自身的媒体源，容易误导 */
@@ -737,6 +884,9 @@
                     $('#infoMsg').text(st.msg || '—');
 
                     if (st.code === 200) {
+                        // 只有拿到 200 OK 才登记会话：失败时 sessionid 可能为空，
+                        // 登记了会导致后续 Stop 打到无效会话、pagehide 也发无效请求。
+                        session = { gbid: gbid, sessionid: sid, sequence: seq };
                         setState('已点播', 'on');
                         GB.log('#logBox', '点播成功，媒体接收地址 ' + ip + ':' + port + '，会话 ' + sid, 'ok');
                         startKeepAlive();
@@ -758,29 +908,41 @@
                     } else {
                         setState('失败', 'off');
                         GB.log('#logBox', '点播失败（code=' + st.code + '）：' + st.msg, 'err');
+                        showMask('点播未完成', st.msg || '设备离线，无法点播', function () { startPreview(); });
                     }
                 }).fail(function (xhr) {
                     setState('异常', 'off');
-                    GB.log('#logBox', GB.fail(xhr, 'StartLive 失败'), 'err');
+                    var msg = GB.fail(xhr, 'StartLive 失败');
+                    GB.log('#logBox', msg, 'err');
+                    showMask('点播未完成', msg, function () { startPreview(); });
                 }).always(function () {
                     $btn.prop('disabled', false).text('开始预览');
                 });
             }
         }
 
-        function stopPreview() {
+        /** 停止预览；cb 存在时在 Stop 请求结束（成功或失败）后回调，用于「先停旧会话再点播」 */
+        function stopPreview(cb) {
+            var done = function () { if (typeof cb === 'function') { cb(); } };
+            playSeq++;   // 让仍在异步取地址的回调失效，避免停止后又被重新拉流
             stopKeepAlive();
-            stopWebRtc();
-            if (!session) { setState('未开始'); return; }
+            stopPlayers();
+            hideMask();
+            resetPlayerView();
+            currentStream = '';
+            playUrls = { stream: '', flv: '', hls: '' };
+            $('#playUrl').val('');
+            showPlayAddr('');
+            setState('未开始');
+            if (!session) { done(); return; }
             var s = session;
             session = null;
             GB.Api.stop({ gbid: s.gbid, sessionid: s.sessionid, sequence: s.sequence, businessType: 0 })
                 .done(function (reply) {
                     GB.log('#logBox', '已停止会话：' + (GB.Api.statusOf(reply).msg || 'OK'), 'ok');
                 })
-                .fail(function (xhr) { GB.log('#logBox', GB.fail(xhr, 'Stop 失败'), 'err'); });
-            setState('未开始');
-            try { $('#video')[0].pause(); } catch (e) { }
+                .fail(function (xhr) { GB.log('#logBox', GB.fail(xhr, 'Stop 失败'), 'err'); })
+                .always(done);
         }
 
         function startKeepAlive() {
@@ -794,6 +956,25 @@
         function stopKeepAlive() {
             if (keepTimer) { clearInterval(keepTimer); keepTimer = null; }
         }
+
+        /* 直接关页面 / 刷新 / 跳转时，浏览器不会触发按钮点击：用 sendBeacon 兜底通知服务端停止，
+           避免「页面已关、设备还在推流」。event.persisted=true 表示页面进了往返缓存（可能返回），不停。
+           发送失败也没关系：服务端还有心跳超时清扫（180 秒）作为最终兜底。 */
+        window.addEventListener('pagehide', function (e) {
+            if (e.persisted || !session) { return; }
+            var s = session;
+            session = null;
+            stopKeepAlive();
+            try {
+                var body = JSON.stringify({
+                    hdr: { sequence: s.sequence || 0, sessionid: s.sessionid || '' },
+                    gbid: s.gbid,
+                    business_type: 0
+                });
+                navigator.sendBeacon((GB.Api.prefix || '/open/v1') + '/VideoSession/Stop',
+                    new Blob([body], { type: 'application/json' }));
+            } catch (err) { /* 交给服务端心跳超时清理 */ }
+        });
 
         /* 点播后设备要过几秒才推流到流媒体服务器。判定本次流的三条依据（按优先级）：
            1) 流名在点播前不存在（首次推流）；
@@ -846,18 +1027,24 @@
                     } else {
                         GB.log('#logBox', '未找到本次推流，可在「媒体流」下拉框里手动选择', 'err');
                         setState('等待媒体流', 'off');
+                        showMask('点播未完成', '设备未在预期时间内推流，可稍后重试', function () { findStream(1); });
                     }
                     return;
                 }
 
                 currentStream = GB.Api.field(hit, ['stream'], '');
+                streamMeta = {
+                    width: Number(GB.Api.field(hit, ['width'], 0)) || 0,
+                    height: Number(GB.Api.field(hit, ['height'], 0)) || 0,
+                    codec: GB.Api.field(hit, ['codec'], '') || ''
+                };
                 if (ch) { streamCache[ch] = currentStream; saveStreamCache(); }
-                $('#infoStream').text(currentStream + '（' + GB.Api.field(hit, ['width'], 0) + 'x'
-                    + GB.Api.field(hit, ['height'], 0) + ' ' + GB.Api.field(hit, ['codec'], '') + '）');
+                $('#infoStream').text(currentStream + '（' + streamMeta.width + 'x'
+                    + streamMeta.height + ' ' + streamMeta.codec + '）');
                 fillStreamSelect(streams, currentStream);
                 fillPlayUrl(currentStream);
                 GB.log('#logBox', '找到媒体流：' + currentStream, 'ok');
-                playWebRtc();
+                playCurrent();
             }).fail(function (xhr) {
                 GB.log('#logBox', GB.fail(xhr, '查询媒体流失败'), 'err');
             });
@@ -874,16 +1061,23 @@
                     if (GB.Api.field(streams[i], ['stream'], '') === name) { hit = streams[i]; break; }
                 }
                 if (hit) {
-                    $('#infoStream').text(name + '（' + GB.Api.field(hit, ['width'], 0) + 'x'
-                        + GB.Api.field(hit, ['height'], 0) + ' ' + GB.Api.field(hit, ['codec'], '') + '）');
-                    playWebRtc();
+                    streamMeta = {
+                        width: Number(GB.Api.field(hit, ['width'], 0)) || 0,
+                        height: Number(GB.Api.field(hit, ['height'], 0)) || 0,
+                        codec: GB.Api.field(hit, ['codec'], '') || ''
+                    };
+                    $('#infoStream').text(name + '（' + streamMeta.width + 'x'
+                        + streamMeta.height + ' ' + streamMeta.codec + '）');
+                    playCurrent();
                     return;
                 }
                 if (attempt < 20) {
+                    showMask('正在等待画面', '媒体服务器尚未收到推流，正在等待 ' + name + '…', null);
                     setTimeout(function () { waitForStream(name, attempt + 1); }, 1500);
                 } else {
-                    GB.log('#logBox', '媒体服务器上暂未出现流 ' + name + '，可稍后点「WebRTC 播放」重试', 'err');
+                    GB.log('#logBox', '媒体服务器上暂未出现流 ' + name + '，可稍后点「重新播放」重试', 'err');
                     setState('等待媒体流', 'off');
+                    showMask('点播未完成', '媒体服务器上暂未出现流 ' + name, function () { waitForStream(name, 1); });
                 }
             }).fail(function (xhr) {
                 GB.log('#logBox', GB.fail(xhr, '查询媒体流失败'), 'err');
@@ -897,9 +1091,12 @@
             streams.forEach(function (s) {
                 var name = GB.Api.field(s, ['stream'], '');
                 if (!name) { return; }
-                var desc = name + '  ' + GB.Api.field(s, ['width'], 0) + 'x' + GB.Api.field(s, ['height'], 0)
-                    + ' ' + GB.Api.field(s, ['codec'], '');
+                var w = Number(GB.Api.field(s, ['width'], 0)) || 0;
+                var h = Number(GB.Api.field(s, ['height'], 0)) || 0;
+                var codec = GB.Api.field(s, ['codec'], '') || '';
+                var desc = name + '  ' + w + 'x' + h + ' ' + codec;
                 html += '<option value="' + GB.esc(name) + '"' +
+                    ' data-w="' + w + '" data-h="' + h + '" data-codec="' + GB.esc(codec) + '"' +
                     (name === selected ? ' selected' : '') + '>' + GB.esc(desc) + '</option>';
             });
             $sel.html(html);
@@ -908,10 +1105,22 @@
         $('#streamSel').on('change', function () {
             var name = $(this).val();
             if (!name) { return; }
+            var $opt = $(this).find('option:selected');
             currentStream = name;
-            $('#infoStream').text(name);
+            streamMeta = {
+                width: Number($opt.attr('data-w')) || 0,
+                height: Number($opt.attr('data-h')) || 0,
+                codec: $opt.attr('data-codec') || ''
+            };
+            $('#infoStream').text(name + (streamMeta.width
+                ? '（' + streamMeta.width + 'x' + streamMeta.height + ' ' + streamMeta.codec + '）' : ''));
+            $('#stRes').text(streamMeta.width && streamMeta.height
+                ? streamMeta.width + '×' + streamMeta.height : '—');
+            $('#stCodec').text(streamMeta.codec || '—');
             fillPlayUrl(name);
             GB.log('#logBox', '手动选择媒体流：' + name);
+            // 已在播放（或失败覆盖层在场）时，选中即用新流重连
+            if ($('#video').is(':visible') || $('#playerMask').is(':visible')) { playCurrent(); }
         });
 
         function msParts() {
@@ -931,28 +1140,64 @@
         }
 
         /* 播放地址：统一走平台「流媒体能力」入口（MediaServer/GetPlayUrl），
-         * 后端按当前使用的流媒体服务器类型生成；外网访问时的 host/端口映射仍按当前访问地址处理 */
-        function fillPlayUrl(stream) {
-            if (!stream) { return; }
+         * 后端按当前使用的流媒体服务器类型生成 flvUrl / hlsUrl（JSON 为 camelCase）
+         * （ZLM/内置为 .live.flv + hls.m3u8，m7s 为 /flv/{app}/{stream}.flv，SRS/自定义为 /{app}/{stream}.flv）；
+         * 外网访问时的 host/端口映射仍按当前访问地址处理。
+         * 前端不再自己拼路径，避免换流媒体类型后地址规则不一致。 */
+        function loadPlayUrls(stream, cb) {
+            if (!stream) { cb(null); return; }
+            if (playUrls.stream === stream && (playUrls.flv || playUrls.hls)) { cb(playUrls); return; }
             GB.Api.getPlayUrl(stream)
                 .done(function (res) {
                     if (!res || res.success !== true) {
                         GB.log('#logBox', '获取播放地址失败：' + ((res && res.message) ? res.message : '未知原因'), 'err');
+                        cb(null);
                         return;
                     }
-                    var url = res.flv_url || '';
-                    if (url) {
-                        var wan = GB.wanPortsFor(GB.Api.field(ACTIVE_MS, ['id'], ''));
-                        var follow = !(cfg.zlm && cfg.zlm.followConsoleHost === false);
-                        if (follow) { url = GB.followHostPort(url, wan.zlm); }
+                    var follow = !(cfg.zlm && cfg.zlm.followConsoleHost === false);
+                    var wan = GB.wanPortsFor(GB.Api.field(ACTIVE_MS, ['id'], ''));
+                    var flv = res.flvUrl || res.flv_url || '';
+                    var hls = res.hlsUrl || res.hls_url || '';
+                    if (follow) {
+                        if (flv) { flv = GB.followHostPort(flv, wan.zlm); }
+                        if (hls) { hls = GB.followHostPort(hls, wan.zlm); }
                     }
-                    $('#playUrl').val(url);
-                    showPlayAddr(url);
-                    GB.log('#logBox', '播放地址：' + url);
+                    playUrls = { stream: stream, flv: flv, hls: hls };
+                    markProtoAvailability(playUrls);
+                    cb(playUrls);
                 })
                 .fail(function (xhr) {
                     GB.log('#logBox', GB.Api.errText(xhr, '获取播放地址失败'), 'err');
+                    cb(null);
                 });
+        }
+
+        /** 按后端给出的地址可用性启用/禁用协议按钮（如 m7s/SRS 没有 HLS） */
+        function markProtoAvailability(u) {
+            $('#protoSeg button[data-p="hls"]').prop('disabled', !u.hls)
+                .attr('title', u.hls ? '' : '当前流媒体服务器未提供 HLS 地址');
+            $('#protoSeg button[data-p="ws-flv"], #protoSeg button[data-p="http-flv"]')
+                .prop('disabled', !u.flv)
+                .attr('title', u.flv ? '' : '当前流媒体服务器未提供 FLV 地址');
+        }
+
+        /** 下方「播放连接地址」按当前协议展示（FLV / WS-FLV / HLS） */
+        function showAddrForProtocol(u) {
+            u = u || playUrls;
+            var url = protocol === 'hls' ? (u.hls || '') : (u.flv || '');
+            if (!url) { url = u.flv || u.hls || ''; }
+            if (protocol === 'ws-flv' && url) { url = url.replace(/^http/i, 'ws'); }
+            $('#playUrl').val(url);
+            showPlayAddr(url);
+        }
+
+        function fillPlayUrl(stream) {
+            if (!stream) { return; }
+            loadPlayUrls(stream, function (u) {
+                if (!u || currentStream !== stream) { return; }   // 已切换/停止，不再回填地址
+                showAddrForProtocol(u);
+                GB.log('#logBox', '播放地址：' + ($('#playUrl').val() || '—'));
+            });
         }
 
         /* 播放器下方的「播放连接地址」展示 + 复制（地址为空时隐藏） */
@@ -1028,8 +1273,257 @@
             try { $('#video')[0].srcObject = null; $('#video')[0].pause(); } catch (e) { }
         }
 
+        /* ============================================================
+         * 播放器外观：协议切换 / 失败覆盖层 / 小窗 / 实时参数
+         * ============================================================ */
+
+        function setProtocol(p) {
+            protocol = p || 'webrtc';
+            $('#protoSeg button').removeClass('on')
+                .filter('[data-p="' + protocol + '"]').addClass('on');
+        }
+
+        /** 画面内失败覆盖层：标题 + 原因 + 「重试」动作（retryText 可覆盖按钮文案） */
+        function showMask(title, msg, retry, retryText) {
+            $('#pmTitle').text(title || '点播未完成');
+            $('#pmMsg').text(msg || '');
+            retryAction = retry || null;
+            $('#btnRetry').text(retryText || '重试').toggle(!!retry);
+            $('#playerMask').show();
+        }
+        function hideMask() {
+            retryAction = null;
+            $('#playerMask').hide();
+        }
+
+        /** 有画面：隐藏占位与覆盖层 */
+        function showPlayer() {
+            hideMask();
+            $('#placeholder').hide();
+            $('#video').show();
+        }
+        /** 无画面：恢复占位、清空参数 */
+        function resetPlayerView() {
+            $('#video').hide();
+            $('#placeholder').show();
+            $('#statBar .v').text('—');
+        }
+
+        /** 停掉各协议的播放器与参数采集（不影响点播会话） */
+        function stopPlayers() {
+            // 画中画会独立于页面存活：不先退出的话，切协议/停止后会留一个冻结的小窗
+            try {
+                if (document.pictureInPictureElement) {
+                    var exit = document.exitPictureInPicture();
+                    if (exit && exit.catch) { exit.catch(function () { }); }
+                }
+            } catch (e) { }
+            stopWebRtc();
+            if (flvPlayer) {
+                try {
+                    flvPlayer.pause();
+                    flvPlayer.unload();
+                    flvPlayer.detachMediaElement();
+                    flvPlayer.destroy();
+                } catch (e) { }
+                flvPlayer = null;
+            }
+            if (hlsPlayer) { try { hlsPlayer.destroy(); } catch (e) { } hlsPlayer = null; }
+            stopStats();
+            try {
+                var v = $('#video')[0];
+                v.removeAttribute('src');
+                v.load();
+            } catch (e) { }
+        }
+
+        function playCurrent() {
+            if (!currentStream) {
+                GB.toast('还没有找到媒体流，请先点播或点「查找媒体流」');
+                return;
+            }
+            playSeq++;
+            stopPlayers();
+            hideMask();
+            showAddrForProtocol(playUrls);
+            if (protocol === 'ws-flv' || protocol === 'http-flv') { playFlv(protocol === 'ws-flv'); return; }
+            if (protocol === 'hls') { playHls(); return; }
+            playWebRtc(1);
+        }
+
+        /** 自动播放被浏览器拦截时（带声音 + 非用户手势），给一个「继续播放」的出口 */
+        function safePlay(pr) {
+            if (!pr || !pr.catch) { return; }
+            pr.catch(function (e) {
+                if (!e || e.name !== 'NotAllowedError') { return; }
+                if (!currentStream || $('#video').is(':hidden')) { return; }
+                showMask('点击继续播放', '浏览器阻止了自动播放（带声音），点下方按钮开始播放', function () {
+                    var p2 = $('#video')[0].play();
+                    if (p2 && p2.catch) { p2.catch(function () { }); }
+                }, '继续播放');
+            });
+        }
+
+        function playFlv(useWs) {
+            var seq = playSeq;
+            loadPlayUrls(currentStream, function (u) {
+                if (seq !== playSeq) { return; }   // 期间已停止或切换，丢弃过期回调
+                if (!u || !u.flv) {
+                    showMask('点播未完成', '当前流媒体服务器未提供 FLV 播放地址，请改用 WebRTC', null);
+                    return;
+                }
+                if (!window.flvjs) {
+                    showMask('点播未完成', 'flv.js 未加载，无法播放 FLV，请改用 WebRTC', null);
+                    return;
+                }
+                var url = useWs ? u.flv.replace(/^http/i, 'ws') : u.flv;
+                GB.log('#logBox', 'FLV 拉流（' + (useWs ? 'WS' : 'HTTP') + '）：' + url);
+                var v = $('#video')[0];
+                var player = flvjs.createPlayer(
+                    { type: 'flv', isLive: true, url: url, hasAudio: true },
+                    { enableStashBuffer: false, stashInitialSize: 128, autoCleanupSourceBuffer: true }
+                );
+                flvPlayer = player;
+                player.on(flvjs.Events.ERROR, function (type, detail) {
+                    if (flvPlayer !== player) { return; }
+                    var msg = 'FLV 拉流失败（' + (detail || type || '未知原因') + '）';
+                    GB.log('#logBox', msg, 'err');
+                    setState('播放失败', 'off');
+                    stopStats();
+                    try { player.destroy(); } catch (e) { }
+                    if (flvPlayer === player) { flvPlayer = null; }
+                    showMask('点播未完成', msg, function () { playCurrent(); });
+                });
+                player.attachMediaElement(v);
+                player.load();
+                showPlayer();
+                setState('播放中', 'on');
+                startStats();
+                safePlay(player.play());
+            });
+        }
+
+        function playHls() {
+            var seq = playSeq;
+            loadPlayUrls(currentStream, function (u) {
+                if (seq !== playSeq) { return; }   // 期间已停止或切换，丢弃过期回调
+                if (!u || !u.hls) {
+                    showMask('点播未完成', '当前流媒体服务器未提供 HLS 播放地址，请改用 WebRTC 或 FLV', null);
+                    return;
+                }
+                var url = u.hls;
+                var v = $('#video')[0];
+                if (window.Hls && window.Hls.isSupported()) {
+                    GB.log('#logBox', 'HLS 拉流：' + url);
+                    var hp = new window.Hls({ liveSyncDurationCount: 3 });
+                    hlsPlayer = hp;
+                    // 必须等清单解析完成再 play()：在此之前 video 还没有可播放的媒体，play() 必然失败
+                    hp.on(window.Hls.Events.MANIFEST_PARSED, function () {
+                        if (hlsPlayer !== hp) { return; }
+                        showPlayer();
+                        setState('播放中', 'on');
+                        startStats();
+                        safePlay(v.play());
+                    });
+                    hp.on(window.Hls.Events.ERROR, function (evt, data) {
+                        if (hlsPlayer !== hp || !data || !data.fatal) { return; }
+                        var msg = 'HLS 拉流失败（' + (data.details || data.type) + '）';
+                        GB.log('#logBox', msg, 'err');
+                        setState('播放失败', 'off');
+                        stopStats();
+                        try { hp.destroy(); } catch (e) { }
+                        if (hlsPlayer === hp) { hlsPlayer = null; }
+                        showMask('点播未完成', msg, function () { playCurrent(); });
+                    });
+                    hp.attachMedia(v);
+                    hp.loadSource(url);
+                } else if (v.canPlayType('application/vnd.apple.mpegurl')) {
+                    v.src = url;
+                    showPlayer();
+                    setState('播放中', 'on');
+                    startStats();
+                    safePlay(v.play());
+                } else {
+                    showMask('点播未完成', '当前浏览器不支持 HLS，请改用 WebRTC 或 FLV', null);
+                }
+            });
+        }
+
+        /* -------- 实时参数：分辨率 / 帧率 / 码率 / 编码 / 丢包 -------- */
+        function stopStats() {
+            if (statTimer) { clearInterval(statTimer); statTimer = null; }
+            statPrev = null;
+            statBusy = false;
+        }
+
+        function startStats() {
+            stopStats();
+            statPrev = null;
+            $('#stCodec').text(streamMeta.codec || '—');
+            if (streamMeta.width && streamMeta.height) {
+                $('#stRes').text(streamMeta.width + '×' + streamMeta.height);
+            }
+            tickStats();
+            statTimer = setInterval(tickStats, 1000);
+        }
+
+        function tickStats() {
+            var v = $('#video')[0];
+            if (!v || $('#video').is(':hidden')) { return; }
+
+            if (protocol === 'webrtc') {
+                if (!rtcPc || statBusy) { return; }
+                statBusy = true;
+                rtcPc.getStats(null).then(function (rep) {
+                    rep.forEach(function (s) {
+                        if (s.type !== 'inbound-rtp') { return; }
+                        if (s.kind !== 'video' && s.mediaType !== 'video') { return; }
+                        if (s.frameWidth) { $('#stRes').text(s.frameWidth + '×' + s.frameHeight); }
+                        if (s.framesPerSecond) { $('#stFps').text(s.framesPerSecond + ' fps'); }
+                        var lost = s.packetsLost || 0;
+                        var recv = s.packetsReceived || 0;
+                        var total = lost + recv;
+                        $('#stLoss').text(total > 0 ? ((lost / total) * 100).toFixed(2) + ' %' : '0 %');
+                        var bytes = s.bytesReceived || 0;
+                        var ts = s.timestamp || Date.now();
+                        if (statPrev && ts > statPrev.ts && bytes >= statPrev.bytes) {
+                            var kbps = (bytes - statPrev.bytes) * 8 / (ts - statPrev.ts);
+                            $('#stBitrate').text(kbps >= 1000
+                                ? (kbps / 1000).toFixed(2) + ' Mbps'
+                                : kbps.toFixed(0) + ' kbps');
+                        }
+                        statPrev = { bytes: bytes, ts: ts };
+                    });
+                }).catch(function () { }).then(function () { statBusy = false; });
+                return;
+            }
+
+            /* FLV / HLS：分辨率与丢帧取 video 元素，帧率按两次采样差计算 */
+            if (v.videoWidth) { $('#stRes').text(v.videoWidth + '×' + v.videoHeight); }
+            if (v.getVideoPlaybackQuality) {
+                var q = v.getVideoPlaybackQuality();
+                var now = Date.now();
+                if (statPrev && now > statPrev.ts) {
+                    var fps = (q.totalVideoFrames - statPrev.frames) * 1000 / (now - statPrev.ts);
+                    $('#stFps').text(fps.toFixed(0) + ' fps');
+                }
+                statPrev = { ts: now, frames: q.totalVideoFrames };
+                var drop = q.droppedVideoFrames || 0;
+                var all = q.totalVideoFrames + drop;
+                $('#stLoss').text(all > 0 ? ((drop / all) * 100).toFixed(2) + ' %' : '0 %');
+            }
+            if (flvPlayer && flvPlayer.statisticsInfo && flvPlayer.statisticsInfo.speed) {
+                var kb = Number(flvPlayer.statisticsInfo.speed) * 8;
+                $('#stBitrate').text(kb >= 1000 ? (kb / 1000).toFixed(2) + ' Mbps' : kb.toFixed(0) + ' kbps');
+            } else if (hlsPlayer && hlsPlayer.bandwidthEstimate) {
+                var b = hlsPlayer.bandwidthEstimate / 1000;
+                $('#stBitrate').text(b >= 1000 ? (b / 1000).toFixed(2) + ' Mbps' : b.toFixed(0) + ' kbps');
+            }
+        }
+
         function playWebRtc(attempt) {
             attempt = attempt || 1;
+            var seq = playSeq;
             var p = msParts();
             if (!p.apiBase) { GB.toast('未配置流媒体服务器地址'); return; }
             if (!window.RTCPeerConnection) { GB.toast('当前浏览器不支持 WebRTC'); return; }
@@ -1043,13 +1537,16 @@
             pc.addTransceiver('video', { direction: 'recvonly' });
             pc.addTransceiver('audio', { direction: 'recvonly' });
 
+            var started = false;   // 音频轨与视频轨都会触发 ontrack，只初始化一次
             pc.ontrack = function (ev) {
                 var v = $('#video')[0];
                 if (ev.streams && ev.streams[0]) { v.srcObject = ev.streams[0]; }
-                $('#placeholder').hide();
-                $('#video').show();
-                v.play().catch(function () { });
+                if (started) { return; }
+                started = true;
+                showPlayer();
+                safePlay(v.play());
                 setState('播放中', 'on');
+                startStats();
                 GB.log('#logBox', 'WebRTC 已建立，流名 ' + stream, 'ok');
             };
 
@@ -1071,8 +1568,12 @@
                         if (target.retry && /not found|不存在|-400/i.test(String((j && (j.msg || j.code)) || ''))
                             && attempt < 6) {
                             GB.log('#logBox', '流尚未就绪（' + msg + '），重试 ' + attempt + '/6…');
+                            showMask('正在重试', '流尚未就绪（' + msg + '），重试 ' + attempt + '/6…', null);
                             try { pc.close(); } catch (e) { }
-                            setTimeout(function () { playWebRtc(attempt + 1); }, 1500);
+                            setTimeout(function () {
+                                if (seq !== playSeq) { return; }
+                                playWebRtc(attempt + 1);
+                            }, 1500);
                             return;
                         }
                         throw new Error(msg);
@@ -1081,8 +1582,11 @@
                         .then(function () { GB.log('#logBox', 'WebRTC 协商完成，等待画面…'); });
                 })
                 .catch(function (e) {
+                    if (seq !== playSeq) { return; }   // 已停止/已切换，不再弹失败覆盖层
+                    var msg = (e && e.message) ? e.message : String(e);
                     setState('播放失败', 'off');
-                    GB.log('#logBox', 'WebRTC 播放失败：' + (e && e.message ? e.message : e), 'err');
+                    GB.log('#logBox', 'WebRTC 播放失败：' + msg, 'err');
+                    showMask('点播未完成', 'WebRTC 播放失败：' + msg, function () { playCurrent(); });
                 });
         }
 
@@ -1094,8 +1598,50 @@
             $(this).text(shown ? '高级设置 ▾' : '收起高级设置 ▴');
         });
         $('#btnStop').on('click', stopPreview);
-        $('#btnRtc').on('click', function () { playWebRtc(1); });
+        $('#btnRtc').on('click', function () { playCurrent(); });
         $('#btnFindStream').on('click', function () { findStream(1); });
+
+        /* 播放协议切换：正在播放或处于失败覆盖层时，立即用新协议重连 */
+        $('#protoSeg').on('click', 'button', function () {
+            if ($(this).prop('disabled')) { return; }
+            setProtocol($(this).data('p'));
+            $('#protoTip').text($(this).text() + ' 已选');
+            showAddrForProtocol(playUrls);
+            if (currentStream && ($('#video').is(':visible') || $('#playerMask').is(':visible'))) {
+                GB.log('#logBox', '切换播放协议：' + $(this).text());
+                playCurrent();
+            }
+        });
+
+        /* 静音开关：默认静音（避免浏览器拦截自动播放），需要声音时手动打开 */
+        $('#btnSound').on('click', function () {
+            var v = $('#video')[0];
+            if (!v) { return; }
+            v.muted = !v.muted;
+            $(this).text(v.muted ? '静音' : '有声').toggleClass('on', !v.muted);
+        });
+
+        /* 小窗（画中画） */
+        $('#btnPip').on('click', function () {
+            var v = $('#video')[0];
+            if (!v || !$('#video').is(':visible')) { GB.toast('当前没有画面，无法小窗'); return; }
+            if (document.pictureInPictureElement) {
+                document.exitPictureInPicture().catch(function () { });
+                return;
+            }
+            if (!v.requestPictureInPicture) { GB.toast('当前浏览器不支持小窗播放'); return; }
+            v.requestPictureInPicture().catch(function (e) {
+                GB.toast('小窗失败：' + (e && e.message ? e.message : e));
+            });
+        });
+        $('#btnClosePlayer').on('click', function () { stopPreview(); });
+
+        /* 覆盖层「重试」 */
+        $('#btnRetry').on('click', function () {
+            var fn = retryAction;
+            hideMask();
+            if (typeof fn === 'function') { fn(); }
+        });
 
         /* 截图：走平台「流媒体能力」统一入口（MediaServer/GetSnap），
          * 后端按当前使用的流媒体服务器类型自动对接（内置流媒体 / ZLMediaKit），

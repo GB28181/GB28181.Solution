@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
     <meta charset="utf-8" />
-    <title>录像回放</title>
+    <title>本地录像回放</title>
     <link rel="stylesheet" href="../assets/css/admin.css" />
 </head>
 <body>
@@ -345,7 +345,7 @@
                         GB.log('#logBox', '获取播放地址失败：' + ((res && res.message) ? res.message : '未知原因'), 'err');
                         return;
                     }
-                    var url = res.flv_url || res.hls_url || '';
+                    var url = res.flvUrl || res.flv_url || res.hlsUrl || res.hls_url || '';
                     if (!url) {
                         GB.log('#logBox', '媒体服务器未返回可播放地址（流名 ' + stream + '）', 'warn');
                         return;

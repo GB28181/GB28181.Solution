@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Text;
@@ -24,14 +25,22 @@ namespace GB28181.Server.Main
         private readonly Queue<HeartBeatEndPoint> _keepAliveQueue = new Queue<HeartBeatEndPoint>();
         private readonly Queue<Catalog> _catalogQueue = new Queue<Catalog>();
         private readonly List<string> _deviceAlarmSubscribed = new List<string>();
+
+        /// <summary>同一设备最近一次目录查询时间（重复注册时节流用）</summary>
+        private readonly ConcurrentDictionary<string, DateTime> _lastCatalogQuery =
+            new ConcurrentDictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>目录查询最小间隔：设备通常每 60 秒注册一次，没必要每次都拉全量目录</summary>
+        private static readonly TimeSpan CatalogQueryInterval = TimeSpan.FromMinutes(10);
         private ISipMessageCore _sipCoreMessageService;
         private ISIPMonitorCore _sIPMonitorCore;
         private ISIPRegistrarCore _registrarCore;
 
         public Dictionary<string, DeviceStatus> DeviceStatuses { get; } = new Dictionary<string, DeviceStatus>();
 
-        public Dictionary<string, Catalog> Catalogs { get; } = new Dictionary<string, Catalog>();
-        public Dictionary<string, SIPTransaction> GBSIPTransactions { get; } = new Dictionary<string, SIPTransaction>();
+        public ConcurrentDictionary<string, Catalog> Catalogs { get; } = new ConcurrentDictionary<string, Catalog>();
+        // 注册事件、目录响应在 SIP 线程并发到达，普通 Dictionary 的 Remove+Add 会相互踩踏
+        public ConcurrentDictionary<string, SIPTransaction> GBSIPTransactions { get; } = new ConcurrentDictionary<string, SIPTransaction>();
 
         private SIPAccount _SIPAccount;
 
@@ -46,14 +55,12 @@ namespace GB28181.Server.Main
 
         public void OnCatalogReceived(Catalog obj)
         {
-            if (!Catalogs.ContainsKey(obj.DeviceID))
+            if (Catalogs.TryAdd(obj.DeviceID, obj))
             {
-                Catalogs.Add(obj.DeviceID, obj);
                 logger.Debug("OnCatalogReceived: " + JsonConvert.SerializeObject(obj));
             }
-            if (GBSIPTransactions.ContainsKey(obj.DeviceID))
+            if (GBSIPTransactions.TryGetValue(obj.DeviceID, out SIPTransaction _SIPTransaction))
             {
-                SIPTransaction _SIPTransaction = GBSIPTransactions[obj.DeviceID];
                 try
                 {
                     obj.DeviceList.Items.FindAll(item => item != null).ForEach(catalogItem =>
@@ -420,11 +427,18 @@ namespace GB28181.Server.Main
                 string deviceid = sipTransaction.TransactionRequestFrom.URI.User;
 
                 //GB SIPTransactions Dictionary
-                GBSIPTransactions.Remove(deviceid);
-                GBSIPTransactions.Add(deviceid, sipTransaction);
+                GBSIPTransactions.TryRemove(deviceid, out _);
+                GBSIPTransactions[deviceid] = sipTransaction;
 
                 //Device Catalog Query
-                _sipCoreMessageService.DeviceCatalogQuery(deviceid);
+                // 设备通常每 60 秒重注册一次，没必要每次都拉全量目录：
+                // 只有「离线→在线」跃变（首次上线、掉线重连）或超过节流间隔时才查询。
+                if (ShouldQueryCatalog(deviceid))
+                {
+                    _sipCoreMessageService.DeviceCatalogQuery(deviceid);
+                    // 发送成功后才记时间：查询抛异常（如 SIP 栈异常）时下次注册还能重试
+                    _lastCatalogQuery[deviceid] = DateTime.Now;
+                }
 
                 ////query device info from db
                 //string edit = IsDeviceExisted(deviceid) ? "updated" : "added";
@@ -440,6 +454,17 @@ namespace GB28181.Server.Main
                 logger.Error("_sipRegistrarCore_RPCDmsRegisterReceived Exception: " + ex.Message);
             }
         }
+        /// <summary>
+        /// 是否需要重新查询目录：离线→在线跃变（首次上线、掉线重连）必查；
+        /// 其余重复注册按 <see cref="CatalogQueryInterval"/> 节流，避免每分钟全量拉一次目录。
+        /// </summary>
+        private bool ShouldQueryCatalog(string deviceId)
+        {
+            if (DeviceCommRegistry.JustCameOnline(deviceId, TimeSpan.FromSeconds(30))) { return true; }
+            return !_lastCatalogQuery.TryGetValue(deviceId, out DateTime last)
+                   || DateTime.Now - last >= CatalogQueryInterval;
+        }
+
         private void DeviceDmsRegister(SIPTransaction sipTransaction, string gbname)
         {
             try

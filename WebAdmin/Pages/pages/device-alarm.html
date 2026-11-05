@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8" />
+    <title>预警信息</title>
+    <link rel="stylesheet" href="../assets/css/admin.css" />
+    <style>
+        body { padding: 12px; }
+        .toolbar { padding: 10px 14px; gap: 8px; margin-bottom: 10px; }
+        .card { margin-bottom: 10px; }
+        .card-head { padding: 10px 16px; }
+        .card-title .sub { font-weight: 400; }
+        .sub-note { font-size: 12px; color: var(--text-secondary, #94a3b8); }
+
+        .stat-row {
+            display: grid;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 10px;
+            padding: 2px 16px 12px;
+        }
+        .stat {
+            border: 1px solid var(--border, #e2e8f0);
+            border-radius: 8px;
+            padding: 10px 12px;
+        }
+        .stat .k { font-size: 12px; color: var(--text-secondary, #64748b); }
+        .stat .v { margin-top: 4px; font-size: 20px; font-weight: 600; }
+        .stat .v.small { font-size: 13.5px; font-weight: 500; }
+
+        .hint { padding: 0 2px 12px; margin: 0; font-size: 12px; line-height: 1.6; color: var(--text-secondary, #64748b); }
+        .empty-row { text-align: center; color: var(--text-secondary, #94a3b8); padding: 24px 0; }
+        @media (max-width: 720px) {
+            .stat-row { grid-template-columns: minmax(0, 1fr); }
+        }
+    </style>
+</head>
+<body>
+
+<div class="toolbar">
+    <button class="btn btn-plain" id="btnBack">← 返回设备详情</button>
+    <div class="form-item">
+        <label>设备编码</label>
+        <input type="text" id="deviceId" class="w-220" readonly />
+    </div>
+    <span class="pill off" id="subPill">未订阅</span>
+    <div class="grow"></div>
+    <button class="btn btn-primary" id="btnSubscribe">订阅报警</button>
+    <button class="btn btn-plain" id="btnRefresh">刷新</button>
+</div>
+
+<div class="card">
+    <div class="card-head">
+        <div class="card-title">预警信息 <span class="sub" id="cardSub">—</span></div>
+        <span class="sub-note">自动刷新 15s</span>
+    </div>
+
+    <div class="stat-row">
+        <div class="stat">
+            <div class="k">累计告警</div>
+            <div class="v" id="statTotal">—</div>
+        </div>
+        <div class="stat">
+            <div class="k">今日告警</div>
+            <div class="v" id="statToday">—</div>
+        </div>
+        <div class="stat">
+            <div class="k">最近告警</div>
+            <div class="v small" id="statLast">—</div>
+        </div>
+    </div>
+
+    <div class="table-wrap">
+        <table class="data">
+            <thead>
+            <tr>
+                <th class="nowrap">报警时间</th>
+                <th class="nowrap">报警类型</th>
+                <th class="nowrap">级别</th>
+                <th class="nowrap">报警方式</th>
+                <th>描述</th>
+                <th class="nowrap">来源编号</th>
+            </tr>
+            </thead>
+            <tbody id="body">
+            <tr><td colspan="6" class="empty-row">加载中…</td></tr>
+            </tbody>
+        </table>
+    </div>
+
+    <div class="pager">
+        <span id="pageInfo">—</span>
+        <button class="btn btn-plain" id="btnPrev">上一页</button>
+        <button class="btn btn-plain" id="btnNext">下一页</button>
+    </div>
+</div>
+
+<p class="hint">
+    数据来源：设备主动上报的报警（SIP MESSAGE / Notify），收到后逐条入库并在此按设备及其通道汇总展示。<br />
+    「订阅报警」会向设备下发报警订阅（SIP SUBSCRIBE）；关闭订阅仅记录本地开关状态，SIP 订阅到期后设备侧自动失效。
+</p>
+
+<script src="../assets/common/js/jquery-1.12.4.js"></script>
+<script src="../config/appsettings.js"></script>
+<script src="../assets/js/api.js"></script>
+<script src="../assets/js/page.js"></script>
+<script>
+    $(function () {
+        var PAGE_SIZE = 20;
+
+        // GB/T 28181 报警类型 / 报警方式 / 优先级编码，未知编码原样显示
+        var ALARM_TYPES = {
+            '1': '入侵报警', '2': '门禁报警', '3': '人员聚集', '4': '徘徊',
+            '5': '物品搬移', '6': '遗留物品', '7': '越界侦测', '8': '区域入侵',
+            '9': '进入区域', '10': '离开区域', '11': '人脸抓拍', '12': '车牌抓拍',
+            '13': '视频异常', '14': '设备故障'
+        };
+        var METHODS = {
+            '1': '视频报警', '2': '设备报警', '3': '交通报警',
+            '4': '治安报警', '5': '消防报警', '6': '其他报警'
+        };
+        var PRIORITIES = { '1': '一级', '2': '二级', '3': '三级', '4': '四级' };
+
+        var state = {
+            deviceId: GB.qs('deviceid') || '',
+            offset: 0,
+            total: 0,
+            subscription: { enabled: false, lastError: '', updatedAt: '' },
+            timer: null
+        };
+
+        function codeText(map, value, fallback) {
+            var text = (value == null ? '' : String(value)).trim();
+            if (!text) { return fallback || '—'; }
+            return map[text] || text;
+        }
+
+        function updatePill() {
+            var sub = state.subscription;
+            $('#subPill')
+                .toggleClass('on', !!sub.enabled)
+                .toggleClass('off', !sub.enabled)
+                .text(sub.enabled ? '已订阅' : '未订阅')
+                .attr('title', sub.lastError || (sub.updatedAt ? '更新于 ' + sub.updatedAt : ''));
+            $('#btnSubscribe').text(sub.enabled ? '取消订阅' : '订阅报警');
+        }
+
+        function loadSubscription() {
+            GB.Api.adminGet('/alarms/subscription?deviceId=' + encodeURIComponent(state.deviceId))
+                .done(function (rep) {
+                    state.subscription = {
+                        enabled: !!rep.enabled,
+                        lastError: rep.lastError || '',
+                        updatedAt: rep.updatedAt || ''
+                    };
+                    updatePill();
+                })
+                .fail(function (xhr) {
+                    GB.toast(GB.Api.errText(xhr, '读取订阅状态失败'));
+                });
+        }
+
+        function toggleSubscription() {
+            var enabled = !state.subscription.enabled;
+            $('#btnSubscribe').prop('disabled', true);
+            GB.Api.adminPost('/alarms/subscription', { deviceId: state.deviceId, enabled: enabled })
+                .done(function (rep) {
+                    GB.toast(rep.message || (enabled ? '订阅成功' : '已取消订阅'));
+                    loadSubscription();
+                })
+                .fail(function (xhr) {
+                    GB.toast(GB.Api.errText(xhr, enabled ? '订阅失败' : '取消订阅失败'));
+                })
+                .always(function () {
+                    $('#btnSubscribe').prop('disabled', false);
+                });
+        }
+
+        function loadRecords() {
+            var url = '/alarms?deviceId=' + encodeURIComponent(state.deviceId) +
+                '&limit=' + PAGE_SIZE + '&offset=' + state.offset;
+            GB.Api.adminGet(url)
+                .done(function (rep) {
+                    render(rep);
+                })
+                .fail(function (xhr) {
+                    $('#body').html('<tr><td colspan="6" class="empty-row">' +
+                        GB.esc(GB.Api.errText(xhr, '读取告警记录失败')) + '</td></tr>');
+                });
+        }
+
+        function render(rep) {
+            var records = rep.records || [];
+            state.total = rep.total || 0;
+
+            $('#statTotal').text(state.total);
+            $('#statToday').text(rep.today || 0);
+            $('#statLast').text(rep.lastAlarmTime || '暂无');
+            $('#cardSub').text(state.total > 0 ? '共 ' + state.total + ' 条' : '暂无记录');
+
+            if (!records.length) {
+                $('#body').html('<tr><td colspan="6" class="empty-row">该设备暂无告警记录，设备上报报警后会自动出现在这里</td></tr>');
+            } else {
+                var html = '';
+                records.forEach(function (r) {
+                    var type = ALARM_TYPES[String(r.alarmType || '').trim()] || '';
+                    if (!type) { type = METHODS[String(r.method || '').trim()] || ''; }
+                    if (!type) { type = r.alarmType || r.method || '—'; }
+                    html += '<tr>' +
+                        '<td class="nowrap">' + GB.esc(r.alarmTime || r.createdAt || '—') + '</td>' +
+                        '<td class="nowrap">' + GB.esc(type) + '</td>' +
+                        '<td class="nowrap">' + GB.esc(codeText(PRIORITIES, r.priority, '—')) + '</td>' +
+                        '<td class="nowrap">' + GB.esc(codeText(METHODS, r.method, '—')) + '</td>' +
+                        '<td>' + GB.esc(r.description || '—') + '</td>' +
+                        '<td class="mono nowrap">' + GB.esc(r.deviceId || '—') + '</td>' +
+                        '</tr>';
+                });
+                $('#body').html(html);
+            }
+
+            var from = state.total === 0 ? 0 : state.offset + 1;
+            var to = Math.min(state.offset + PAGE_SIZE, state.total);
+            $('#pageInfo').text('第 ' + from + '-' + to + ' 条 / 共 ' + state.total + ' 条');
+            $('#btnPrev').prop('disabled', state.offset <= 0);
+            $('#btnNext').prop('disabled', state.offset + PAGE_SIZE >= state.total);
+        }
+
+        function refreshAll() {
+            loadSubscription();
+            loadRecords();
+        }
+
+        if (!state.deviceId) {
+            GB.toast('缺少设备编码，无法查看预警信息');
+            $('#btnBack').on('click', function () { GB.nav('/pages/device.html'); });
+            return;
+        }
+
+        $('#deviceId').val(state.deviceId);
+        $('#btnBack').on('click', function () {
+            GB.nav('/pages/device-detail.html?deviceid=' + encodeURIComponent(state.deviceId));
+        });
+        $('#btnRefresh').on('click', refreshAll);
+        $('#btnSubscribe').on('click', toggleSubscription);
+        $('#btnPrev').on('click', function () {
+            if (state.offset <= 0) { return; }
+            state.offset = Math.max(0, state.offset - PAGE_SIZE);
+            loadRecords();
+        });
+        $('#btnNext').on('click', function () {
+            if (state.offset + PAGE_SIZE >= state.total) { return; }
+            state.offset += PAGE_SIZE;
+            loadRecords();
+        });
+
+        refreshAll();
+        state.timer = setInterval(loadRecords, 15000);
+    });
+</script>
+</body>
+</html>

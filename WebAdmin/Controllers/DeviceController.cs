@@ -21,4 +21,7 @@ public sealed class DeviceController : ControllerBase
 
     [HttpGet("/pages/device-log.html")]
     public IActionResult Log() => _pages.Get("pages/device-log.html");
+
+    [HttpGet("/pages/device-alarm.html")]
+    public IActionResult Alarm() => _pages.Get("pages/device-alarm.html");
 }

@@ -25,22 +25,154 @@
             background: radial-gradient(circle at 20% 20%, #1e3a8a 0%, #0f172a 45%, #020617 100%);
             padding: 24px;
         }
-        .login-wrap { width: 100%; max-width: 400px; }
-        .login-card {
+        .login-wrap { width: 100%; max-width: 980px; }
+
+        /* ---------- 左右分栏 ---------- */
+        .login-shell {
+            display: flex;
+            border-radius: 18px;
+            overflow: hidden;
             background: #fff;
-            border-radius: 14px;
-            padding: 34px 32px 28px;
-            box-shadow: 0 24px 60px rgba(2, 6, 23, .45);
+            box-shadow: 0 28px 70px rgba(2, 6, 23, .5);
         }
-        .brand { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
-        .brand-icon {
-            width: 40px; height: 40px; border-radius: 10px;
-            background: linear-gradient(135deg, #3b82f6, #1d4ed8);
+
+        /* ---------- 左侧说明面板 ---------- */
+        .login-intro {
+            position: relative;
+            flex: 1 1 46%;
+            min-width: 0;
+            display: flex;
+            flex-direction: column;
+            padding: 44px 42px 34px;
+            overflow: hidden;
+            color: #dce7f5;
+            background:
+                radial-gradient(620px 300px at 108% -12%, rgba(56, 189, 248, .20), transparent 62%),
+                radial-gradient(520px 320px at -12% 112%, rgba(37, 99, 235, .26), transparent 64%),
+                linear-gradient(155deg, #101d31 0%, #0b1626 56%, #070f1b 100%);
+        }
+        /* 斜向细光纹（替代参考图的方格背景） */
+        .login-intro::before {
+            content: '';
+            position: absolute; inset: 0;
+            pointer-events: none;
+            background: repeating-linear-gradient(114deg,
+                rgba(148, 197, 255, .055) 0 1px,
+                transparent 1px 92px);
+        }
+        /* 右下角同心圆装饰 */
+        .login-intro::after {
+            content: '';
+            position: absolute;
+            right: -78px; bottom: -96px;
+            width: 250px; height: 250px;
+            border-radius: 50%;
+            border: 1px solid rgba(148, 197, 255, .16);
+            box-shadow: 0 0 0 36px rgba(148, 197, 255, .05), 0 0 0 74px rgba(148, 197, 255, .028);
+            pointer-events: none;
+        }
+        .login-intro > * { position: relative; z-index: 1; }
+
+        .intro-brand { display: flex; align-items: center; gap: 10px; }
+        .intro-icon {
+            width: 34px; height: 34px; border-radius: 50%;
             display: flex; align-items: center; justify-content: center;
-            font-size: 20px;
+            font-size: 16px;
+            background: rgba(56, 189, 248, .12);
+            border: 1px solid rgba(125, 211, 252, .45);
         }
-        .brand-name { font-size: 18px; font-weight: 700; letter-spacing: .5px; }
-        .brand-sub { font-size: 12px; color: var(--text-secondary); margin-bottom: 22px; }
+        .intro-brand-text {
+            font-size: 11.5px; font-weight: 600;
+            letter-spacing: 1.4px;
+            color: #a9c6e4;
+        }
+
+        .intro-title {
+            margin: 34px 0 0;
+            font-size: 27px;
+            line-height: 1.35;
+            font-weight: 700;
+            color: #f4f8fd;
+            letter-spacing: 1px;
+        }
+        .intro-tagline {
+            display: flex; align-items: center; gap: 10px;
+            margin-top: 12px;
+            font-size: 12px;
+            color: #94b3d4;
+        }
+        .intro-tagline b {
+            flex: none;
+            font-weight: 600;
+            letter-spacing: 1.2px;
+            color: #7dd3fc;
+        }
+        .intro-tagline span {
+            flex: 1;
+            height: 1px;
+            background: linear-gradient(90deg, rgba(125, 211, 252, .5), rgba(125, 211, 252, 0));
+        }
+        .intro-desc {
+            margin-top: 20px;
+            font-size: 13px;
+            line-height: 1.95;
+            color: rgba(214, 230, 246, .72);
+        }
+        .intro-list {
+            list-style: none;
+            margin-top: 28px;
+            display: flex;
+            flex-direction: column;
+            gap: 15px;
+        }
+        .intro-list li {
+            display: flex;
+            align-items: flex-start;
+            gap: 11px;
+            padding-left: 12px;
+            border-left: 2px solid rgba(56, 189, 248, .34);
+            font-size: 13px;
+            line-height: 1.6;
+            color: rgba(214, 230, 246, .78);
+        }
+        .intro-list .idx {
+            flex: none;
+            font-family: Consolas, Monaco, monospace;
+            font-size: 11.5px;
+            font-weight: 700;
+            letter-spacing: .5px;
+            color: #7dd3fc;
+            padding-top: 2px;
+        }
+        .intro-list b { display: block; color: #eef5fc; font-weight: 600; margin-bottom: 1px; }
+        .intro-tags {
+            margin-top: auto;
+            padding-top: 32px;
+            display: flex;
+            flex-wrap: wrap;
+            gap: 7px;
+        }
+        .intro-tags span {
+            font-size: 11.5px;
+            padding: 3px 9px;
+            border-radius: 4px;
+            color: rgba(199, 219, 239, .8);
+            background: rgba(56, 189, 248, .07);
+            border: 1px solid rgba(125, 211, 252, .22);
+        }
+
+        /* ---------- 右侧登录表单 ---------- */
+        .login-card {
+            flex: 1 1 48%;
+            min-width: 0;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            padding: 46px 42px 40px;
+            background: #fff;
+        }
+        .brand-name { font-size: 20px; font-weight: 700; letter-spacing: .5px; }
+        .brand-sub { font-size: 12.5px; color: var(--text-secondary); margin: 6px 0 24px; }
         .field { margin-bottom: 16px; }
         .field label { display: block; font-size: 13px; color: var(--text-secondary); margin-bottom: 6px; }
         .field input {
@@ -65,43 +197,93 @@
             color: var(--danger); font-size: 13px;
         }
         .err.show { display: block; }
-        .hint { margin-top: 18px; font-size: 12px; color: var(--text-secondary); text-align: center; line-height: 1.8; }
+        .hint { margin-top: 20px; font-size: 12px; color: var(--text-secondary); text-align: center; line-height: 1.8; }
         .hint code { background: #f1f5f9; padding: 1px 5px; border-radius: 4px; font-size: 12px; }
         .foot { margin-top: 18px; text-align: center; font-size: 12px; color: rgba(226, 232, 240, .55); }
+
+        @media (max-width: 860px) {
+            .login-shell { flex-direction: column; }
+            .login-intro { padding: 30px 26px 26px; }
+            .intro-title { font-size: 24px; }
+            .intro-desc { font-size: 12.5px; }
+            .intro-list { gap: 10px; }
+            .intro-tags { padding-top: 22px; }
+            .login-card { padding: 32px 26px 30px; }
+        }
     </style>
 </head>
 <body>
 
 <div class="login-wrap">
-    <form class="login-card" id="loginForm" autocomplete="on">
-        <div class="brand">
-            <div class="brand-icon">📹</div>
-            <div class="brand-name">视频监控平台</div>
-        </div>
-        <div class="brand-sub">GB28181 WEB ADMIN CONSOLE</div>
+    <div class="login-shell">
+        <aside class="login-intro">
+            <div class="intro-brand">
+                <div class="intro-icon">📹</div>
+                <div class="intro-brand-text">GB/T 28181 · 视频接入控制台</div>
+            </div>
 
-        <div class="err" id="errBox"></div>
+            <h1 class="intro-title">统一视频接入平台</h1>
 
-        <div class="field">
-            <label for="username">用户名</label>
-            <input type="text" id="username" name="username" placeholder="请输入用户名" autocomplete="username" />
-        </div>
-        <div class="field">
-            <label for="password">密码</label>
-            <input type="password" id="password" name="password" placeholder="请输入密码" autocomplete="current-password" />
-        </div>
+            <div class="intro-tagline">
+                <b>GB28181</b>
+                <span></span>
+            </div>
 
-        <div class="row">
-            <label><input type="checkbox" id="remember" checked /> 记住用户名</label>
-        </div>
+            <p class="intro-desc">
+                以国标接入为核心，集中管理设备、视频、录像与平台级联，结合信令追踪和媒体诊断，
+                让运行状态与问题定位有据可依。
+            </p>
 
-        <button type="submit" class="btn-login" id="btnLogin">登 录</button>
+            <ul class="intro-list">
+                <li>
+                    <span class="idx">01</span>
+                    <span><b>视频业务</b>实时预览 · 录像回放 · 级联共享</span>
+                </li>
+                <li>
+                    <span class="idx">02</span>
+                    <span><b>资源管理</b>通道授权 · 多媒体节点调度</span>
+                </li>
+                <li>
+                    <span class="idx">03</span>
+                    <span><b>运行追溯</b>SIP 追踪 · 媒体探针 · 日志审计</span>
+                </li>
+            </ul>
 
-        <div class="hint">
-            默认超级管理员：<code>admin</code> / <code>admin123</code><br />
-            登录成功后请及时在「系统管理 → 用户管理」修改密码
-        </div>
-    </form>
+            <div class="intro-tags">
+                <span>GB/T 28181</span>
+                <span>云端录像</span>
+                <span>多节点</span>
+                <span>OpenAPI</span>
+            </div>
+        </aside>
+
+        <form class="login-card" id="loginForm" autocomplete="on">
+            <div class="brand-name">账号登录</div>
+            <div class="brand-sub">请输入账号信息进入控制台</div>
+
+            <div class="err" id="errBox"></div>
+
+            <div class="field">
+                <label for="username">用户名</label>
+                <input type="text" id="username" name="username" placeholder="请输入用户名" autocomplete="username" />
+            </div>
+            <div class="field">
+                <label for="password">密码</label>
+                <input type="password" id="password" name="password" placeholder="请输入密码" autocomplete="current-password" />
+            </div>
+
+            <div class="row">
+                <label><input type="checkbox" id="remember" checked /> 记住用户名</label>
+            </div>
+
+            <button type="submit" class="btn-login" id="btnLogin">登 录</button>
+
+            <div class="hint">
+                默认超级管理员：<code>admin</code> / <code>admin123</code><br />
+                登录成功后请及时在「系统管理 → 用户管理」修改密码
+            </div>
+        </form>
+    </div>
     <div class="foot">© <span id="year"></span> GB28181.Solution</div>
 </div>
 

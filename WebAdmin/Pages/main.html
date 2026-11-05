@@ -84,10 +84,12 @@
      * 新增业务页面时在此追加即可，无需改动其它逻辑。
      */
     var MENUS = [
+        { name: '仪表盘', icon: '📈', url: '/pages/dashboard.html' },
         {
             name: '监控中心', icon: '📡', open: true, children: [
                 { name: '平台概览', icon: '📊', url: '/pages/overview.html' },
                 { name: '设备管理', icon: '📟', url: '/pages/device.html' },
+                { name: '多屏直播', icon: '🎞', url: '/pages/live-wall.html' },
                 { name: '视频广场', icon: '🎥', url: '/pages/video-square.html' },
                 { name: '设备日志', icon: '📜', url: '/pages/device-log.html' }
             ]
@@ -95,6 +97,7 @@
         {
             name: '系统管理', icon: '⚙', open: false, children: [
                 { name: '平台配置', icon: '🧩', url: '/pages/platform.html' },
+                { name: '设备级联', icon: '🔗', url: '/pages/cascade.html' },
                 { name: '流媒体服务器', icon: '🖥', url: '/pages/media.html' },
                 { name: '用户管理', icon: '👤', url: '/pages/user-manage.html' },
                 { name: '角色管理', icon: '🛡', url: '/pages/role-manage.html' },

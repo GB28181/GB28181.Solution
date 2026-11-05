@@ -134,6 +134,8 @@ namespace GB28181.Servers
             public DateTime LastKeepaliveLog = DateTime.MinValue;
             /// <summary>最近一次从离线变为在线的时间（用于控制台“上线时间”）</summary>
             public DateTime OnlineSince = DateTime.MinValue;
+            /// <summary>最近一次「离线→在线」跃变时间（首次上线也算），供注册回调判断是否重跑上线流程</summary>
+            public DateTime LastReconnectAt = DateTime.MinValue;
             /// <summary>上一次登记注册间隔样本的时间（与 LastRegister 分开，避免被 RecordInbound 覆盖）</summary>
             public DateTime LastRegisterSample = DateTime.MinValue;
             /// <summary>最近几次心跳间隔（秒），用于自适应离线判定</summary>
@@ -646,6 +648,25 @@ namespace GB28181.Servers
             if (!wasOnline || rt.OnlineSince == DateTime.MinValue)
             {
                 rt.OnlineSince = now;
+                // 离开线状态就是一次新的上线（首次上线同样算），
+                // 注册回调据此决定要不要重跑目录查询等上线流程。
+                rt.LastReconnectAt = now;
+            }
+        }
+
+        /// <summary>
+        /// 设备是否刚刚从离线变为在线（<paramref name="within"/> 时间窗内发生过跃变）。
+        /// 注意：要在本次 REGISTER 已被记录之后调用——记录时才发现跃变。
+        /// </summary>
+        public static bool JustCameOnline(string deviceId, TimeSpan within)
+        {
+            if (string.IsNullOrEmpty(deviceId)) { return false; }
+            DeviceRuntime rt = Find(deviceId);
+            if (rt == null) { return false; }
+            lock (rt.Lock)
+            {
+                return rt.LastReconnectAt != DateTime.MinValue
+                       && (DateTime.Now - rt.LastReconnectAt) <= within;
             }
         }
 

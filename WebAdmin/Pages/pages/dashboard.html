@@ -1,0 +1,512 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8" />
+    <title>仪表盘</title>
+    <link rel="stylesheet" href="../assets/css/admin.css" />
+    <style>
+        .dash-head {
+            display: flex; align-items: center; justify-content: space-between;
+            gap: 12px; flex-wrap: wrap; margin-bottom: 14px;
+        }
+        .dash-head h1 { font-size: 18px; font-weight: 700; }
+        .dash-head .sub { font-size: 12.5px; color: var(--text-secondary); margin-top: 2px; }
+        .dash-head .sub b { color: var(--primary); font-weight: 600; font-family: Consolas, Monaco, monospace; }
+
+        .dash-row { display: grid; gap: 14px; margin-bottom: 14px; }
+        .dash-row.kpi { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+        .dash-row.split { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
+
+        .kpi-card {
+            background: #fff; border: 1px solid var(--border);
+            border-radius: var(--radius-card); padding: 13px 14px;
+            min-width: 0;
+        }
+        .kpi-title {
+            display: flex; align-items: center; gap: 5px;
+            font-size: 12px; color: var(--text-secondary);
+            white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+        }
+        .kpi-value { font-size: 25px; font-weight: 700; line-height: 1.25; margin-top: 6px; }
+        .kpi-value .unit { font-size: 12px; font-weight: 500; color: var(--text-secondary); margin-left: 3px; }
+        .kpi-foot {
+            margin-top: 4px; font-size: 12px; color: var(--text-faint);
+            white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+        }
+        .kpi-foot b { color: var(--text-secondary); font-weight: 600; }
+        .kpi-foot .bad { color: var(--danger); }
+
+        .dash-card {
+            background: #fff; border: 1px solid var(--border);
+            border-radius: var(--radius-card); overflow: hidden;
+        }
+        .dash-card .hd {
+            display: flex; align-items: center; justify-content: space-between;
+            gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--border);
+        }
+        .dash-card .hd .t { font-size: 14px; font-weight: 600; }
+        .dash-card .hd .s { font-size: 12px; color: var(--text-secondary); }
+        .dash-card .bd { padding: 14px 16px; }
+
+        /* 环形图 */
+        .rings { display: flex; gap: 10px; flex-wrap: wrap; }
+        .ring-col { flex: 1 1 0; min-width: 130px; text-align: center; }
+        .ring {
+            width: 108px; height: 108px; margin: 2px auto 8px;
+            border-radius: 50%; position: relative;
+            background: conic-gradient(var(--ring-color, #2563eb) calc(var(--p, 0) * 1%), #e8eef7 0);
+        }
+        .ring::after {
+            content: ''; position: absolute; inset: 13px;
+            background: #fff; border-radius: 50%;
+        }
+        .ring .v {
+            position: absolute; inset: 0; z-index: 1;
+            display: flex; flex-direction: column; align-items: center; justify-content: center;
+        }
+        .ring .v em { font-style: normal; font-size: 19px; font-weight: 700; }
+        .ring .v i { font-style: normal; font-size: 11px; color: var(--text-faint); margin-top: 1px; }
+        .ring-name { font-size: 13px; font-weight: 600; }
+        .ring-legend { margin-top: 8px; font-size: 12px; color: var(--text-secondary); line-height: 1.9; }
+        .ring-legend span { display: inline-block; margin: 0 5px; }
+        .ring-legend b { color: var(--text); }
+
+        .trend-wrap { position: relative; }
+        .trend-legend { display: flex; gap: 16px; font-size: 12px; color: var(--text-secondary); margin-bottom: 6px; }
+        .trend-legend .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; }
+        .trend-note { margin-top: 6px; font-size: 11.5px; color: var(--text-faint); }
+
+        .node-list { display: flex; flex-direction: column; }
+        .node-item {
+            display: flex; align-items: center; gap: 10px;
+            padding: 10px 0; border-bottom: 1px dashed var(--border);
+            font-size: 13px;
+        }
+        .node-item:last-child { border-bottom: none; }
+        .node-item .nm {
+            flex: 1 1 auto; min-width: 0;
+            display: flex; align-items: center; gap: 6px;
+            overflow: hidden; white-space: nowrap;
+        }
+        .node-item .nm .txt { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+        .node-item .nm .pill { flex: none; }
+        .node-item .meta { flex: none; font-size: 12px; color: var(--text-faint); white-space: nowrap; }
+
+        .tbl-empty { padding: 26px 10px; text-align: center; color: var(--text-secondary); font-size: 13px; }
+
+        @media (max-width: 900px) {
+            .dash-row.split { grid-template-columns: minmax(0, 1fr); }
+        }
+        @media (max-width: 760px) {
+            .dash-row.kpi { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+            .dash-row.split { grid-template-columns: minmax(0, 1fr); }
+        }
+    </style>
+</head>
+<body>
+
+<div class="dash-head">
+    <div>
+        <h1>仪表盘</h1>
+        <div class="sub">GB28181 视频接入平台 · 实时数据 · <b id="clock">--:--:--</b></div>
+    </div>
+    <div>
+        <button class="btn btn-plain" id="btnProbe">探测节点</button>
+        <button class="btn btn-primary" id="btnRefresh">刷新</button>
+    </div>
+</div>
+
+<div class="dash-row kpi">
+    <div class="kpi-card">
+        <div class="kpi-title">📟 设备在线率</div>
+        <div class="kpi-value" id="kpiDevRate">—</div>
+        <div class="kpi-foot" id="kpiDevFoot">加载中…</div>
+    </div>
+    <div class="kpi-card">
+        <div class="kpi-title">🎥 通道在线率</div>
+        <div class="kpi-value" id="kpiChRate">—</div>
+        <div class="kpi-foot" id="kpiChFoot">加载中…</div>
+    </div>
+    <div class="kpi-card">
+        <div class="kpi-title">📨 SIP 信令 · 60 分钟</div>
+        <div class="kpi-value" id="kpiSip">—</div>
+        <div class="kpi-foot" id="kpiSipFoot">加载中…</div>
+    </div>
+    <div class="kpi-card">
+        <div class="kpi-title">📡 媒体响应成功率</div>
+        <div class="kpi-value" id="kpiMedia">—</div>
+        <div class="kpi-foot" id="kpiMediaFoot">加载中…</div>
+    </div>
+    <div class="kpi-card">
+        <div class="kpi-title">🖥 媒体节点</div>
+        <div class="kpi-value" id="kpiNode">—</div>
+        <div class="kpi-foot" id="kpiNodeFoot">加载中…</div>
+    </div>
+</div>
+
+<div class="dash-row split">
+    <div class="dash-card">
+        <div class="hd">
+            <div class="t">SIP 信令趋势 <span class="s">最近 60 分钟</span></div>
+            <div class="s" id="trendHint">—</div>
+        </div>
+        <div class="bd trend-wrap">
+            <div class="trend-legend">
+                <span><i class="dot" style="background:#2563eb;"></i>入站（设备 → 平台）</span>
+                <span><i class="dot" style="background:#93c5fd;"></i>出站（平台 → 设备）</span>
+            </div>
+            <div id="trendChart"></div>
+            <div class="trend-note">按分钟统计，数据来自平台进程内信令缓冲（最多 1000 条），重启后重新累计。</div>
+        </div>
+    </div>
+
+    <div class="dash-card">
+        <div class="hd"><div class="t">在线状态</div><div class="s">设备 / 通道</div></div>
+        <div class="bd">
+            <div class="rings">
+                <div class="ring-col">
+                    <div class="ring" id="ringDev" style="--ring-color:#2563eb;">
+                        <div class="v"><em id="ringDevVal">—</em><i>设备已注册</i></div>
+                    </div>
+                    <div class="ring-name">设备在线率</div>
+                    <div class="ring-legend" id="ringDevLegend">—</div>
+                </div>
+                <div class="ring-col">
+                    <div class="ring" id="ringCh" style="--ring-color:#0891b2;">
+                        <div class="v"><em id="ringChVal">—</em><i>通道已注册</i></div>
+                    </div>
+                    <div class="ring-name">通道在线率</div>
+                    <div class="ring-legend" id="ringChLegend">—</div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="dash-row split">
+    <div class="dash-card">
+        <div class="hd"><div class="t">最近设备通讯</div><div class="s">最新 10 条</div></div>
+        <div class="table-wrap">
+            <table class="data">
+                <thead>
+                <tr>
+                    <th class="nowrap" style="width:150px;">时间</th>
+                    <th class="nowrap">设备编码</th>
+                    <th class="nowrap" style="width:60px;">方向</th>
+                    <th class="nowrap" style="width:70px;">方法</th>
+                    <th>摘要</th>
+                </tr>
+                </thead>
+                <tbody id="commBody">
+                <tr><td colspan="5" class="tbl-empty">加载中…</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <div class="dash-card">
+        <div class="hd"><div class="t">媒体节点健康</div><div class="s" id="nodeHint">—</div></div>
+        <div class="bd">
+            <div class="node-list" id="nodeList">
+                <div class="tbl-empty">加载中…</div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script src="../assets/common/js/jquery-1.12.4.js"></script>
+<script src="../config/appsettings.js"></script>
+<script src="../assets/js/api.js"></script>
+<script src="../assets/js/page.js"></script>
+<script>
+    $(function () {
+        var devices = [], channels = [], commLogs = [], mediaLogs = [], servers = [];
+        var loaded = { dev: false, ch: false, comm: false, node: false };
+
+        function pad(n) { return n < 10 ? '0' + n : '' + n; }
+        function hms(d) { return pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds()); }
+        function hm(d) { return pad(d.getHours()) + ':' + pad(d.getMinutes()); }
+        function esc(v) { return GB.esc(v == null ? '' : String(v)); }
+        function parseTime(s) {
+            if (!s) { return null; }
+            var d = new Date(String(s).replace(' ', 'T'));
+            return isNaN(d.getTime()) ? null : d;
+        }
+        function pct(part, total) { return total > 0 ? part * 100 / total : 0; }
+        function pctText(v) { return (v > 0 && v < 1 ? v.toFixed(2) : v.toFixed(1)) + '%'; }
+        function setRing(id, v) {
+            var el = document.getElementById(id);
+            if (el) { el.style.setProperty('--p', String(Math.max(0, Math.min(100, v)))); }
+        }
+
+        function isOnlineDevice(d) {
+            return GB.Api.field(d, ['online', 'Online'], false) === true;
+        }
+        function isOnlineChannel(c) {
+            var s = String(GB.Api.field(c, ['status'], '')).trim().toLowerCase();
+            return s === 'on' || s === 'online' || s === '0' || s === 'true';
+        }
+        function serverStatus(s) {
+            if (GB.Api.field(s, ['online', 'Online'], null) === true) { return { cls: 'on', text: '在线', online: true }; }
+            if (GB.Api.field(s, ['message', 'Message'], '')) { return { cls: 'off', text: '离线', online: false }; }
+            return { cls: '', text: '未探测', online: false };
+        }
+
+        /* ---------------- 数据加载 ---------------- */
+        function loadDevices() {
+            $.ajax({ url: '/admin/api/devices', type: 'GET', dataType: 'json', cache: false, timeout: 10000 })
+                .done(function (rep) { devices = (rep && rep.devices) || []; })
+                .fail(function () { devices = []; })
+                .always(function () { loaded.dev = true; render(); });
+        }
+
+        function loadChannels() {
+            $.ajax({ url: '/admin/api/channels', type: 'GET', dataType: 'json', cache: false, timeout: 20000 })
+                .done(function (rep) { channels = (rep && rep.channels) || []; })
+                .fail(function () { channels = []; })
+                .always(function () { loaded.ch = true; render(); });
+        }
+
+        function loadComm() {
+            $.ajax({ url: '/admin/api/comm/logs?limit=1000', type: 'GET', dataType: 'json', cache: false, timeout: 10000 })
+                .done(function (rep) {
+                    commLogs = (rep && rep.deviceLogs) || [];
+                    mediaLogs = (rep && rep.mediaLogs) || [];
+                })
+                .fail(function () { commLogs = []; mediaLogs = []; })
+                .always(function () { loaded.comm = true; render(); });
+        }
+
+        function loadNodes() {
+            GB.Api.listMediaServers()
+                .done(function (rep) { servers = GB.Api.field(rep, ['servers', 'Servers'], []) || []; })
+                .fail(function () { servers = []; })
+                .always(function () { loaded.node = true; render(); });
+        }
+
+        function loadAll() {
+            loadDevices(); loadChannels(); loadComm(); loadNodes();
+        }
+
+        /* ---------------- KPI ---------------- */
+        function renderKpi() {
+            var dTotal = devices.length, dOnline = 0;
+            devices.forEach(function (d) { if (isOnlineDevice(d)) { dOnline++; } });
+            var cTotal = channels.length, cOnline = 0;
+            channels.forEach(function (c) { if (isOnlineChannel(c)) { cOnline++; } });
+
+            var devRate = pct(dOnline, dTotal), chRate = pct(cOnline, cTotal);
+            $('#kpiDevRate').text(dTotal ? pctText(devRate) : '—');
+            $('#kpiDevFoot').html(dTotal
+                ? ('在线 <b>' + dOnline + '</b> · 离线 <b' + (dTotal - dOnline > 0 ? ' class="bad"' : '') + '>' + (dTotal - dOnline) + '</b> · 总计 <b>' + dTotal + '</b>')
+                : '暂无设备注册');
+            $('#kpiChRate').text(cTotal ? pctText(chRate) : '—');
+            $('#kpiChFoot').html(cTotal
+                ? ('在线 <b>' + cOnline + '</b> · 离线 <b' + (cTotal - cOnline > 0 ? ' class="bad"' : '') + '>' + (cTotal - cOnline) + '</b> · 总计 <b>' + cTotal + '</b>')
+                : '暂无通道目录');
+
+            /* SIP：近 60 分钟缓冲内的信令条数 */
+            var now = new Date();
+            var start = new Date(now.getTime() - 60 * 60000);
+            var inbound = 0, outbound = 0, windowCount = 0;
+            commLogs.forEach(function (l) {
+                var t = parseTime(GB.Api.field(l, ['time'], ''));
+                if (!t || t < start) { return; }
+                windowCount++;
+                var dir = String(GB.Api.field(l, ['direction'], '')).toUpperCase();
+                if (dir === 'OUT') { outbound++; } else { inbound++; }
+            });
+            $('#kpiSip').html(windowCount + '<span class="unit">条</span>');
+            $('#kpiSipFoot').html('入站 <b>' + inbound + '</b> · 出站 <b>' + outbound + '</b>');
+
+            /* 媒体响应 */
+            var mTotal = mediaLogs.length, mOk = 0, mLatency = 0;
+            mediaLogs.forEach(function (m) {
+                if (GB.Api.field(m, ['success'], false) === true) { mOk++; }
+                mLatency += Number(GB.Api.field(m, ['latencyMs'], 0)) || 0;
+            });
+            $('#kpiMedia').text(mTotal ? pctText(pct(mOk, mTotal)) : '—');
+            $('#kpiMediaFoot').html(mTotal
+                ? ('样本 <b>' + mTotal + '</b> · 平均 <b>' + Math.round(mLatency / mTotal) + '</b> ms')
+                : '暂无媒体调用记录');
+
+            /* 节点 */
+            var sTotal = servers.length, sOnline = 0, streams = 0, clients = 0;
+            servers.forEach(function (s) {
+                if (serverStatus(s).online) { sOnline++; }
+                streams += Number(GB.Api.field(s, ['streams', 'Streams'], 0)) || 0;
+                clients += Number(GB.Api.field(s, ['clients', 'Clients'], 0)) || 0;
+            });
+            $('#kpiNode').text(sTotal ? (sOnline + '/' + sTotal) : '—');
+            $('#kpiNodeFoot').html(sTotal
+                ? ('流 <b>' + streams + '</b> · 观看者 <b>' + clients + '</b>')
+                : '未配置流媒体服务器');
+
+            /* 环形图 */
+            setRing('ringDev', devRate);
+            setRing('ringCh', chRate);
+            $('#ringDevVal').text(dTotal ? pctText(devRate) : '—');
+            $('#ringChVal').text(cTotal ? pctText(chRate) : '—');
+            $('#ringDevLegend').html('在线 <span><b>' + dOnline + '</b></span> 离线 <span><b>' + (dTotal - dOnline) + '</b></span> 总计 <span><b>' + dTotal + '</b></span>');
+            $('#ringChLegend').html('在线 <span><b>' + cOnline + '</b></span> 离线 <span><b>' + (cTotal - cOnline) + '</b></span> 总计 <span><b>' + cTotal + '</b></span>');
+        }
+
+        /* ---------------- 趋势图 ---------------- */
+        function renderTrend() {
+            var minutes = 60;
+            var now = new Date();
+            now.setSeconds(0, 0);
+            var start = new Date(now.getTime() - (minutes - 1) * 60000);
+
+            var inSeries = new Array(minutes), outSeries = new Array(minutes);
+            for (var i = 0; i < minutes; i++) { inSeries[i] = 0; outSeries[i] = 0; }
+
+            commLogs.forEach(function (l) {
+                var t = parseTime(GB.Api.field(l, ['time'], ''));
+                if (!t || t < start) { return; }
+                var idx = Math.floor((t.getTime() - start.getTime()) / 60000);
+                if (idx < 0 || idx >= minutes) { return; }
+                var dir = String(GB.Api.field(l, ['direction'], '')).toUpperCase();
+                if (dir === 'OUT') { outSeries[idx]++; } else { inSeries[idx]++; }
+            });
+
+            var total = 0, peak = 1;
+            for (var k = 0; k < minutes; k++) {
+                total += inSeries[k] + outSeries[k];
+                peak = Math.max(peak, inSeries[k], outSeries[k]);
+            }
+            $('#trendHint').text('共 ' + total + ' 条 · 峰值 ' + peak + '/分钟');
+
+            var W = 760, H = 210, padL = 34, padR = 8, padT = 10, padB = 24;
+            var plotW = W - padL - padR, plotH = H - padT - padB;
+            var yMax = Math.max(2, Math.ceil(peak * 1.15));
+
+            function x(i) { return padL + plotW * (i / (minutes - 1)); }
+            function y(v) { return padT + plotH - plotH * (v / yMax); }
+
+            var svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" height="210" ' +
+                'preserveAspectRatio="none" style="display:block;">';
+
+            /* 横向网格 + y 轴刻度 */
+            for (var g = 0; g <= 3; g++) {
+                var gy = padT + plotH * g / 3;
+                var gv = Math.round(yMax * (3 - g) / 3);
+                svg += '<line x1="' + padL + '" y1="' + gy + '" x2="' + (W - padR) + '" y2="' + gy +
+                    '" stroke="#eef2f7" stroke-width="1" vector-effect="non-scaling-stroke"/>';
+                svg += '<text x="' + (padL - 6) + '" y="' + (gy + 3.5) + '" text-anchor="end" ' +
+                    'font-size="10" fill="#94a3b8">' + gv + '</text>';
+            }
+
+            function buildPath(series) {
+                var pts = [];
+                for (var i = 0; i < minutes; i++) { pts.push(x(i) + ',' + y(series[i])); }
+                return pts.join(' ');
+            }
+
+            var inPts = buildPath(inSeries);
+            var outPts = buildPath(outSeries);
+            var area = padL + ',' + (padT + plotH) + ' ' + inPts + ' ' + (W - padR) + ',' + (padT + plotH);
+
+            svg += '<polygon points="' + area + '" fill="rgba(37,99,235,.10)"/>';
+            svg += '<polyline points="' + inPts + '" fill="none" stroke="#2563eb" stroke-width="1.8" ' +
+                'stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/>';
+            svg += '<polyline points="' + outPts + '" fill="none" stroke="#93c5fd" stroke-width="1.4" ' +
+                'stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/>';
+
+            /* x 轴时间刻度 */
+            for (var t2 = 0; t2 <= 4; t2++) {
+                var idx2 = Math.round((minutes - 1) * t2 / 4);
+                var tm = new Date(start.getTime() + idx2 * 60000);
+                var anchor = t2 === 0 ? 'start' : (t2 === 4 ? 'end' : 'middle');
+                var lx = t2 === 0 ? padL : (t2 === 4 ? (W - padR) : x(idx2));
+                svg += '<text x="' + lx + '" y="' + (H - 7) + '" text-anchor="' + anchor + '" ' +
+                    'font-size="10" fill="#94a3b8">' + hm(tm) + '</text>';
+            }
+
+            svg += '</svg>';
+            $('#trendChart').html(svg);
+        }
+
+        /* ---------------- 通讯记录 ---------------- */
+        function renderComm() {
+            var list = commLogs.slice(0, 10);
+            if (!list.length) {
+                $('#commBody').html('<tr><td colspan="5" class="tbl-empty">暂无通讯记录（设备注册/心跳/点播后会在此出现）</td></tr>');
+                return;
+            }
+            var html = '';
+            list.forEach(function (l) {
+                var dir = String(GB.Api.field(l, ['direction'], '')).toUpperCase();
+                var dirPill = dir === 'OUT'
+                    ? '<span class="pill">出</span>'
+                    : '<span class="pill brand">入</span>';
+                html += '<tr>' +
+                    '<td class="mono nowrap">' + esc(GB.Api.field(l, ['time'], '')) + '</td>' +
+                    '<td class="mono nowrap">' + esc(GB.Api.field(l, ['deviceId'], '')) + '</td>' +
+                    '<td class="nowrap">' + dirPill + '</td>' +
+                    '<td class="nowrap">' + esc(GB.Api.field(l, ['method'], '')) + '</td>' +
+                    '<td>' + esc(GB.Api.field(l, ['summary'], '')) + '</td>' +
+                    '</tr>';
+            });
+            $('#commBody').html(html);
+        }
+
+        /* ---------------- 节点健康 ---------------- */
+        function renderNodes() {
+            if (!servers.length) {
+                $('#nodeHint').text('—');
+                $('#nodeList').html('<div class="tbl-empty">未配置流媒体服务器</div>');
+                return;
+            }
+            var online = 0;
+            servers.forEach(function (s) { if (serverStatus(s).online) { online++; } });
+            $('#nodeHint').text(online + '/' + servers.length + ' 节点正常');
+
+            var html = '';
+            servers.forEach(function (s) {
+                var st = serverStatus(s);
+                var name = GB.Api.field(s, ['name'], '未命名');
+                var active = GB.Api.field(s, ['active', 'Active'], false) === true;
+                var streams = Number(GB.Api.field(s, ['streams'], 0)) || 0;
+                var clients = Number(GB.Api.field(s, ['clients'], 0)) || 0;
+                var latency = Number(GB.Api.field(s, ['latencyMs'], 0)) || 0;
+                html += '<div class="node-item">' +
+                    '<span class="pill ' + st.cls + '">' + st.text + '</span>' +
+                    '<span class="nm"><span class="txt">' + esc(name) + '</span>' +
+                    (active ? '<span class="pill brand">当前</span>' : '') + '</span>' +
+                    '<span class="meta">流 ' + streams + ' · 观看 ' + clients + (latency ? ' · ' + latency + 'ms' : '') + '</span>' +
+                    '</div>';
+            });
+            $('#nodeList').html(html);
+        }
+
+        function render() {
+            if (loaded.dev && loaded.ch) { renderKpi(); }
+            if (loaded.comm) { renderKpi(); renderTrend(); renderComm(); }
+            if (loaded.node) { renderKpi(); renderNodes(); }
+        }
+
+        /* ---------------- 时钟 / 交互 ---------------- */
+        function tick() { $('#clock').text(hms(new Date())); }
+
+        $('#btnRefresh').on('click', function () {
+            loadAll();
+        });
+
+        $('#btnProbe').on('click', function () {
+            var $b = $(this).prop('disabled', true).text('探测中…');
+            GB.Api.probeAllMediaServers()
+                .always(function () {
+                    $b.prop('disabled', false).text('探测节点');
+                    loadNodes(); loadComm();
+                });
+        });
+
+        tick();
+        setInterval(tick, 1000);
+        loadAll();
+        setInterval(loadAll, 15000);
+    });
+</script>
+</body>
+</html>

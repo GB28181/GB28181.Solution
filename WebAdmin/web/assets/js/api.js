@@ -86,16 +86,17 @@
      * ------------------------------------------------------------------ */
 
     /** 原始 POST：返回 jQuery Promise，便于页面自行 done/fail */
-    function post(method, body) {
+    function post(method, body, timeoutMs) {
         return jQuery.ajax({
             url: prefix + method,
             type: 'POST',
             contentType: 'application/json; charset=utf-8',
             dataType: 'json',
             data: JSON.stringify(body || {}),
-            /* 客户端兜底超时：服务端目录/状态查询最长等待 10 秒后返回空结果，
-               这里放宽到 30 秒，避免后端异常时页面无限转圈 */
-            timeout: 30000
+            /* 客户端兜底超时：目录/状态查询等待较短；录像检索这类要等设备异步上报的
+               接口可传更长的 timeoutMs（海康 NVR 检索大时间窗实测 30 秒+才上报）。
+               默认 30 秒，避免后端异常时页面无限转圈。 */
+            timeout: timeoutMs || 30000
         });
     }
 
@@ -478,7 +479,7 @@
         /**
          * 获取播放地址（统一能力入口）：按当前使用的流媒体服务器类型生成可播放 URL
          * @param {string} stream 流名（内置流媒体 / ZLM 为 SSRC 十六进制大写）
-         * @returns {object} {success, message, type, app, flv_url, hls_url}
+         * @returns {object} {success, message, type, app, flvUrl, hlsUrl}
          */
         getPlayUrl: function (stream) {
             return post('/MediaServer/GetPlayUrl', { stream: stream || '' });
@@ -649,14 +650,14 @@
          * 说明：该 proto 原始版本未声明 google.api.http，已补上 REST 路径。
          * -------------------------------------------------------------- */
 
-        /** 录像文件检索 */
+        /** 录像文件检索（设备异步上报，检索大时间窗可能 30 秒+，超时放宽到 90 秒） */
         recordQuery: function (o) {
             return post('/VideoOnDemand/RecordFileQuery', {
                 deviceid: o.deviceid,
                 start_time: toGbTime(o.beginTime),
                 end_time: toGbTime(o.endTime),
                 type: o.type || 'all'
-            });
+            }, 90000);
         },
 
         /* --------------------------------------------------------------

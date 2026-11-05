@@ -408,8 +408,19 @@ namespace GB28181.Server.OpenApi.Controllers
             {
                 return;
             }
-            _sipServiceDirector.SetKeepAlive(gbid + "," + sessionId);
+            _sipServiceDirector.SetKeepAlive(gbid + "," + sessionId, BusinessTypeOf(businessType));
             PlaySessionRecorder.RecordStart(gbid, sessionId, businessType, mediaIp, mediaPort, ssrc);
+        }
+
+        /// <summary>业务类型字符串 → 保活表用的数值（0=实时 1=回放 2=下载）</summary>
+        private static int BusinessTypeOf(string businessType)
+        {
+            switch ((businessType ?? string.Empty).ToUpperInvariant())
+            {
+                case "PLAYBACK": return 1;
+                case "DOWNLOAD": return 2;
+                default: return 0;
+            }
         }
 
         /// <summary>

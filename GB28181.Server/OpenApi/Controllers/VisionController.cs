@@ -619,7 +619,7 @@ namespace GB28181.Server.OpenApi.Controllers
             {
                 StopLiveNoLock(gbid); // 清理旧会话
                 string key = gbid + "," + sessionId;
-                _sip.SetKeepAlive(key);
+                _sip.SetKeepAlive(key, 0);
                 var ctx = new LiveCtx { Gbid = gbid, SsrcHex = ssrcHex, SessionId = sessionId, Sequence = sequence };
                 ctx.KeepTimer = new Timer(_ =>
                 {

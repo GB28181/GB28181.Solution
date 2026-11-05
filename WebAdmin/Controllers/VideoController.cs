@@ -18,4 +18,10 @@ public sealed class VideoController : ControllerBase
 
     [HttpGet("/pages/playback.html")]
     public IActionResult Playback() => _pages.Get("pages/playback.html");
+
+    [HttpGet("/pages/cloud-record.html")]
+    public IActionResult CloudRecord() => _pages.Get("pages/cloud-record.html");
+
+    [HttpGet("/pages/live-wall.html")]
+    public IActionResult LiveWall() => _pages.Get("pages/live-wall.html");
 }

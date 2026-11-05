@@ -23,6 +23,24 @@ namespace GB28181.Servers
         public int RecvPort;
     }
 
+    /// <summary>
+    /// 一路点播会话的保活快照（供心跳超时清扫判断该不该主动停流）。
+    /// </summary>
+    public sealed class KeepAliveInfo
+    {
+        /// <summary>保活键：设备/通道编码 + "," + 会话标识</summary>
+        public string Key;
+        /// <summary>最后一次心跳时间</summary>
+        public DateTime LastSeen;
+        /// <summary>业务类型：0=实时 1=回放 2=下载</summary>
+        public int BusinessType;
+        /// <summary>
+        /// 是否收到过 KeepAlive。只有心跳过的会话才参与超时停流，
+        /// 避免误停「不调用保活接口」的第三方接口调用方发起的点播。
+        /// </summary>
+        public bool HeartbeatSeen;
+    }
+
     public interface ISIPServiceDirector
     {
         Queue<NotifyCatalog.Item> NotifyCatalogItem { get; }
@@ -60,8 +78,14 @@ namespace GB28181.Servers
 
         // ---- 点播会话保活表（key = 设备编码 + "," + CallId，滑动过期自动清理）----
 
-        /// <summary>登记/刷新保活（会话开始或 KeepAlive 接口调用）</summary>
+        /// <summary>刷新保活（KeepAlive 接口调用），同时标记该会话「客户端有心跳」</summary>
         void SetKeepAlive(string key);
+
+        /// <summary>登记/刷新保活，并记录业务类型（0=实时 1=回放 2=下载）</summary>
+        void SetKeepAlive(string key, int businessType);
+
+        /// <summary>保活表快照（含业务类型、是否收到过心跳；供心跳超时清扫）</summary>
+        IEnumerable<KeepAliveInfo> GetAllKeepAliveInfo();
 
         /// <summary>保活记录是否存在且未过期</summary>
         bool ContainsKeepAlive(string key);

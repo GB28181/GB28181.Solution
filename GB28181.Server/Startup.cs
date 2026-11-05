@@ -55,6 +55,8 @@ namespace GB28181.Service
             services.AddHostedService<GBService>();
             // 流媒体服务器状态定时探查：间隔由 Config/schedule.db 的 probe_schedule 表驱动
             services.AddHostedService<GB28181.Server.BackgroundJobs.MediaProbeScheduler>();
+            // 点播会话心跳超时清扫：播放页关掉后心跳消失，超时主动向设备停流
+            services.AddHostedService<GB28181.Server.BackgroundJobs.LiveSessionHeartbeatReaper>();
             // 设备/通道/注册记录持久化（SQLite: Config/gb28181.db），重启后控制台仍有历史
             services.AddHostedService<GB28181.Server.Data.DevicePersistenceService>();
             // 监控后台（WebAdmin）专用接口的服务层；接口挂在 /admin/api，与 /v1 公开接口分开
@@ -86,8 +88,18 @@ namespace GB28181.Service
                             .AddSingleton<ISIPServiceDirector, SIPServiceDirector>()
                             .AddTransient<ISIPMonitorCore, SIPMonitorCore>()
                             .AddSingleton<ISipMessageCore, SIPMessageCore>()
-                            .AddSingleton<ISIPTransport, SIPTransport>()
-                            .AddTransient<ISIPTransactionEngine, SIPTransactionEngine>()
+                            // 事务引擎必须单例：SIPTransport 的所有进行中事务都挂在它上面，
+                            // 用 Transient 会让入站消息和事务清理操作不同的实例。
+                            .AddSingleton<ISIPTransactionEngine, SIPTransactionEngine>()
+                            // 必须显式传 queueIncoming=true：
+                            // 直接 AddSingleton<ISIPTransport, SIPTransport>() 时，DI 会选中
+                            // SIPTransport(ISIPTransactionEngine, bool queueIncoming = false) 这个重载，
+                            // 结果 m_queueIncoming=false → 入站处理线程（ProcessInMessage）不启动 →
+                            // RemoveExpiredTransactions() 永不执行 → 事务只增不减，累计到
+                            // MaxReliableTranismissionsCount(5000) 后所有 SIP 请求（含点播 INVITE）
+                            // 报 “Pending transactions list is full.”（实测约 4.8 小时后复现）。
+                            .AddSingleton<ISIPTransport>(sp => new SIPTransport(
+                                sp.GetRequiredService<ISIPTransactionEngine>(), true))
                             .AddSingleton<ISIPRegistrarCore, SIPRegistrarCore>()
                             .AddSingleton<IMemoCache<Camera>, DeviceObjectCache>()
                             .AddScoped<VideoSession.VideoSessionBase, SSMediaSessionImpl>()

@@ -15,13 +15,15 @@ namespace GB28181.Server.Data
         public int SortOrder { get; set; }
     }
 
-    /// <summary>设备在平台侧的附加信息（名称 / 所属位置 / 标签），与 SIP 运行状态分开存</summary>
+    /// <summary>设备在平台侧的附加信息（名称 / 所属位置 / 标签 / 设备形态），与 SIP 运行状态分开存</summary>
     internal sealed class DeviceProfile
     {
         public string DeviceId { get; set; }
         public string Alias { get; set; }
         public long? LocationId { get; set; }
         public string Tags { get; set; }
+        /// <summary>设备形态：normal=普通设备，virtual=虚拟设备</summary>
+        public string Form { get; set; }
     }
 
     /// <summary>
@@ -198,7 +200,7 @@ VALUES($p, $n, $o, $t, $t); SELECT last_insert_rowid();";
             using (SqliteConnection conn = GbDatabase.Open())
             using (SqliteCommand cmd = conn.CreateCommand())
             {
-                cmd.CommandText = "SELECT device_id, alias, location_id, tags FROM gb_device;";
+                cmd.CommandText = "SELECT device_id, alias, location_id, tags, device_form FROM gb_device;";
                 using (SqliteDataReader reader = cmd.ExecuteReader())
                 {
                     while (reader.Read())
@@ -210,7 +212,8 @@ VALUES($p, $n, $o, $t, $t); SELECT last_insert_rowid();";
                             DeviceId = id,
                             Alias = reader.IsDBNull(1) ? "" : reader.GetString(1),
                             LocationId = reader.IsDBNull(2) ? (long?)null : reader.GetInt64(2),
-                            Tags = reader.IsDBNull(3) ? "" : reader.GetString(3)
+                            Tags = reader.IsDBNull(3) ? "" : reader.GetString(3),
+                            Form = reader.IsDBNull(4) ? "" : reader.GetString(4)
                         };
                     }
                 }
@@ -218,20 +221,23 @@ VALUES($p, $n, $o, $t, $t); SELECT last_insert_rowid();";
             return map;
         }
 
-        /// <summary>更新设备的名称 / 所属位置 / 标签（只动这三列，不影响注册状态）。</summary>
-        internal static void UpdateProfile(string deviceId, string alias, long? locationId, string tags)
+        /// <summary>更新设备的名称 / 所属位置 / 标签 / 设备形态（只动这四列，不影响注册状态）。</summary>
+        internal static void UpdateProfile(string deviceId, string alias, long? locationId, string tags, string form)
         {
             if (string.IsNullOrWhiteSpace(deviceId)) { throw new ArgumentException("缺少设备编码"); }
+            string normalizedForm = string.Equals((form ?? "").Trim(), "virtual", StringComparison.OrdinalIgnoreCase)
+                ? "virtual" : "normal";
             GbDatabase.Ensure();
             SqliteWriteQueue.Run(GbDatabase.ConnStr, conn =>
             {
                 using (SqliteCommand cmd = conn.CreateCommand())
                 {
-                    cmd.CommandText = @"UPDATE gb_device SET alias=$a, location_id=$l, tags=$t, updated_at=$u
+                    cmd.CommandText = @"UPDATE gb_device SET alias=$a, location_id=$l, tags=$t, device_form=$f, updated_at=$u
 WHERE device_id=$id;";
                     cmd.Parameters.AddWithValue("$a", (alias ?? "").Trim());
                     cmd.Parameters.AddWithValue("$l", (object)locationId ?? DBNull.Value);
                     cmd.Parameters.AddWithValue("$t", (tags ?? "").Trim());
+                    cmd.Parameters.AddWithValue("$f", normalizedForm);
                     cmd.Parameters.AddWithValue("$u", DateTime.Now.ToString(TimeFmt));
                     cmd.Parameters.AddWithValue("$id", deviceId.Trim());
                     cmd.ExecuteNonQuery();
@@ -305,7 +311,7 @@ GROUP BY device_id;";
 
                     using (SqliteCommand q = conn.CreateCommand())
                     {
-                        q.CommandText = "UPDATE gb_device SET tags = $t, updated_at = $u WHERE device_id = $id;";
+                        q.CommandText = "UPDATE gb_device SET tags = $t, device_form = 'virtual', updated_at = $u WHERE device_id = $id;";
                         q.Parameters.AddWithValue("$t", string.Join(",", items));
                         q.Parameters.AddWithValue("$u", DateTime.Now.ToString(TimeFmt));
                         q.Parameters.AddWithValue("$id", pair.Key);

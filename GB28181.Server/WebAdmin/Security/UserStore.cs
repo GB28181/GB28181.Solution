@@ -67,9 +67,11 @@ namespace GB28181.Server.WebAdmin.Security
         {
             new PermissionItem { Group = "监控中心", Path = "/pages/overview.html", Name = "平台概览" },
             new PermissionItem { Group = "监控中心", Path = "/pages/device.html", Name = "设备管理" },
+            new PermissionItem { Group = "监控中心", Path = "/pages/live-wall.html", Name = "多屏直播" },
             new PermissionItem { Group = "监控中心", Path = "/pages/video-square.html", Name = "视频广场" },
             new PermissionItem { Group = "监控中心", Path = "/pages/device-log.html", Name = "设备日志" },
             new PermissionItem { Group = "系统管理", Path = "/pages/platform.html", Name = "平台配置" },
+            new PermissionItem { Group = "系统管理", Path = "/pages/cascade.html", Name = "设备级联" },
             new PermissionItem { Group = "系统管理", Path = "/pages/media.html", Name = "流媒体服务器" },
             new PermissionItem { Group = "系统管理", Path = "/pages/user-manage.html", Name = "用户管理" },
             new PermissionItem { Group = "系统管理", Path = "/pages/role-manage.html", Name = "角色管理" },
@@ -96,7 +98,7 @@ namespace GB28181.Server.WebAdmin.Security
                 {
                     InsertRoleIfMissing(conn, AdminRoleCode, "超级管理员", "拥有全部菜单与账号管理权限", "*", true, now);
                     InsertRoleIfMissing(conn, "operator", "运维人员",
-                        "设备监控与日志查看", "/pages/overview.html,/pages/device.html,/pages/video-square.html,/pages/device-log.html",
+                        "设备监控与日志查看", "/pages/overview.html,/pages/device.html,/pages/live-wall.html,/pages/video-square.html,/pages/device-log.html",
                         true, now);
                     InsertRoleIfMissing(conn, "viewer", "只读用户", "仅查看概览与日志",
                         "/pages/overview.html,/pages/device-log.html", true, now);
