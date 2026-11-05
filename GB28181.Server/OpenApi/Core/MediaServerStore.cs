@@ -212,6 +212,10 @@ namespace GB28181.Server.OpenApi.Core
                     cfg.ApiBase = request.ApiBase.Trim().TrimEnd('/');
                     cfg.Secret = (request.Secret ?? string.Empty).Trim();
                     cfg.MediaIp = (request.MediaIp ?? string.Empty).Trim();
+                    if (request.ExternalMediaIp != null)
+                    {
+                        cfg.ExternalMediaIp = request.ExternalMediaIp.Trim();
+                    }
                     cfg.RtpPort = request.RtpPort;
                     // 控制台表单没有 WebRTC 端口字段，0 表示「保持原值」，避免保存时被清掉
                     if (request.WebRtcPort > 0)
@@ -779,6 +783,8 @@ namespace GB28181.Server.OpenApi.Core
             public string ApiBase { get; set; }
             public string Secret { get; set; }
             public string MediaIp { get; set; }
+            /// <summary>对外（公网）收流地址：设备经隧道/公网 NAT 接入时，内网地址不可达，改用它</summary>
+            public string ExternalMediaIp { get; set; }
             public int RtpPort { get; set; }
             public string PlayBase { get; set; }
             public string App { get; set; }
@@ -972,6 +978,7 @@ namespace GB28181.Server.OpenApi.Core
                 ApiBase = s.ApiBase ?? string.Empty,
                 Secret = s.Secret ?? string.Empty,
                 MediaIp = s.MediaIp ?? string.Empty,
+                ExternalMediaIp = s.ExternalMediaIp ?? string.Empty,
                 RtpPort = s.RtpPort,
                 PlayBase = s.PlayBase ?? string.Empty,
                 App = s.App ?? string.Empty,
@@ -1012,6 +1019,7 @@ namespace GB28181.Server.OpenApi.Core
                 ApiBase = x.ApiBase,
                 Secret = x.Secret,
                 MediaIp = x.MediaIp,
+                ExternalMediaIp = x.ExternalMediaIp,
                 RtpPort = x.RtpPort,
                 PlayBase = x.PlayBase,
                 App = x.App,
@@ -1041,6 +1049,8 @@ namespace GB28181.Server.OpenApi.Core
         public string ApiBase { get; set; }
         public string Secret { get; set; }
         public string MediaIp { get; set; }
+        /// <summary>对外（公网）收流地址；为空表示所有设备都走 MediaIp</summary>
+        public string ExternalMediaIp { get; set; }
         public int RtpPort { get; set; }
         public string PlayBase { get; set; }
         public string App { get; set; }

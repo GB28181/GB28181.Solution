@@ -18,8 +18,9 @@ namespace GB28181.Server.OpenApi.Controllers
     [Route("open/api/record")]
     public class RecordController : ControllerBase
     {
-        /// <summary>录像查询等待上限（秒）。设备检索结果是异步上报的，超时即返回失败，避免请求被永久挂住</summary>
-        private const int RecordWaitSeconds = 10;
+        /// <summary>录像查询等待上限（秒）。设备检索结果是异步上报的，超时即返回失败，避免请求被永久挂住。
+        /// 海康等 NVR 检索大时间段时索引扫描慢，实测约 30 秒才上报，10 秒会误判「设备未响应」。</summary>
+        private const int RecordWaitSeconds = 45;
 
         private readonly ISIPServiceDirector _sipServiceDirector;
 

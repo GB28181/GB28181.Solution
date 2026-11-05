@@ -70,6 +70,10 @@
                 <input type="text" id="fMediaIp" class="w-160" placeholder="设备把流发到这里" />
             </div>
             <div class="form-item">
+                <label>对外收流 IP</label>
+                <input type="text" id="fExternalMediaIp" class="w-160" placeholder="公网 IP（经隧道/NAT 接入的设备用）" />
+            </div>
+            <div class="form-item">
                 <label>收流端口</label>
                 <input type="number" id="fRtpPort" class="w-120" placeholder="9000" min="0" max="65535" />
             </div>
@@ -137,6 +141,7 @@
             $('#fSecret').val(GB.Api.field(o, ['secret'], ''));
             $('#fPlayBase').val(GB.Api.field(o, ['playBase'], ''));
             $('#fMediaIp').val(GB.Api.field(o, ['mediaIp'], ''));
+            $('#fExternalMediaIp').val(GB.Api.field(o, ['externalMediaIp'], ''));
             $('#fRtpPort').val(GB.Api.field(o, ['rtpPort'], '') || '');
             $('#fApp').val(GB.Api.field(o, ['app'], ''));
             $('#fRemark').val(GB.Api.field(o, ['remark'], ''));
@@ -180,6 +185,7 @@
                 secret: $.trim($('#fSecret').val()),
                 playBase: $.trim($('#fPlayBase').val()),
                 mediaIp: $.trim($('#fMediaIp').val()),
+                externalMediaIp: $.trim($('#fExternalMediaIp').val()),
                 rtpPort: parseInt($('#fRtpPort').val(), 10) || 0,
                 app: $.trim($('#fApp').val()),
                 remark: $.trim($('#fRemark').val()),

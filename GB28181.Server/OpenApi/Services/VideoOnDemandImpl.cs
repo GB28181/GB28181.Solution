@@ -20,8 +20,9 @@ namespace GB28181.Service.Protos.VideoRecord
         private static ILog logger = LogManager.GetLogger("RpcServer");
         private ISIPServiceDirector _sipServiceDirector = null;
 
-        /// <summary>录像查询等待上限（秒）。设备检索结果是异步上报的，超时即返回空结果，避免请求被永久挂住</summary>
-        private const int RecordWaitSeconds = 10;
+        /// <summary>录像查询等待上限（秒）。设备检索结果是异步上报的，超时即返回空结果，避免请求被永久挂住。
+        /// 海康等 NVR 检索大时间段时索引扫描慢，实测约 30 秒才上报，10 秒会误判「设备未响应」。</summary>
+        private const int RecordWaitSeconds = 45;
 
         public VideoOnDemandImpl(ISIPServiceDirector sipServiceDirector)
         {

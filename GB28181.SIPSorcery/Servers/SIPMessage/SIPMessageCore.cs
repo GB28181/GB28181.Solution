@@ -672,7 +672,21 @@ namespace GB28181.Servers.SIPMessages
                     {
                         // string ip = GetReceiveIP(response.Body);
                         // int port = GetReceivePort(response.Body, SDPMediaTypesEnum.video)
-                        _nodeMonitorService[response.Header.To.ToURI.User].AckRequest(response);
+                        // 多通道 NVR 的 INVITE To 是通道编码（不在设备注册表里）：
+                        // 先按 To 用户找节点，找不到再按 Call-ID 反查持有该会话的设备节点。
+                        if (!_nodeMonitorService.TryGetValue(response.Header.To.ToURI.User, out ISIPMonitorCore monitor))
+                        {
+                            monitor = _nodeMonitorService.Values.FirstOrDefault(m => m.HasSession(response.Header.CallId));
+                        }
+                        if (monitor == null)
+                        {
+                            logger.Warn("找不到点播会话对应的设备节点，忽略 200 OK。To="
+                                + response.Header.To.ToURI.User + "，CallId=" + response.Header.CallId);
+                        }
+                        else
+                        {
+                            monitor.AckRequest(response);
+                        }
                         //  _nodeMonitorService[response.Header.To.ToURI.User].AckRequest(response.Header.To.ToTag, ip, port);
 
                     }
@@ -717,8 +731,16 @@ namespace GB28181.Servers.SIPMessages
             try
             {
                 if (response?.Header?.To?.ToURI?.User == null
-                    || _nodeMonitorService == null
-                    || !_nodeMonitorService.TryGetValue(response.Header.To.ToURI.User, out ISIPMonitorCore monitor))
+                    || _nodeMonitorService == null)
+                {
+                    return;
+                }
+                // 多通道 NVR：To 是通道编码，注册表里没有，按 Call-ID 反查发起会话的节点
+                if (!_nodeMonitorService.TryGetValue(response.Header.To.ToURI.User, out ISIPMonitorCore monitor))
+                {
+                    monitor = _nodeMonitorService.Values.FirstOrDefault(m => m.HasSession(response.Header.CallId));
+                }
+                if (monitor == null)
                 {
                     return;
                 }

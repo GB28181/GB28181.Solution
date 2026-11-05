@@ -75,8 +75,8 @@ namespace GB28181.Servers
         /// </summary>
         /// <param name="beginTime">开始时间</param>
         /// <param name="endTime">结束时间</param>
-        void BackVideoReq(DateTime beginTime, DateTime endTime);
-        Tuple<int, string> BackVideoReq(ulong beginTime, ulong endTime, int[] mediaPort, string receiveIP, bool needResult = false);
+        void BackVideoReq(DateTime beginTime, DateTime endTime, string subjectId = null);
+        Tuple<int, string> BackVideoReq(ulong beginTime, ulong endTime, int[] mediaPort, string receiveIP, bool needResult = false, string subjectId = null);
 
         /// <summary>
         /// 录像文件下载请求

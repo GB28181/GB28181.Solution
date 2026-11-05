@@ -266,6 +266,7 @@
                         '<td class="nowrap">' + GB.esc(type) + '</td>' +
                         '<td class="actions">' +
                         '<button class="btn btn-plain" data-act="playback" ' +
+                        'data-gbid="' + GB.esc(GB.Api.field(it, ['deviceId', 'DeviceID'], '')) + '" ' +
                         'data-start="' + GB.esc(st) + '" data-end="' + GB.esc(et) + '">回放</button>' +
                         '<button class="btn btn-plain" data-act="download" ' +
                         'data-start="' + GB.esc(st) + '" data-end="' + GB.esc(et) + '">下载</button>' +
@@ -279,17 +280,18 @@
         }
 
         /* ---------------- 开始回放 ---------------- */
-        function startPlayback(begin, end) {
-            var id = gbid();
-            if (!id) { GB.toast('请填写设备编码'); return; }
+        /** begin/end 时间段；id 为回放目标通道编码（录像行自带，多通道 NVR 必须用它回放） */
+        function startPlayback(begin, end, id) {
+            var target = id || gbid();
+            if (!target) { GB.toast('请填写设备编码'); return; }
 
             var media = collectMedia();
             var ip = media.ip;
             var port = media.port;
             if (!ip || !port) { GB.toast('请先在「流媒体服务器」里配置收流端口'); return; }
 
-            GB.log('#logBox', '调用 StartPlayback：' + id + '，' + begin + ' ~ ' + end);
-            GB.Api.startPlayback({ gbid: id, ipaddr: ip, port: port, beginTime: begin, endTime: end })
+            GB.log('#logBox', '调用 StartPlayback：' + target + '，' + begin + ' ~ ' + end);
+            GB.Api.startPlayback({ gbid: target, ipaddr: ip, port: port, beginTime: begin, endTime: end })
                 .done(function (reply) {
                     var st = GB.Api.statusOf(reply);
                     var hdr = GB.Api.field(reply, ['hdr', 'Hdr'], {}) || {};
@@ -298,7 +300,7 @@
                     var rip = GB.Api.field(reply, ['ipaddr', 'Ipaddr'], '');
                     var rport = GB.Api.field(reply, ['port', 'Port'], '');
 
-                    session = { sessionid: sid, sequence: seq, gbid: id, businessType: 1 };
+                    session = { sessionid: sid, sequence: seq, gbid: target, businessType: 1 };
                     $('#infoIp').text(rip || '—');
                     $('#infoPort').text(rport || '—');
                     $('#infoSeq').text(seq === '' ? '—' : seq);
@@ -508,7 +510,7 @@
         $('#deviceId').on('keydown', function (e) { if (e.keyCode === 13) { search(); } });
 
         $('#tbody').on('click', 'button[data-act="playback"]', function () {
-            startPlayback($(this).data('start'), $(this).data('end'));
+            startPlayback($(this).data('start'), $(this).data('end'), $(this).data('gbid'));
         });
 
         $('#tbody').on('click', 'button[data-act="download"]', function () {

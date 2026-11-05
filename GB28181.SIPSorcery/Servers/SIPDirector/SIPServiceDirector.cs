@@ -668,8 +668,8 @@ namespace GB28181.Servers
 
             Func<Tuple<SIPRequest, SIPResponse>> negotiate = () =>
             {
-                // gbid 可能是通道编码（多通道设备）：传给 INVITE Subject，让设备推对应通道；
-                // To URI 仍用 target.DeviceId（注册的设备编码）。
+                // gbid 可能是通道编码（多通道设备）：INVITE 的 Request-URI/To 与 Subject 都用该通道编码，
+                // 海康等 NVR 对「To=设备编码 + Subject=通道」的 INVITE 会回 400。
                 var sent = target.RealVideoReq(mediaPort, receiveIP, true, gbid);
                 return target.WaitRequestResult(sent.Item2);
             };
@@ -762,14 +762,30 @@ namespace GB28181.Servers
         public async Task<Tuple<string, int, GB28181.SIPHeader, ProtocolType>> BackVideoReq(string gbid, int[] mediaPort, string receiveIP, ulong beginTime, ulong endTime)
         {
             logger.Debug("BackVideoReq started.");
+            // 与录像检索同规则：gbid 可能是通道编码，目录处理会把通道也建成 monitor，
+            // 其 DeviceId 是通道编码，直接用会让 INVITE 的 To URI 变成通道编码，
+            // 海康等 NVR 按自身编码匹配不到而回 400。To 必须用父设备（注册设备）编码，
+            // 回放目标通道编码（gbid）走 Subject / SDP u= 字段。
             var target = GetTargetMonitorService(gbid);
+            if (target != null && !string.Equals(target.DeviceId, gbid, StringComparison.OrdinalIgnoreCase))
+            {
+                string parentId = ResolveChannelParent(gbid);
+                if (parentId != null)
+                {
+                    var parent = GetTargetMonitorService(parentId);
+                    if (parent != null)
+                    {
+                        target = parent;
+                    }
+                }
+            }
             if (target == null)
             {
                 return null;
             }
             var taskResult = await Task.Factory.StartNew(() =>
             {
-                var sent = target.BackVideoReq(beginTime, endTime, mediaPort, receiveIP, true);
+                var sent = target.BackVideoReq(beginTime, endTime, mediaPort, receiveIP, true, gbid);
                 var result = target.WaitRequestResult(sent.Item2);
                 return result;
             });

@@ -28,6 +28,11 @@ namespace GB28181.Servers
         void FailRequest(SIPResponse response);
 
         /// <summary>
+        /// 该设备节点是否持有指定 CallId 的点播会话（用于多通道 NVR：To 用通道编码时按 CallId 反查节点）。
+        /// </summary>
+        bool HasSession(string callId);
+
+        /// <summary>
         /// 停止监控服务
         /// </summary>
         void Stop();

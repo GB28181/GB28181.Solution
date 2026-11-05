@@ -75,7 +75,8 @@ namespace GB28181.Server.OpenApi.Controllers
                 }
 
                 // 设备必须先注册
-                if (_sip.GetTargetMonitorService(gbid) == null)
+                var monitor = _sip.GetTargetMonitorService(gbid);
+                if (monitor == null)
                 {
                     return RespResult.Faild("设备未注册或不可寻址: " + gbid, ResponseCode.NOT_FOUND);
                 }
@@ -91,8 +92,10 @@ namespace GB28181.Server.OpenApi.Controllers
                     return RespResult.Faild("流媒体服务器未配置收流地址（mediaIp/rtpPort）", ResponseCode.DATA_ERROR);
                 }
 
-                // 发起点播拿 SSRC
-                var (ok, msg, ssrc, sessionId, sequence) = StartLiveInternal(gbid, ms.MediaIp, ms.RtpPort);
+                // 发起点播拿 SSRC（远端设备用对外收流地址）
+                string recvIp = RtpReceiveIp.Choose(ms, ms.MediaIp,
+                    monitor.RemoteEndPoint == null ? null : monitor.RemoteEndPoint.ToHost());
+                var (ok, msg, ssrc, sessionId, sequence) = StartLiveInternal(gbid, recvIp, ms.RtpPort);
                 if (!ok)
                 {
                     return RespResult.Faild(msg);
@@ -397,7 +400,9 @@ namespace GB28181.Server.OpenApi.Controllers
                     {
                         return RespResult.Faild("流媒体服务器未配置收流地址", ResponseCode.DATA_ERROR);
                     }
-                    var (ok, msg, ssrc, sessionId, _) = StartLiveInternal(gbid, ms.MediaIp, ms.RtpPort);
+                    var (ok, msg, ssrc, sessionId, _) = StartLiveInternal(gbid,
+                        RtpReceiveIp.Choose(ms, ms.MediaIp,
+                            _sip.GetTargetMonitorService(gbid)?.RemoteEndPoint?.ToHost()), ms.RtpPort);
                     if (!ok)
                     {
                         return RespResult.Faild("抓帧点播失败：" + msg);

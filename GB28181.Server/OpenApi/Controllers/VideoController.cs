@@ -1,5 +1,6 @@
 using System;
 using GB28181.Server.Data;
+using GB28181.Server.OpenApi.Core;
 using GB28181.Server.OpenApi.Models;
 using GB28181.Server.Utils;
 using GB28181.Servers;
@@ -39,10 +40,13 @@ namespace GB28181.Server.OpenApi.Controllers
                 _eventSource?.FileLivePlayRequestEvent(null, null);
 
                 // 设备必须先注册（在 NodeMonitorService 中可寻址），否则后续必然空引用
-                if (_sipServiceDirector.GetTargetMonitorService(req.Gbid) == null)
+                var monitor = _sipServiceDirector.GetTargetMonitorService(req.Gbid);
+                if (monitor == null)
                 {
                     return RespResult.Faild("设备未注册或不可寻址: " + req.Gbid, ResponseCode.NOT_FOUND);
                 }
+                // 远端（经隧道/公网 NAT 接入）设备到不了平台内网地址，换成对外收流地址
+                string recvIp = ResolveRecvIp(monitor.RemoteEndPoint == null ? null : monitor.RemoteEndPoint.ToHost(), req.Ipaddr);
 
                 // 同一通道只向设备要一路流：已有存活会话时直接复用，不再发 INVITE。
                 // 但复用前必须校验媒体接收地址：切换流媒体服务器/改收流端口后设备仍在往旧地址推流，
@@ -50,7 +54,7 @@ namespace GB28181.Server.OpenApi.Controllers
                 LiveSessionInfo live = _sipServiceDirector.ReserveLiveSession(req.Gbid, out bool canNegotiate);
                 if (live != null)
                 {
-                    bool sameTarget = string.Equals(live.RecvIp ?? string.Empty, req.Ipaddr ?? string.Empty,
+                    bool sameTarget = string.Equals(live.RecvIp ?? string.Empty, recvIp ?? string.Empty,
                                                     StringComparison.OrdinalIgnoreCase)
                                       && live.RecvPort == req.Port;
                     if (!sameTarget)
@@ -81,7 +85,7 @@ namespace GB28181.Server.OpenApi.Controllers
                     return RespResult.Faild("同通道会话正在建立中，请稍后重试: " + req.Gbid, "408");
                 }
 
-                var task = _sipServiceDirector.RealVideoReq(req.Gbid, new[] { req.Port }, req.Ipaddr);
+                var task = _sipServiceDirector.RealVideoReq(req.Gbid, new[] { req.Port }, recvIp);
                 if (task == null)
                 {
                     _sipServiceDirector.AbortLiveSession(req.Gbid);
@@ -122,7 +126,7 @@ namespace GB28181.Server.OpenApi.Controllers
                     Sequence = sequence,
                     LastUsed = DateTime.Now,
                     // 记下本次下发给设备的媒体接收地址，复用前据此判断是否需要重新协商
-                    RecvIp = req.Ipaddr,
+                    RecvIp = recvIp,
                     RecvPort = req.Port
                 });
                 return RespResult.Sucess(new
@@ -153,10 +157,12 @@ namespace GB28181.Server.OpenApi.Controllers
                 }
                 _eventSource?.FilePlaybackRequestEvent(null, null);
 
-                if (_sipServiceDirector.GetTargetMonitorService(req.Gbid) == null)
+                var monitor = _sipServiceDirector.GetTargetMonitorService(req.Gbid);
+                if (monitor == null)
                 {
                     return RespResult.Faild("设备未注册或不可寻址: " + req.Gbid, ResponseCode.NOT_FOUND);
                 }
+                string recvIp = ResolveRecvIp(monitor.RemoteEndPoint == null ? null : monitor.RemoteEndPoint.ToHost(), req.Ipaddr);
 
                 // 时间参数统一解析：既接受 Unix 秒，也接受日期时间字符串
                 ulong beginSeconds, endSeconds;
@@ -171,7 +177,7 @@ namespace GB28181.Server.OpenApi.Controllers
                 }
 
                 var task = _sipServiceDirector.BackVideoReq(
-                    req.Gbid, new[] { req.Port }, req.Ipaddr, beginSeconds, endSeconds);
+                    req.Gbid, new[] { req.Port }, recvIp, beginSeconds, endSeconds);
                 if (task == null)
                 {
                     return RespResult.Faild("回放请求未能发出: " + req.Gbid, ResponseCode.NOT_FOUND);
@@ -221,10 +227,12 @@ namespace GB28181.Server.OpenApi.Controllers
                 }
 
                 // 与回放同样的前置校验：设备必须已注册
-                if (_sipServiceDirector.GetTargetMonitorService(req.Gbid) == null)
+                var monitor = _sipServiceDirector.GetTargetMonitorService(req.Gbid);
+                if (monitor == null)
                 {
                     return RespResult.Faild("设备未注册或不可寻址: " + req.Gbid, ResponseCode.NOT_FOUND);
                 }
+                string recvIp = ResolveRecvIp(monitor.RemoteEndPoint == null ? null : monitor.RemoteEndPoint.ToHost(), req.Ipaddr);
 
                 // 时间参数统一解析：既接受 Unix 秒，也接受日期时间字符串
                 DateTime beginTime, endTime;
@@ -239,7 +247,7 @@ namespace GB28181.Server.OpenApi.Controllers
                 }
 
                 var task = _sipServiceDirector.VideoDownloadReq(
-                    beginTime, endTime, req.Gbid, new[] { req.Port }, req.Ipaddr);
+                    beginTime, endTime, req.Gbid, new[] { req.Port }, recvIp);
                 if (task == null)
                 {
                     return RespResult.Faild("下载请求未能发出: " + req.Gbid, ResponseCode.NOT_FOUND);
@@ -402,6 +410,21 @@ namespace GB28181.Server.OpenApi.Controllers
             }
             _sipServiceDirector.SetKeepAlive(gbid + "," + sessionId);
             PlaySessionRecorder.RecordStart(gbid, sessionId, businessType, mediaIp, mediaPort, ssrc);
+        }
+
+        /// <summary>
+        /// 下发给设备的 RTP 接收地址：同网段设备用调用方给的地址，
+        /// 经隧道/公网 NAT 接入的设备改用流媒体服务器配置的对外地址。
+        /// </summary>
+        private static string ResolveRecvIp(string deviceHost, string requestedIp)
+        {
+            MediaServerDto server = MediaServerStore.GetActiveAsync().GetAwaiter().GetResult();
+            string ip = RtpReceiveIp.Choose(server, requestedIp, deviceHost);
+            GB28181.Logger4Net.LogManager.GetLogger("OpenApi").Debug("ResolveRecvIp: deviceHost=" + (deviceHost ?? "<null>")
+                + ", requested=" + requestedIp
+                + ", external=" + (server == null ? "<null>" : server.ExternalMediaIp)
+                + " => " + ip);
+            return ip;
         }
     }
 

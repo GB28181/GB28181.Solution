@@ -149,8 +149,10 @@ namespace GB28181.Servers.SIPMonitor
             string fromTag = CallProperties.CreateNewTag();
             int cSeq = CallHelpers.CreateNewCSeq();
             string callId = CallProperties.CreateNewCallId();
-            logger.Debug("RealVideoReq: DeviceId=" + DeviceId);
-            SIPURI remoteUri = new SIPURI(DeviceId, RemoteSipHost(), "");
+            logger.Debug("RealVideoReq: DeviceId=" + DeviceId + " Subject=" + (subjectId ?? DeviceId));
+            // NVR 场景 To/Request-URI 用通道编码：海康等 NVR 对「To=设备编码 + Subject=通道」的
+            // INVITE 直接回 400，必须把点播目标放在 Request-URI/To 上（与 Subject 保持一致）。
+            SIPURI remoteUri = new SIPURI(subjectId ?? DeviceId, RemoteSipHost(), "");
             SIPURI localUri = new SIPURI(_sipMsgCoreService.LocalSIPId, _sipMsgCoreService.LocalEP.ToHost(), "");
             SIPFromHeader from = new SIPFromHeader(null, localUri, fromTag);
             SIPToHeader to = new SIPToHeader(null, remoteUri, null);
@@ -211,7 +213,8 @@ namespace GB28181.Servers.SIPMonitor
             }
 
             SIPURI localUri = new SIPURI(_sipMsgCoreService.LocalSIPId, _sipMsgCoreService.LocalEP.ToHost(), "");
-            SIPURI remoteUri = new SIPURI(DeviceId, RemoteEndPoint.ToHost(), "");
+            // ACK 的 Request-URI 必须与 INVITE 一致：多通道 NVR 点播时是通道编码，用 DeviceId 会让设备不认这条对话
+            SIPURI remoteUri = new SIPURI(session.Header.To.ToURI.User, RemoteEndPoint.ToHost(), "");
             SIPRequest ackReq = _sipTransport.GetRequest(SIPMethodsEnum.ACK, remoteUri);
             SIPFromHeader from = session.Header.From;
             SIPToHeader to = session.Header.To;
@@ -272,6 +275,17 @@ namespace GB28181.Servers.SIPMonitor
             logger.Warn("设备拒绝请求：status=" + (int)response.Status + "，CallId=" + callId + "，DeviceId=" + DeviceId);
         }
 
+        /// <summary>
+        /// 该节点是否持有指定 CallId 的点播会话。
+        /// 多通道 NVR 的 INVITE To/Request-URI 用通道编码（不在设备注册表里），
+        /// 响应到达时无法按 To 用户找到节点，需按 CallId 反查。
+        /// </summary>
+        public bool HasSession(string callId)
+        {
+            return !string.IsNullOrEmpty(callId)
+                && (_syncRequestContext.ContainsKey(callId) || _responseWaiters.ContainsKey(callId));
+        }
+
         private FileStream m_fs;
         //private void RtpChannel_OnFrameReady(RTPFrame frame)
         //{
@@ -324,7 +338,8 @@ namespace GB28181.Servers.SIPMonitor
                     if (reqSession != null)
                     {
                         SIPURI localUri = new SIPURI(_sipMsgCoreService.LocalSIPId, _sipMsgCoreService.LocalEP.ToHost(), "");
-                        SIPURI remoteUri = new SIPURI(DeviceId, RemoteEndPoint.ToHost(), "");
+                        // 与 INVITE 保持一致：多通道 NVR 的会话 Request-URI 是通道编码
+                        SIPURI remoteUri = new SIPURI(reqSession.Header.To.ToURI.User, RemoteEndPoint.ToHost(), "");
                         SIPFromHeader from = reqSession.Header.From;
                         SIPToHeader to = reqSession.Header.To;
                         // 优先用该会话自己的 To-Tag，避免并发点播时串到其他对话
@@ -661,7 +676,10 @@ namespace GB28181.Servers.SIPMonitor
         /// </summary>
         /// <param name="beginTime">开始时间</param>
         /// <param name="endTime">结束时间</param>
-        public void BackVideoReq(DateTime beginTime, DateTime endTime)
+        /// <param name="subjectId">回放目标通道编码（多通道 NVR 必须指定；缺省用 DeviceId）。
+        /// To URI 仍用 DeviceId（注册的设备编码），Subject 与 SDP u= 用该通道编码，
+        /// 否则海康等 NVR 会回 400 Bad Request。</param>
+        public void BackVideoReq(DateTime beginTime, DateTime endTime, string subjectId = null)
         {
             _mediaPort = _sipMsgCoreService.SetMediaPort();
 
@@ -688,14 +706,14 @@ namespace GB28181.Servers.SIPMonitor
             backReq.Header.UserAgent = GBSIPConstants.SIP_USERAGENT_STRING;
             backReq.Header.CSeq = cSeq;
             backReq.Header.CallId = callId;
-            backReq.Header.Subject = SetSubject(DeviceId);
+            backReq.Header.Subject = SetSubject(subjectId ?? DeviceId);
             backReq.Header.ContentType = "application/sdp";
 
-            backReq.Body = SetMediaReq(localIp, _mediaPort, startTime, stopTime);
+            backReq.Body = SetMediaReq(localIp, _mediaPort, startTime, stopTime, subjectId);
             _sipMsgCoreService.SendRequest(RemoteEndPoint, backReq);
             _reqSession = backReq;
         }
-        public Tuple<int, string> BackVideoReq(ulong beginTime, ulong endTime, int[] mediaPort, string receiveIP, bool needResult = false)
+        public Tuple<int, string> BackVideoReq(ulong beginTime, ulong endTime, int[] mediaPort, string receiveIP, bool needResult = false, string subjectId = null)
         {
             //_mediaPort = _sipMsgCoreService.SetMediaPort();
 
@@ -707,7 +725,7 @@ namespace GB28181.Servers.SIPMonitor
             int cSeq = CallHelpers.CreateNewCSeq();
             string callId = CallProperties.CreateNewCallId();
 
-            SIPURI remoteUri = new SIPURI(DeviceId, RemoteSipHost(), "");
+            SIPURI remoteUri = new SIPURI(subjectId ?? DeviceId, RemoteSipHost(), "");
             SIPURI localUri = new SIPURI(_sipMsgCoreService.LocalSIPId, _sipMsgCoreService.LocalEP.ToHost(), "");
             SIPFromHeader from = new SIPFromHeader(null, localUri, fromTag);
             SIPToHeader to = new SIPToHeader(null, remoteUri, null);
@@ -722,10 +740,10 @@ namespace GB28181.Servers.SIPMonitor
             backReq.Header.UserAgent = GBSIPConstants.SIP_USERAGENT_STRING;
             backReq.Header.CSeq = cSeq;
             backReq.Header.CallId = callId;
-            backReq.Header.Subject = SetSubject(DeviceId);
+            backReq.Header.Subject = SetSubject(subjectId ?? DeviceId);
             backReq.Header.ContentType = "application/sdp";
 
-            backReq.Body = SetMediaReq(receiveIP, mediaPort, startTime, stopTime);
+            backReq.Body = SetMediaReq(receiveIP, mediaPort, startTime, stopTime, subjectId);
             _sipMsgCoreService.SendRequest(RemoteEndPoint, backReq);
             _reqSession = backReq;
 
@@ -842,7 +860,7 @@ namespace GB28181.Servers.SIPMonitor
         /// <param name="startTime">录像开始时间</param>
         /// <param name="stopTime">录像结束数据</param>
         /// <returns></returns>
-        private string SetMediaReq(string localIp, int[] mediaPort, ulong startTime, ulong stopTime)
+        private string SetMediaReq(string localIp, int[] mediaPort, ulong startTime, ulong stopTime, string subjectId = null)
         {
             SIPAccount account = SipStorage.Instance.Accounts.FirstOrDefault();
 
@@ -877,7 +895,9 @@ namespace GB28181.Servers.SIPMonitor
                 Connection = sdpConn,
                 Timing = startTime + " " + stopTime,
                 Address = mediaIp,
-                URI = DeviceId + ":" + 0
+                // u= 必须用回放目标通道编码（多通道 NVR 靠它定位录像通道），
+                // 用设备编码会让海康等 NVR 回 400 Bad Request。
+                URI = (subjectId ?? DeviceId) + ":" + 0
             };
 
             List<SDPMediaFormat> videoFormats = GetVideoMediaFormats();
