@@ -71,7 +71,7 @@ namespace GB28181.BuiltInMedia
             {
                 try
                 {
-                    await WriteBinaryAsync(FlvMuxer.BuildHeader(), linked.Token).ConfigureAwait(false);
+                    await WriteBinaryAsync(FlvMuxer.BuildHeader(_stream.AudioFormat != 0), linked.Token).ConfigureAwait(false);
 
                     // 不补发「最近关键帧」：刚建流时缓存的那一帧可能是从 GOP 中间接入的残缺 IDR，
                     // 补发会让浏览器解码器直接报 PIPELINE_ERROR_DECODE（实测必现），

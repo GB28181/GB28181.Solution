@@ -1,0 +1,406 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8" />
+    <title>人数识别</title>
+    <link rel="stylesheet" href="../assets/css/admin.css" />
+    <link rel="stylesheet" href="../assets/css/vision.css" />
+</head>
+<body>
+
+<div class="toolbar" style="margin-bottom:12px;">
+    <button class="btn btn-plain" id="btnBack">← 返回识别入口</button>
+    <div class="form-item">
+        <label>设备编码</label>
+        <input type="text" id="deviceId" class="w-220" readonly />
+    </div>
+    <div class="form-item">
+        <label>通道</label>
+        <input type="text" id="channelId" class="w-220" readonly />
+    </div>
+    <div class="grow"></div>
+    <span class="pill" id="taskPill">未运行</span>
+</div>
+
+<div class="vision-split">
+    <div class="card">
+        <div class="card-head">
+            <div class="card-title">实时画面 <span class="sub" id="liveSub">开始识别后显示检测画面</span></div>
+            <span class="pill" id="livePill">未开始</span>
+        </div>
+        <div class="card-body">
+            <div class="controls">
+                <label><input type="checkbox" id="chkLine" /> 虚拟线（进/出统计）</label>
+                <label><input type="checkbox" id="chkRegion" /> 划定区域（滞留/拥挤）</label>
+                <button class="btn btn-plain" id="btnClearZone">清除所画</button>
+                <div class="grow"></div>
+                <button class="btn btn-primary" id="btnStart">开始识别</button>
+                <button class="btn btn-danger" id="btnStop" disabled>停止</button>
+            </div>
+            <div class="canvas-wrap" id="canvasWrap">
+                <canvas id="cv" width="640" height="360"></canvas>
+                <div class="placeholder" id="cvPlaceholder">尚未开始识别<br/>勾选「虚拟线 / 划定区域」后可在画面上点击绘制</div>
+            </div>
+        </div>
+    </div>
+    <div class="card">
+        <div class="card-head"><div class="card-title">实时指标</div></div>
+        <div class="card-body">
+            <div class="metrics">
+                <div class="metric"><b id="mCount">0</b><span>当前人数</span></div>
+                <div class="metric"><b id="mEnter">0</b><span>进入</span></div>
+                <div class="metric"><b id="mLeave">0</b><span>离开</span></div>
+                <div class="metric"><b id="mRegion">0</b><span>滞留</span></div>
+                <div class="metric"><b id="mCrowd">0.0</b><span>拥挤度</span></div>
+                <div class="metric"><b id="mFps">0</b><span>FPS</span></div>
+            </div>
+            <div class="form-item">
+                <label>置信度</label>
+                <input type="number" id="inpConf" min="0.1" max="0.95" step="0.05" value="0.5" class="w-120" />
+                <label style="margin-left:14px;">检测间隔</label>
+                <select id="selSample" class="w-120">
+                    <option value="1">每帧</option>
+                    <option value="2" selected>每2帧</option>
+                    <option value="3">每3帧</option>
+                    <option value="5">每5帧</option>
+                </select>
+            </div>
+            <p class="text-secondary" style="font-size:12px;margin-top:8px;">
+                虚拟线方向 A→B，其左侧为「正向侧」，目标从正向侧穿到另一侧记「进入」，反向记「离开」。
+                区域与线均可不画；都不画时只统计全画面人数。
+            </p>
+        </div>
+    </div>
+</div>
+
+<div class="card" style="margin-top:12px;">
+    <div class="card-head">
+        <div class="card-title">检测目标</div>
+        <span class="pill" id="targetPill">0 个</span>
+    </div>
+    <div class="card-body">
+        <table class="table">
+            <thead>
+                <tr><th>#</th><th>类别</th><th>置信度</th><th>X</th><th>Y</th><th>宽</th><th>高</th></tr>
+            </thead>
+            <tbody id="targetBody"><tr><td colspan="7" class="empty">尚未开始识别</td></tr></tbody>
+        </table>
+    </div>
+</div>
+
+<script src="../assets/common/js/jquery-1.12.4.js"></script>
+<script src="../config/appsettings.js"></script>
+<script src="../assets/js/api.js"></script>
+<script src="../assets/js/page.js"></script>
+<script>
+$(function () {
+    var deviceId = GB.qs('deviceid') || '';
+    var channelId = GB.qs('channel') || deviceId;   // 识别按通道进行
+    var running = false;          // 识别任务是否在跑
+    var snapTimer = null;         // 快照刷新定时器
+    var statusTimer = null;       // 状态轮询定时器
+    var zone = null;              // 已画的 虚拟线/区域（归一化 0~1）
+    var drawMode = '';            // 'line' | 'region' | ''
+    var linePts = [];             // 正在画的线点（最多2）
+    var regionPts = [];           // 正在画的区域点
+
+    $('#deviceId').val(deviceId || '—');
+    $('#channelId').val(channelId || '—');
+    $('#btnBack').on('click', function () {
+        var arr = ['deviceid=' + encodeURIComponent(deviceId)];
+        if (channelId && channelId !== deviceId) { arr.push('channel=' + encodeURIComponent(channelId)); }
+        GB.nav('/pages/videovision.html?' + arr.join('&'));
+    });
+
+    /* ---------------- 响应解析 ---------------- */
+    function data(rep) {
+        return rep && rep.respCode === '200' ? rep.data : null;
+    }
+    function fail(rep, tag) {
+        var msg = (rep && rep.respMsg) || '请求失败';
+        if (tag) { msg = tag + '：' + msg; }
+        GB.toast(msg);
+    }
+
+    /* ---------------- Canvas 画 虚拟线 / 区域 ---------------- */
+    var cv = document.getElementById('cv');
+    var ctx = cv.getContext('2d');
+
+    function drawCanvas(baseImg) {
+        ctx.clearRect(0, 0, cv.width, cv.height);
+        if (baseImg) {
+            ctx.drawImage(baseImg, 0, 0, cv.width, cv.height);
+        } else {
+            ctx.fillStyle = '#111';
+            ctx.fillRect(0, 0, cv.width, cv.height);
+        }
+        // 已保存的线/区域
+        if (zone) {
+            if (zone.enableLine && zone.lineStart && zone.lineEnd) {
+                drawLine(zone.lineStart, zone.lineEnd, '#ffc800', 3, true);
+            }
+            if (zone.enableRegion && zone.region && zone.region.length >= 3) {
+                drawRegion(zone.region, 'rgba(120,60,20,0.25)', 'rgba(60,140,240,1)');
+            }
+        }
+        // 正在画的点
+        if (drawMode === 'line' && linePts.length === 1) {
+            dot(linePts[0], '#ffc800');
+        }
+        if (drawMode === 'region' && regionPts.length) {
+            drawRegion(regionPts, 'rgba(120,60,20,0.25)', 'rgba(60,140,240,1)');
+        }
+        if (drawMode === 'region' && regionPts.length > 1) {
+            var last = regionPts[regionPts.length - 1];
+            ctx.fillStyle = '#f0f0f0';
+            ctx.beginPath();
+            ctx.arc(last.x * cv.width, last.y * cv.height, 5, 0, Math.PI * 2);
+            ctx.fill();
+        }
+    }
+
+    function dot(p, color) {
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.arc(p.x * cv.width, p.y * cv.height, 5, 0, Math.PI * 2);
+        ctx.fill();
+    }
+    function drawLine(a, b, color, width, labels) {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = width;
+        ctx.beginPath();
+        ctx.moveTo(a.x * cv.width, a.y * cv.height);
+        ctx.lineTo(b.x * cv.width, b.y * cv.height);
+        ctx.stroke();
+        if (labels) {
+            ctx.fillStyle = color;
+            ctx.font = 'bold 16px sans-serif';
+            ctx.fillText('A', a.x * cv.width - 8, a.y * cv.height - 8);
+            ctx.fillText('B', b.x * cv.width - 8, b.y * cv.height - 8);
+        }
+    }
+    function drawRegion(pts, fill, stroke) {
+        ctx.beginPath();
+        ctx.moveTo(pts[0].x * cv.width, pts[0].y * cv.height);
+        for (var i = 1; i < pts.length; i++) {
+            ctx.lineTo(pts[i].x * cv.width, pts[i].y * cv.height);
+        }
+        ctx.closePath();
+        ctx.fillStyle = fill;
+        ctx.fill();
+        ctx.strokeStyle = stroke;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+    }
+
+    $('#cv').on('click', function (e) {
+        if (drawMode === '') { return; }
+        var rect = cv.getBoundingClientRect();
+        var nx = (e.clientX - rect.left) / rect.width;
+        var ny = (e.clientY - rect.top) / rect.height;
+        nx = Math.max(0, Math.min(1, nx));
+        ny = Math.max(0, Math.min(1, ny));
+
+        if (drawMode === 'line') {
+            linePts.push({ x: nx, y: ny });
+            if (linePts.length === 2) {
+                if (!zone) { zone = {}; }
+                zone.enableLine = true;
+                zone.lineStart = linePts[0];
+                zone.lineEnd = linePts[1];
+                linePts = [];
+                drawMode = '';
+                GB.toast('虚拟线已设置');
+                loadSnapshotForCanvas();
+            } else {
+                loadSnapshotForCanvas();
+            }
+        } else if (drawMode === 'region') {
+            regionPts.push({ x: nx, y: ny });
+            if (regionPts.length >= 3) {
+                // 回到起点附近闭合
+                var first = regionPts[0];
+                if (Math.abs(nx - first.x) < 0.05 && Math.abs(ny - first.y) < 0.05) {
+                    regionPts.pop();
+                }
+                if (regionPts.length >= 3) {
+                    if (!zone) { zone = {}; }
+                    zone.enableRegion = true;
+                    zone.region = regionPts.slice();
+                    regionPts = [];
+                    drawMode = '';
+                    GB.toast('区域已设置');
+                }
+            }
+            loadSnapshotForCanvas();
+        }
+    });
+
+    $('#chkLine').on('change', function () {
+        if ($(this).is(':checked')) {
+            drawMode = 'line';
+            GB.toast('在画面上点两次，设置虚拟线 A→B');
+        } else {
+            if (zone) { zone.enableLine = false; }
+            drawMode = '';
+            loadSnapshotForCanvas();
+        }
+    });
+    $('#chkRegion').on('change', function () {
+        if ($(this).is(':checked')) {
+            drawMode = 'region';
+            GB.toast('在画面上依次点击围成区域，最后点击起点附近闭合');
+        } else {
+            if (zone) { zone.enableRegion = false; }
+            drawMode = '';
+            loadSnapshotForCanvas();
+        }
+    });
+    $('#btnClearZone').on('click', function () {
+        zone = null; linePts = []; regionPts = []; drawMode = '';
+        $('#chkLine').prop('checked', false);
+        $('#chkRegion').prop('checked', false);
+        loadSnapshotForCanvas();
+        GB.toast('已清除');
+    });
+
+    function loadSnapshotForCanvas() {
+        if (!running) { drawCanvas(null); return; }
+        var img = new Image();
+        img.crossOrigin = 'anonymous';
+        img.onload = function () { drawCanvas(img); };
+        img.onerror = function () { /* 快照暂不可用（任务刚停/断流），保留当前画布 */ };
+        img.src = GB.Api.visionSnapshotUrl(channelId) + '&t=' + Date.now();
+    }
+
+    /* ---------------- 开始 / 停止 识别 ---------------- */
+    function buildZone() {
+        if (!zone) { return null; }
+        var z = { enableLine: !!zone.enableLine, enableRegion: !!zone.enableRegion };
+        if (z.enableLine && zone.lineStart && zone.lineEnd) {
+            z.lineStart = zone.lineStart;
+            z.lineEnd = zone.lineEnd;
+        }
+        if (z.enableRegion && zone.region && zone.region.length >= 3) {
+            z.region = zone.region;
+        }
+        if (!z.enableLine && !z.enableRegion) { return null; }
+        return z;
+    }
+
+    $('#btnStart').on('click', function () {
+        if (running) { return; }
+        if (!channelId) { GB.toast('缺少通道编码，请从通道详情页进入'); return; }
+        var $btn = $(this).prop('disabled', true).text('启动中…');
+        GB.Api.visionStart({
+            deviceId: channelId,
+            confidence: parseFloat($('#inpConf').val()) || 0.5,
+            sampleEvery: parseInt($('#selSample').val(), 10) || 2,
+            zone: buildZone()
+        }).done(function (rep) {
+            var d = data(rep);
+            if (!d) { fail(rep, '启动识别失败'); $btn.prop('disabled', false).text('开始识别'); return; }
+            running = true;
+            setTaskState('running', '运行中');
+            $('#btnStart').prop('disabled', true).text('开始识别');
+            $('#btnStop').prop('disabled', false);
+            $('#cvPlaceholder').hide();
+            startPolling();
+            GB.toast('识别已启动');
+        }).fail(function (xhr) {
+            GB.fail(xhr, '启动识别失败');
+            $btn.prop('disabled', false).text('开始识别');
+        });
+    });
+
+    $('#btnStop').on('click', function () {
+        GB.Api.visionStop(channelId).done(function (rep) {
+            if (!data(rep)) { fail(rep, '停止失败'); return; }
+            stopPolling();
+            running = false;
+            setTaskState('stopped', '已停止');
+            $('#btnStart').prop('disabled', false);
+            $('#btnStop').prop('disabled', true);
+            $('#cvPlaceholder').show();
+            GB.toast('识别已停止');
+        }).fail(function (xhr) { GB.fail(xhr, '停止失败'); });
+    });
+
+    function setTaskState(cls, text) {
+        var $p = $('#taskPill').removeClass('on off brand').text(text);
+        if (cls === 'running') { $p.addClass('on'); }
+        if (cls === 'stopped') { $p.addClass('off'); }
+    }
+
+    function startPolling() {
+        stopPolling();
+        statusTimer = setInterval(pollStatus, 2000);
+        snapTimer = setInterval(loadSnapshotForCanvas, 500);
+        pollStatus();
+        loadSnapshotForCanvas();
+    }
+    function stopPolling() {
+        if (statusTimer) { clearInterval(statusTimer); statusTimer = null; }
+        if (snapTimer) { clearInterval(snapTimer); snapTimer = null; }
+    }
+
+    function pollStatus() {
+        GB.Api.visionStatus(channelId).done(function (rep) {
+            var d = data(rep);
+            if (!d) {
+                // 任务已不存在：页面自己停了
+                if (running) {
+                    running = false;
+                    setTaskState('stopped', '已停止');
+                    $('#btnStart').prop('disabled', false);
+                    $('#btnStop').prop('disabled', true);
+                    $('#cvPlaceholder').show();
+                    stopPolling();
+                }
+                return;
+            }
+            if (d.status === 'error') {
+                // 任务异常结束（断流重连耗尽等）：停止轮询并提示
+                running = false;
+                setTaskState('stopped', '已结束');
+                $('#btnStart').prop('disabled', false);
+                $('#btnStop').prop('disabled', true);
+                $('#cvPlaceholder').show();
+                stopPolling();
+                $('#livePill').text('异常').removeClass('on off').addClass('off');
+                $('#liveSub').text(d.error || '识别任务异常结束');
+                GB.toast('识别任务已结束：' + (d.error || '未知原因'));
+                return;
+            }
+            var m = d.metrics || {};
+            $('#mCount').text(m.currentCount || 0);
+            $('#mEnter').text(m.enterCount || 0);
+            $('#mLeave').text(m.leaveCount || 0);
+            $('#mRegion').text(m.regionCount || 0);
+            var crowd = (m.crowdLevel === undefined || m.crowdLevel === null || isNaN(m.crowdLevel)) ? 0 : m.crowdLevel;
+            $('#mCrowd').text(Number(crowd).toFixed(2));
+            $('#mFps').text(Math.round(m.fps || 0));
+            $('#livePill').text('运行中').removeClass('on off').addClass('on');
+
+            var targets = d.targets || [];
+            $('#targetPill').text(targets.length + ' 个');
+            if (!targets.length) {
+                $('#targetBody').html('<tr><td colspan="7" class="empty">当前画面未检测到目标</td></tr>');
+            } else {
+                var html = '';
+                targets.forEach(function (b, i) {
+                    html += '<tr><td>' + (i + 1) + '</td><td>' + GB.esc(b.className || '') +
+                        '</td><td>' + (b.confidence || 0).toFixed(2) +
+                        '</td><td>' + Math.round(b.x) + '</td><td>' + Math.round(b.y) +
+                        '</td><td>' + Math.round(b.width) + '</td><td>' + Math.round(b.height) + '</td></tr>';
+                });
+                $('#targetBody').html(html);
+            }
+        }).fail(function () { /* 轮询失败忽略 */ });
+    }
+
+    $(window).on('beforeunload', stopPolling);
+});
+</script>
+</body>
+</html>

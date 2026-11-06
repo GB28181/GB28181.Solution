@@ -9,8 +9,11 @@ using GB28181.Server.OpenApi.Core;
 using GB28181.Server.OpenApi.Models;
 using GB28181.Servers;
 using VideoVision.AI;
+using VideoVision.Detection;
+using VideoVision.Imaging;
 using VideoVision.Models;
 using VideoVision.Pipeline;
+using VideoVision.Scenes;
 using Microsoft.AspNetCore.Mvc;
 
 namespace GB28181.Server.OpenApi.Controllers
@@ -20,7 +23,8 @@ namespace GB28181.Server.OpenApi.Controllers
     /// 两种识别方式：
     ///   1. OpenCV 检测：自动点播拿 SSRC → 拉 HTTP-FLV → YOLO 检测 + 跟踪 + 虚拟线/ROI 计数 → 快照/指标输出；
     ///   2. AI 大模型识别：OpenAI 兼容视觉模型，抓当前帧 → 上传识别 → 结果列表。
-    /// 识别参数与大模型配置持久化在 Config/vision.json（VisionConfigStore）。
+    /// 识别参数持久化在 gb_system_config.vision_config（VisionConfigStore）；
+    /// 大模型配置持久化在 gb_vision_model 表（VisionModelRepository）。
     /// </summary>
     [ApiController]
     [Route("open/api/vision")]
@@ -39,6 +43,11 @@ namespace GB28181.Server.OpenApi.Controllers
         private static readonly Dictionary<string, List<VisionLlmResult>> _llmResults = new Dictionary<string, List<VisionLlmResult>>();
         private static readonly object _llmLock = new object();
 
+        // 每个「通道+场景」最近一次的识别帧（预览图 = 送模图，原图 = 抓帧原图）
+        private static readonly Dictionary<string, SceneShot> _sceneShots = new Dictionary<string, SceneShot>();
+        private static readonly object _sceneLock = new object();
+        private const int SceneShotMax = 40;
+
         public VisionController(ISIPServiceDirector sip, VisionTaskManager manager)
         {
             _sip = sip;
@@ -52,6 +61,14 @@ namespace GB28181.Server.OpenApi.Controllers
             public string SessionId;
             public int Sequence;
             public Timer KeepTimer;
+        }
+
+        private class SceneShot
+        {
+            public string Scene;
+            public byte[] PreviewJpeg;
+            public byte[] OriginalJpeg;
+            public long TimestampMs;
         }
 
         /* ============================================================
@@ -283,11 +300,18 @@ namespace GB28181.Server.OpenApi.Controllers
             }
         }
 
-        /// <summary>大模型配置列表（仅启用的也可通过 config 获取）。</summary>
+        /// <summary>大模型配置列表（gb_vision_model）。</summary>
         [HttpGet("llm-configs")]
         public RespResultData LlmConfigs()
         {
-            return RespResult.Sucess(VisionConfigStore.Load().LlmConfigs ?? new List<VisionLlmConfig>());
+            try
+            {
+                return RespResult.Sucess(VisionModelRepository.LoadAll());
+            }
+            catch (Exception ex)
+            {
+                return RespResult.Faild(ex.Message);
+            }
         }
 
         /// <summary>保存/更新一条大模型配置（Id 为空视为新增）。</summary>
@@ -304,28 +328,8 @@ namespace GB28181.Server.OpenApi.Controllers
                 {
                     return RespResult.Faild("名称、API 地址、模型名必填", ResponseCode.DATA_ERROR);
                 }
-                var settings = VisionConfigStore.Load();
-                var list = settings.LlmConfigs ?? new List<VisionLlmConfig>();
-                if (string.IsNullOrWhiteSpace(cfg.Id))
-                {
-                    cfg.Id = "llm-" + Guid.NewGuid().ToString("N").Substring(0, 8);
-                    list.Add(cfg);
-                }
-                else
-                {
-                    var idx = list.FindIndex(x => x.Id == cfg.Id);
-                    if (idx < 0)
-                    {
-                        list.Add(cfg);
-                    }
-                    else
-                    {
-                        list[idx] = cfg;
-                    }
-                }
-                settings.LlmConfigs = list;
-                VisionConfigStore.Save(settings);
-                return RespResult.Sucess(new { id = cfg.Id });
+                string id = VisionModelRepository.Save(cfg);
+                return RespResult.Sucess(new { id = id });
             }
             catch (Exception ex)
             {
@@ -344,12 +348,50 @@ namespace GB28181.Server.OpenApi.Controllers
                 {
                     return RespResult.Faild("缺少 id", ResponseCode.DATA_ERROR);
                 }
-                var settings = VisionConfigStore.Load();
-                var list = settings.LlmConfigs ?? new List<VisionLlmConfig>();
-                list.RemoveAll(x => x.Id == id);
-                settings.LlmConfigs = list;
-                VisionConfigStore.Save(settings);
+                VisionModelRepository.Delete(id);
                 return RespResult.Sucess(new { success = true });
+            }
+            catch (Exception ex)
+            {
+                return RespResult.Faild(ex.Message);
+            }
+        }
+
+        /// <summary>
+        /// 测试模型连接：按传入配置（或已保存配置 Id）向 OpenAI 兼容端点发一条极简对话请求，
+        /// 返回是否连通、耗时与模型回复（不落库，便于保存前先验证）。
+        /// </summary>
+        [HttpPost("model-test")]
+        public async Task<RespResultData> ModelTest([FromBody] VisionLlmConfig cfg)
+        {
+            try
+            {
+                VisionLlmConfig target = cfg;
+                if (target != null && !string.IsNullOrWhiteSpace(target.Id)
+                    && (string.IsNullOrWhiteSpace(target.BaseUrl) || string.IsNullOrWhiteSpace(target.Model)))
+                {
+                    target = VisionModelRepository.Get(target.Id);
+                }
+                if (target == null)
+                {
+                    return RespResult.Faild("请求参数为空", ResponseCode.DATA_ERROR);
+                }
+                if (string.IsNullOrWhiteSpace(target.BaseUrl) || string.IsNullOrWhiteSpace(target.Model))
+                {
+                    return RespResult.Faild("API 地址与模型名必填", ResponseCode.DATA_ERROR);
+                }
+
+                var client = new VisionLlmClient(target);
+                var result = await client.PingAsync(CancellationToken.None);
+                return RespResult.Sucess(new
+                {
+                    success = result.Success,
+                    content = result.Content,
+                    error = result.Error,
+                    costMs = result.CostMs,
+                    model = target.Model,
+                    baseUrl = target.BaseUrl
+                });
             }
             catch (Exception ex)
             {
@@ -382,57 +424,20 @@ namespace GB28181.Server.OpenApi.Controllers
                     return RespResult.Faild("设备未注册或不可寻址: " + gbid, ResponseCode.NOT_FOUND);
                 }
 
-                var cfg = (VisionConfigStore.Load().LlmConfigs ?? new List<VisionLlmConfig>())
-                    .FirstOrDefault(x => x.Id == configId);
+                // 直接读表取配置，避免进程内缓存导致「模型管理」里刚改的地址/超时不生效
+                VisionLlmConfig cfg = VisionModelRepository.Get(configId);
                 if (cfg == null)
                 {
                     return RespResult.Faild("大模型配置不存在: " + configId, ResponseCode.NOT_FOUND);
                 }
 
                 // 抓当前帧：优先复用识别任务的点播流；否则临时点播
-                byte[] jpeg;
-                string ssrcHex = GetLiveSsrc(gbid);
-                bool tempLive = false;
-                if (string.IsNullOrEmpty(ssrcHex))
+                var capture = await CaptureFrameAsync(gbid);
+                if (!capture.ok)
                 {
-                    var ms = await MediaServerStore.GetActiveAsync();
-                    if (ms == null || string.IsNullOrWhiteSpace(ms.MediaIp) || ms.RtpPort <= 0)
-                    {
-                        return RespResult.Faild("流媒体服务器未配置收流地址", ResponseCode.DATA_ERROR);
-                    }
-                    var (ok, msg, ssrc, sessionId, _) = StartLiveInternal(gbid,
-                        RtpReceiveIp.Choose(ms, ms.MediaIp,
-                            _sip.GetTargetMonitorService(gbid)?.RemoteEndPoint?.ToHost()), ms.RtpPort);
-                    if (!ok)
-                    {
-                        return RespResult.Faild("抓帧点播失败：" + msg);
-                    }
-                    ssrcHex = ssrc.ToString("X8");
-                    RegisterLive(gbid, ssrcHex, sessionId, 0);
-                    tempLive = true;
+                    return RespResult.Faild(capture.error);
                 }
-
-                MediaCapability.SnapResult snap;
-                try
-                {
-                    snap = await MediaCapability.CaptureSnapshotAsync(ssrcHex, 5000);
-                }
-                catch (Exception ex)
-                {
-                    return RespResult.Faild("抓帧异常：" + ex.Message);
-                }
-                finally
-                {
-                    if (tempLive)
-                    {
-                        StopLive(gbid); // 临时点播无论成功失败都释放
-                    }
-                }
-                if (!snap.Success || snap.Image == null)
-                {
-                    return RespResult.Faild("抓帧失败：" + snap.Message);
-                }
-                jpeg = snap.Image;
+                byte[] jpeg = capture.jpeg;
 
                 // 调模型
                 var client = new VisionLlmClient(cfg);
@@ -537,6 +542,366 @@ namespace GB28181.Server.OpenApi.Controllers
             catch (Exception ex)
             {
                 return BadRequest(ex.Message);
+            }
+        }
+
+        /* ============================================================
+         * 场景识别（车牌 / 人脸 / 文字 / 水表）
+         * ============================================================ */
+
+        /// <summary>
+        /// 执行一次场景识别：抓帧 → OpenCV 预处理（裁剪/放大/锐化）→ 可选本地人脸检测 → 视觉大模型 → 结构化结果。
+        /// </summary>
+        [HttpPost("scene-run")]
+        public async Task<RespResultData> SceneRun([FromBody] VisionSceneRunRequest req)
+        {
+            try
+            {
+                string gbid = req?.DeviceId ?? string.Empty;
+                var def = VisionSceneCatalog.Get(req?.Scene);
+                if (def == null)
+                {
+                    return RespResult.Faild("不支持的识别场景: " + (req?.Scene ?? ""), ResponseCode.DATA_ERROR);
+                }
+
+                // 支持直接用上传的图片识别（不抓设备画面），便于用样图验证效果
+                byte[] uploadImage = null;
+                if (!string.IsNullOrWhiteSpace(req?.ImageBase64))
+                {
+                    uploadImage = DecodeBase64Image(req.ImageBase64);
+                    if (uploadImage == null)
+                    {
+                        return RespResult.Faild("图片 Base64 解码失败", ResponseCode.DATA_ERROR);
+                    }
+                    if (string.IsNullOrWhiteSpace(gbid)) { gbid = "upload"; }
+                }
+                else
+                {
+                    if (string.IsNullOrWhiteSpace(gbid))
+                    {
+                        return RespResult.Faild("缺少 deviceId", ResponseCode.DATA_ERROR);
+                    }
+                    if (_sip.GetTargetMonitorService(gbid) == null)
+                    {
+                        return RespResult.Faild("设备未注册或不可寻址: " + gbid, ResponseCode.NOT_FOUND);
+                    }
+                }
+
+                // 识别引擎：auto（默认，本地优先，识别不到再回退大模型）/ opencv（仅本地）/ llm（仅大模型）
+                string engine = string.IsNullOrWhiteSpace(req.Engine) ? "auto" : req.Engine.Trim().ToLowerInvariant();
+                if (engine != "auto" && engine != "opencv" && engine != "llm")
+                {
+                    return RespResult.Faild("不支持的识别引擎: " + req.Engine, ResponseCode.DATA_ERROR);
+                }
+                bool localFirst = engine != "llm";
+                long startTs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+
+                VisionLlmConfig cfg = null;
+                if (!string.IsNullOrWhiteSpace(req.ConfigId))
+                {
+                    // 直接读表取配置，避免进程内缓存导致「模型管理」里刚改的地址/超时不生效
+                    cfg = VisionModelRepository.Get(req.ConfigId);
+                    if (cfg == null)
+                    {
+                        return RespResult.Faild("大模型配置不存在: " + req.ConfigId, ResponseCode.NOT_FOUND);
+                    }
+                }
+                else if (engine == "llm")
+                {
+                    return RespResult.Faild("「" + def.Name + "」需要选择大模型配置", ResponseCode.DATA_ERROR);
+                }
+
+                (bool ok, byte[] jpeg, string error) capture = uploadImage != null
+                    ? (true, uploadImage, null)
+                    : await CaptureFrameAsync(gbid);
+                if (!capture.ok)
+                {
+                    return RespResult.Faild(capture.error);
+                }
+
+                // OpenCV 预处理：裁剪 → 小图上采样 → 轻量锐化
+                PreprocessResult prep;
+                try
+                {
+                    int targetWidth = req.TargetWidth > 0 ? req.TargetWidth : def.TargetWidth;
+                    prep = SceneImagePreprocessor.Prepare(capture.jpeg, req.Region, targetWidth);
+                }
+                catch (Exception ex)
+                {
+                    return RespResult.Faild("图像预处理失败：" + ex.Message);
+                }
+
+                // 本地优先：OpenCV / ONNX 本地识别（车牌、文字、水表走 PP-OCR；人脸走 Haar），不产生调用费用
+                LocalSceneOutcome local = null;
+                if (localFirst)
+                {
+                    try
+                    {
+                        using (var mat = OpenCvSharp.Cv2.ImDecode(prep.Jpeg, OpenCvSharp.ImreadModes.Color))
+                        {
+                            local = LocalSceneRecognizer.Recognize(def.Key, mat);
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        logger.Warn("本地场景识别失败: " + ex.Message);
+                    }
+                }
+
+                bool localFound = local != null && local.Found;
+                // 仅大模型：直接调用；本地优先（auto）：本地未命中才回退；仅本地（opencv）：绝不调用
+                bool useLlm = cfg != null && (engine == "llm" || (engine == "auto" && !localFound));
+                if (!useLlm && !localFound && local != null && local.Error != null)
+                {
+                    return RespResult.Faild("本地识别不可用：" + local.Error + "；可在「模型管理」配置大模型后改用大模型识别");
+                }
+
+                // 调大模型（本地未命中或显式选择大模型时）
+                string content = null;
+                string error = null;
+                long costMs = 0;
+                bool llmUsed = false;
+                if (useLlm)
+                {
+                    string prompt = string.IsNullOrWhiteSpace(req.Prompt) ? def.Prompt : req.Prompt;
+                    var client = new VisionLlmClient(cfg);
+                    var result = await client.RecognizeAsync(prep.Jpeg, prompt, CancellationToken.None);
+                    llmUsed = true;
+                    content = result.Content;
+                    error = result.Error;
+                    costMs = result.CostMs;
+                    if (!result.Success && def.Key == "face")
+                    {
+                        // 人脸场景允许大模型失败，本地检测结果仍可用
+                        error = "大模型识别失败：" + result.Error;
+                    }
+                    else if (!result.Success)
+                    {
+                        return RespResult.Faild("大模型识别失败：" + result.Error);
+                    }
+                }
+
+                // 结构化解析（本地结果直接使用；调用大模型时解析 JSON，失败保留原文）
+                List<FaceBox> faces = local?.Faces;
+                System.Text.Json.Nodes.JsonNode data = null;
+                string note = null;
+                if (localFound)
+                {
+                    data = local.Data;
+                    note = "本地识别（无模型调用费用）";
+                }
+                else
+                {
+                    string jsonText = SceneResultParser.ExtractJsonText(content);
+                    if (!string.IsNullOrWhiteSpace(jsonText))
+                    {
+                        try
+                        {
+                            data = System.Text.Json.Nodes.JsonNode.Parse(jsonText);
+                        }
+                        catch (Exception ex)
+                        {
+                            logger.Warn("场景识别结果 JSON 解析失败: " + ex.Message);
+                        }
+                    }
+                    if (def.Key == "face")
+                    {
+                        var faceData = data as System.Text.Json.Nodes.JsonObject ?? new System.Text.Json.Nodes.JsonObject();
+                        int llmCount = 0;
+                        if (faceData["count"] is System.Text.Json.Nodes.JsonValue cv && cv.TryGetValue(out int n))
+                        {
+                            llmCount = n;
+                        }
+                        if (!llmUsed)
+                        {
+                            // 仅本地检测：数量以 Haar 结果为准
+                            faceData["count"] = faces != null ? faces.Count : 0;
+                            faceData["detector"] = "opencv-haar";
+                        }
+                        else
+                        {
+                            // Haar 有框则以本地框为准，否则用大模型给出的数量
+                            int haarCount = faces != null ? faces.Count : 0;
+                            faceData["count"] = haarCount > 0 ? haarCount : llmCount;
+                            faceData["detector"] = haarCount > 0 ? "opencv-haar" : "llm";
+                        }
+                        data = faceData;
+                    }
+                    if (!llmUsed)
+                    {
+                        data = local?.Data ?? new System.Text.Json.Nodes.JsonObject();
+                        note = local?.Note ?? "未识别到目标（未调用大模型）";
+                    }
+                }
+
+                var ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                StoreSceneShot(gbid, def.Key, prep.Jpeg, capture.jpeg, ts);
+
+                long localMs = local?.CostMs ?? 0;
+                return RespResult.Sucess(new
+                {
+                    scene = def.Key,
+                    sceneName = def.Name,
+                    engine = llmUsed ? (localFirst ? "opencv+llm" : "llm") : "opencv",
+                    localFirst,
+                    llmUsed,
+                    // success 表示请求执行成功（未识别到目标时 data 为空、note 说明原因）
+                    success = error == null,
+                    content,
+                    data,
+                    error,
+                    note,
+                    faces,
+                    faceCount = faces == null ? (int?)null : faces.Count,
+                    costMs = llmUsed ? costMs : localMs,
+                    localMs,
+                    elapsedMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - startTs,
+                    timestampMs = ts,
+                    imageWidth = prep.Width,
+                    imageHeight = prep.Height,
+                    scale = Math.Round(prep.Scale, 2),
+                    cropped = prep.Cropped
+                });
+            }
+            catch (Exception ex)
+            {
+                return RespResult.Faild(ex.Message);
+            }
+        }
+
+        /// <summary>场景识别最近一次使用的画面（kind=preview 送模图 / original 抓帧原图）。</summary>
+        [HttpGet("scene-snapshot")]
+        public IActionResult SceneSnapshot(string deviceId, string scene, string kind = "preview")
+        {
+            try
+            {
+                if (string.IsNullOrWhiteSpace(deviceId) || string.IsNullOrWhiteSpace(scene))
+                {
+                    return BadRequest("缺少 deviceId 或 scene");
+                }
+                lock (_sceneLock)
+                {
+                    if (!_sceneShots.TryGetValue(SceneKey(deviceId, scene), out var shot))
+                    {
+                        return NotFound("暂无该场景的识别画面");
+                    }
+                    var bytes = string.Equals(kind, "original", StringComparison.OrdinalIgnoreCase)
+                        ? shot.OriginalJpeg
+                        : shot.PreviewJpeg;
+                    if (bytes == null)
+                    {
+                        return NotFound("暂无画面");
+                    }
+                    return File(bytes, "image/jpeg");
+                }
+            }
+            catch (Exception ex)
+            {
+                return BadRequest(ex.Message);
+            }
+        }
+
+        /* ============================================================
+         * 内部：抓帧 / 场景快照缓存
+         * ============================================================ */
+
+        /// <summary>抓取该通道当前帧：复用识别任务/已有点播流，否则临时点播（用完即释放）。</summary>
+        private async Task<(bool ok, byte[] jpeg, string error)> CaptureFrameAsync(string gbid)
+        {
+            string ssrcHex = GetLiveSsrc(gbid);
+            bool tempLive = false;
+            if (string.IsNullOrEmpty(ssrcHex))
+            {
+                var ms = await MediaServerStore.GetActiveAsync();
+                if (ms == null || string.IsNullOrWhiteSpace(ms.MediaIp) || ms.RtpPort <= 0)
+                {
+                    return (false, null, "流媒体服务器未配置收流地址");
+                }
+                var (ok, msg, ssrc, sessionId, _) = StartLiveInternal(gbid,
+                    RtpReceiveIp.Choose(ms, ms.MediaIp,
+                        _sip.GetTargetMonitorService(gbid)?.RemoteEndPoint?.ToHost()), ms.RtpPort);
+                if (!ok)
+                {
+                    return (false, null, "抓帧点播失败：" + msg);
+                }
+                ssrcHex = ssrc.ToString("X8");
+                RegisterLive(gbid, ssrcHex, sessionId, 0);
+                tempLive = true;
+            }
+            try
+            {
+                // 刚点播时首帧/关键帧可能还没到，流媒体会先回 500，这里重试几次再判失败
+                MediaCapability.SnapResult snap = null;
+                for (int attempt = 1; attempt <= 3; attempt++)
+                {
+                    snap = await MediaCapability.CaptureSnapshotAsync(ssrcHex, 5000);
+                    if (snap.Success && snap.Image != null)
+                    {
+                        return (true, snap.Image, null);
+                    }
+                    if (attempt < 3)
+                    {
+                        await Task.Delay(800);
+                    }
+                }
+                return (false, null, "抓帧失败：" + (snap == null ? "未知原因" : snap.Message));
+            }
+            catch (Exception ex)
+            {
+                return (false, null, "抓帧异常：" + ex.Message);
+            }
+            finally
+            {
+                if (tempLive)
+                {
+                    StopLive(gbid); // 临时点播无论成功失败都释放
+                }
+            }
+        }
+
+        private static string SceneKey(string gbid, string scene)
+        {
+            return gbid + "|" + (scene ?? string.Empty).Trim().ToLowerInvariant();
+        }
+
+        /// <summary>解析 Base64 图片（支持 data:image/...;base64, 前缀），失败返回 null。</summary>
+        private static byte[] DecodeBase64Image(string text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) { return null; }
+            string body = text.Trim();
+            if (body.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
+            {
+                int comma = body.IndexOf(',');
+                if (comma > 0) { body = body.Substring(comma + 1); }
+            }
+            try
+            {
+                byte[] bytes = Convert.FromBase64String(body);
+                return bytes.Length > 0 ? bytes : null;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private static void StoreSceneShot(string gbid, string scene, byte[] previewJpeg, byte[] originalJpeg, long ts)
+        {
+            lock (_sceneLock)
+            {
+                string key = SceneKey(gbid, scene);
+                if (!_sceneShots.ContainsKey(key) && _sceneShots.Count >= SceneShotMax)
+                {
+                    // 简单上限控制：移除最早写入的一条，避免无限增长
+                    _sceneShots.Remove(_sceneShots.Keys.First());
+                }
+                _sceneShots[key] = new SceneShot
+                {
+                    Scene = scene,
+                    PreviewJpeg = previewJpeg,
+                    OriginalJpeg = originalJpeg,
+                    TimestampMs = ts
+                };
             }
         }
 
@@ -740,5 +1105,33 @@ namespace GB28181.Server.OpenApi.Controllers
 
         /// <summary>附加识别指令（可为空）</summary>
         public string Prompt { get; set; }
+    }
+
+    /// <summary>场景识别执行请求。</summary>
+    public class VisionSceneRunRequest
+    {
+        /// <summary>设备/通道编码</summary>
+        public string DeviceId { get; set; }
+
+        /// <summary>场景标识：plate / face / ocr / meter</summary>
+        public string Scene { get; set; }
+
+        /// <summary>识别引擎：auto（默认，本地 OpenCV/OCR 优先，识别不到再回退大模型）/ opencv（仅本地）/ llm（仅大模型）</summary>
+        public string Engine { get; set; }
+
+        /// <summary>大模型配置 ID（人脸场景可留空，仅做本地检测）</summary>
+        public string ConfigId { get; set; }
+
+        /// <summary>覆盖内置识别指令（可为空，默认用场景内置指令）</summary>
+        public string Prompt { get; set; }
+
+        /// <summary>归一化裁剪区域（可选，先裁剪再送模型）</summary>
+        public VideoVision.Imaging.SceneCrop Region { get; set; }
+
+        /// <summary>送模图像宽度（0 表示用场景默认值）</summary>
+        public int TargetWidth { get; set; }
+
+        /// <summary>直接送识别的图片（Base64 或 data URL）；传了就不再抓设备画面，便于用图片离线验证效果</summary>
+        public string ImageBase64 { get; set; }
     }
 }

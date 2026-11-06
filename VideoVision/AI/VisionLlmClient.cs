@@ -18,7 +18,9 @@ namespace VideoVision.AI
     public class VisionLlmClient
     {
         private static readonly ILog logger = LogManager.GetLogger("Vision");
-        private static readonly HttpClient _http = new HttpClient();
+        // 超时统一由配置 TimeoutSec 经 CancellationToken 控制；
+        // HttpClient 默认 100s 会先于配置生效（大模型读表/推理常超过 100s），这里关掉内置超时
+        private static readonly HttpClient _http = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
 
         public VisionLlmConfig Config { get; }
 
@@ -130,6 +132,88 @@ namespace VideoVision.AI
             sw.Stop();
             result.CostMs = sw.ElapsedMilliseconds;
             result.SnapshotJpeg = jpegBytes;
+            return result;
+        }
+
+        /// <summary>
+        /// 连接测试：发一条纯文本极简请求（不带图片），验证 baseUrl / apiKey / model 是否可用。
+        /// 比传图识别快，且不依赖本地图像处理能力。
+        /// </summary>
+        public async Task<VisionLlmResult> PingAsync(CancellationToken ct)
+        {
+            var result = new VisionLlmResult
+            {
+                ConfigId = Config.Id,
+                ConfigName = Config.Name,
+                Model = Config.Model,
+                TimestampMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+            };
+            var sw = Stopwatch.StartNew();
+            try
+            {
+                string baseUrl = (Config.BaseUrl ?? string.Empty).TrimEnd('/');
+                if (string.IsNullOrWhiteSpace(baseUrl))
+                {
+                    throw new Exception("未配置 API 地址（baseUrl）");
+                }
+                if (string.IsNullOrWhiteSpace(Config.Model))
+                {
+                    throw new Exception("未配置模型名（model）");
+                }
+
+                var payload = new JObject
+                {
+                    ["model"] = Config.Model,
+                    ["temperature"] = 0,
+                    ["max_tokens"] = 16,
+                    ["messages"] = new JArray(
+                        new JObject
+                        {
+                            ["role"] = "user",
+                            ["content"] = "连接测试，请只回复 OK。"
+                        })
+                };
+
+                int timeoutSec = Config.TimeoutSec > 0 ? Config.TimeoutSec : 60;
+                using (var cts = CancellationTokenSource.CreateLinkedTokenSource(ct))
+                {
+                    cts.CancelAfter(TimeSpan.FromSeconds(timeoutSec));
+                    using (var req = new HttpRequestMessage(HttpMethod.Post, baseUrl + "/chat/completions"))
+                    {
+                        req.Content = new StringContent(payload.ToString(), Encoding.UTF8, "application/json");
+                        if (!string.IsNullOrWhiteSpace(Config.ApiKey))
+                        {
+                            req.Headers.TryAddWithoutValidation("Authorization", "Bearer " + Config.ApiKey);
+                        }
+
+                        using (var resp = await _http.SendAsync(req, cts.Token))
+                        {
+                            string body = await resp.Content.ReadAsStringAsync();
+                            if (!resp.IsSuccessStatusCode)
+                            {
+                                throw new Exception("HTTP " + (int)resp.StatusCode + "：" + Truncate(body, 300));
+                            }
+
+                            var json = JObject.Parse(body);
+                            var content = json["choices"]?[0]?["message"]?["content"]?.ToString();
+                            result.Success = true;
+                            result.Content = string.IsNullOrWhiteSpace(content) ? Truncate(body, 300) : content;
+                        }
+                    }
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                result.Success = false;
+                result.Error = "请求超时（" + (Config.TimeoutSec > 0 ? Config.TimeoutSec : 60) + "s）";
+            }
+            catch (Exception ex)
+            {
+                result.Success = false;
+                result.Error = ex.Message;
+            }
+            sw.Stop();
+            result.CostMs = sw.ElapsedMilliseconds;
             return result;
         }
 

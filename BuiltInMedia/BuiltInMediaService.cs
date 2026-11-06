@@ -171,7 +171,7 @@ namespace GB28181.BuiltInMedia
                 logger.Info("内置流媒体已就绪：HTTP/信令 tcp/" + cfg.HttpPort
                             + "，RTP 收流 udp/" + cfg.RtpPort
                             + "，WebRTC 媒体 udp/" + cfg.WebRtcPort
-                            + "，录像目录 " + (string.IsNullOrEmpty(cfg.RecordDir) ? "默认(应用目录/recordings)" : cfg.RecordDir)
+                            + "，录像目录 " + (string.IsNullOrEmpty(cfg.RecordDir) ? "默认(应用目录/file)" : cfg.RecordDir)
                             + "，对外候选 IP " + (string.IsNullOrEmpty(cfg.MediaIp) ? "跟随访问地址" : cfg.MediaIp));
             }
             catch (Exception)
@@ -198,6 +198,19 @@ namespace GB28181.BuiltInMedia
                 Registry.Clear();
             }
             _signature = null;
+        }
+    }
+
+    /// <summary>
+    /// 内置流媒体的宿主扩展点：GB28181.Server 用它在启动时注入「流 → 录像子目录」解析器，
+    /// 让录像落到 file/{设备码}/{通道码}/{日期}/video 下。
+    /// </summary>
+    public static class BuiltInMediaHooks
+    {
+        /// <summary>参数为流名（SSRC 8 位大写十六进制），返回形如「设备码/通道码/20261106/video」的相对子路径。</summary>
+        public static void SetRecordSubDirResolver(Func<string, string> resolver)
+        {
+            BuiltInStreamRegistry.StreamSubDirResolver = resolver;
         }
     }
 }

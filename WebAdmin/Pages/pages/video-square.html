@@ -6,52 +6,92 @@
     <link rel="stylesheet" href="../assets/css/admin.css" />
     <style>
         .vs-toolbar { margin-bottom: 12px; }
+
+        /* 每行按可用宽度自动排 2~4 个大卡片 */
         .vs-grid {
             display: grid;
-            grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
-            gap: 14px;
+            grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+            gap: 18px;
         }
         .vs-card {
             display: flex;
-            gap: 12px;
-            align-items: flex-start;
-            padding: 14px;
+            flex-direction: column;
             border: 1px solid #e2e8f0;
             border-radius: 12px;
             background: #fff;
+            overflow: hidden;
             text-decoration: none;
             color: inherit;
-            transition: box-shadow .15s ease, transform .15s ease, border-color .15s ease;
+            transition: box-shadow .18s ease, transform .18s ease, border-color .18s ease;
         }
         .vs-card:hover {
             border-color: #93c5fd;
-            box-shadow: 0 8px 20px rgba(15, 23, 42, .08);
-            transform: translateY(-2px);
+            box-shadow: 0 12px 26px rgba(15, 23, 42, .12);
+            transform: translateY(-3px);
         }
-        .vs-icon {
-            flex: none;
+
+        /* ---------- 封面图（16:9，占满卡片上半部分） ---------- */
+        .vs-cover {
+            position: relative;
+            padding-top: 56.25%;
+            background: #0b1220;
+            overflow: hidden;
+        }
+        .vs-cover .vs-shot {
+            position: absolute;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            display: block;
+            transition: transform .3s ease;
+        }
+        .vs-card:hover .vs-shot { transform: scale(1.05); }
+        .vs-ph {
+            position: absolute;
+            inset: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            font-size: 12.5px;
+            color: #64748b;
+            background: linear-gradient(135deg, #1e293b 0%, #0f172a 100%);
+        }
+        .vs-ph svg { width: 38px; height: 38px; opacity: .55; }
+        .vs-play {
+            position: absolute;
+            left: 50%;
+            top: 50%;
             width: 48px;
             height: 48px;
-            border-radius: 12px;
-            background: linear-gradient(135deg, #dbeafe, #bfdbfe);
+            margin: -24px 0 0 -24px;
+            border-radius: 50%;
+            background: rgba(37, 99, 235, .92);
+            color: #fff;
             display: flex;
             align-items: center;
             justify-content: center;
-            color: #1d4ed8;
+            opacity: 0;
+            transition: opacity .18s ease;
+            box-shadow: 0 8px 22px rgba(2, 6, 23, .45);
         }
-        .vs-icon.off { background: #f1f5f9; color: #94a3b8; }
-        .vs-icon svg { width: 26px; height: 26px; }
-        .vs-body { min-width: 0; flex: 1; }
+        .vs-play svg { width: 20px; height: 20px; margin-left: 2px; }
+        .vs-card:hover .vs-play { opacity: 1; }
+
+        /* ---------- 封面下方：原有信息 ---------- */
+        .vs-body { padding: 12px 15px 14px; min-width: 0; }
         .vs-title {
             font-weight: 600;
-            font-size: 15px;
+            font-size: 15.5px;
             line-height: 1.35;
             white-space: nowrap;
             overflow: hidden;
             text-overflow: ellipsis;
         }
         .vs-sub {
-            margin-top: 3px;
+            margin-top: 4px;
             font-size: 12px;
             color: #64748b;
             font-family: Consolas, Monaco, monospace;
@@ -60,14 +100,16 @@
             text-overflow: ellipsis;
         }
         .vs-meta {
-            margin-top: 7px;
+            margin-top: 10px;
             font-size: 12px;
             color: #94a3b8;
             display: flex;
+            align-items: center;
             justify-content: space-between;
             gap: 8px;
         }
-        .vs-meta span:first-child {
+        .vs-meta-txt {
+            min-width: 0;
             overflow: hidden;
             text-overflow: ellipsis;
             white-space: nowrap;
@@ -156,6 +198,9 @@
             '<circle cx="9" cy="12" r="2.2"></circle>' +
             '</svg>';
 
+        var PLAY =
+            '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"></path></svg>';
+
         function isOnline(status) {
             var s = String(status == null ? '' : status).trim().toLowerCase();
             return s === 'on' || s === 'online' || s === '0' || s === 'true';
@@ -166,6 +211,13 @@
             if (!raw) { return { text: '未知', cls: '', online: false }; }
             if (isOnline(raw)) { return { text: '在线', cls: 'on', online: true }; }
             return { text: '离线', cls: 'off', online: false };
+        }
+
+        /** 通道封面图地址（详情页「截图封面」存下的图片；无封面时返回空串） */
+        function coverSrc(c) {
+            if (c.hasCover !== true || !c.channelId) { return ''; }
+            return '/admin/api/channels/' + encodeURIComponent(c.channelId) + '/cover?v=' +
+                encodeURIComponent(c.coverUpdatedAt || '');
         }
 
         function render() {
@@ -205,15 +257,27 @@
                 var sub = c.channelId || '';
                 var meta = [c.manufacturer, c.model].filter(function (x) { return !!x; }).join(' · ')
                     || c.deviceId || '';
-                var href = '/pages/device-detail.html?deviceid=' + encodeURIComponent(c.deviceId || '') +
+                var href = '/pages/channel-detail.html?deviceid=' + encodeURIComponent(c.deviceId || '') +
                     '&channel=' + encodeURIComponent(c.channelId || '');
+                var cover = coverSrc(c);
                 html += '<a class="vs-card" href="' + GB.esc(href) + '" title="' + GB.esc(title) + '">' +
-                    '<div class="vs-icon' + (st.online ? '' : ' off') + '">' + ICON + '</div>' +
+                    '<div class="vs-cover">' +
+                        '<div class="vs-ph">' + ICON + '<span>' + (cover ? '封面加载中…' : '暂无封面') + '</span></div>' +
+                        (cover
+                            ? '<img class="vs-shot" src="' + GB.esc(cover) + '" alt="' + GB.esc(title) +
+                              '" loading="lazy" onerror="var p=this.previousElementSibling;' +
+                              'if(p){p.querySelector(\'span\').textContent=\'暂无封面\';}' +
+                              'this.parentNode.removeChild(this);" />'
+                            : '') +
+                        '<div class="vs-play">' + PLAY + '</div>' +
+                    '</div>' +
                     '<div class="vs-body">' +
                         '<div class="vs-title">' + GB.esc(title) + '</div>' +
                         '<div class="vs-sub">' + GB.esc(sub) + '</div>' +
-                        '<div class="vs-meta"><span>' + GB.esc(meta) + '</span>' +
-                        '<span class="pill ' + st.cls + '">' + st.text + '</span></div>' +
+                        '<div class="vs-meta">' +
+                            '<span class="vs-meta-txt">' + GB.esc(meta) + '</span>' +
+                            '<span class="pill ' + st.cls + '">' + st.text + '</span>' +
+                        '</div>' +
                     '</div>' +
                     '</a>';
             });

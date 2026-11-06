@@ -94,21 +94,50 @@
         }
         .dev-card:hover { border-color: #c7d7ee; box-shadow: 0 6px 18px rgba(15, 23, 42, .08); }
         .dev-card.offline { background: #fcfdff; }
-        .ribbon {
+        /* 卡片左侧状态色条：在线绿色渐变，离线灰色 */
+        .dev-card::before {
+            content: '';
             position: absolute;
-            top: 13px; right: -30px;
-            width: 108px;
-            padding: 2px 0;
-            transform: rotate(45deg);
-            text-align: center;
-            font-size: 11px;
-            font-weight: 600;
-            color: #fff;
-            letter-spacing: 1px;
+            left: 0; top: 0; bottom: 0;
+            width: 3px;
+            background: #cbd5e1;
         }
-        .ribbon.on { background: #16a34a; }
-        .ribbon.off { background: #ef4444; }
-        .dev-head { display: flex; align-items: flex-start; gap: 9px; padding-right: 36px; }
+        .dev-card.online::before { background: linear-gradient(#34d399, #10b981); }
+        .dev-card.online:hover { border-color: #a7f3d0; }
+        .dev-head { display: flex; align-items: flex-start; gap: 9px; }
+        .dev-title { min-width: 0; flex: 1; }
+        /* 状态标签：圆点 + 文字的小胶囊，替代原来的右上角斜角丝带 */
+        .dev-status {
+            flex: none;
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            height: 20px;
+            margin-top: 1px;
+            padding: 0 8px;
+            border-radius: 999px;
+            font-size: 11.5px;
+            font-weight: 600;
+            line-height: 20px;
+            white-space: nowrap;
+        }
+        .dev-status .dot {
+            width: 6px;
+            height: 6px;
+            border-radius: 50%;
+            background: currentColor;
+        }
+        .dev-status.on { background: #ecfdf5; color: #047857; }
+        .dev-status.on .dot {
+            background: #10b981;
+            animation: devPulse 1.8s ease-in-out infinite;
+        }
+        .dev-status.off { background: #f1f5f9; color: #64748b; }
+        .dev-status.off .dot { background: #94a3b8; }
+        @keyframes devPulse {
+            0%, 100% { box-shadow: 0 0 0 2px rgba(16, 185, 129, .18); }
+            50% { box-shadow: 0 0 0 5px rgba(16, 185, 129, .05); }
+        }
         .dev-ico {
             flex: none;
             width: 32px; height: 32px;
@@ -178,6 +207,9 @@
             font-size: 12px;
         }
         .ch-shot .cam { font-size: 22px; opacity: .55; }
+        /* 通道封面：详情页「截图封面」存下的图片，铺满快照区 */
+        .ch-shot.has-cover { padding: 0; background: #0b1220; }
+        .ch-shot img { width: 100%; height: 100%; object-fit: cover; display: block; }
         .ch-body { flex: 1; padding: 10px 12px 8px; }
         .ch-name { font-size: 14px; font-weight: 700; margin-bottom: 5px; word-break: break-all; }
         .ch-foot {
@@ -336,7 +368,7 @@
             chanBrief: {},       // deviceId -> { manufacturer, model }（卡片厂商/型号）
             selected: 'all',     // all | none | virtual | loc:<id> | dev:<deviceId>
             lastFolder: 'all',   // 从通道视图返回时恢复
-            collapsed: {},       // 折叠的目录 key
+            expanded: {},        // 展开的目录 key（默认全部收起）
             keyword: '',
             maxChannels: 1,
             timer: null,
@@ -350,9 +382,19 @@
             return r.deviceForm === 'virtual' || r.locationName === VIRTUAL_GROUP;
         }
 
-        function openDevice(id) {
+        /** 设备详情（档案：基本信息 + 通道目录） */
+        function openDeviceInfo(id) {
             if (!id) { return; }
-            GB.nav('/pages/device-detail.html?deviceid=' + encodeURIComponent(id));
+            GB.nav('/pages/device-info.html?deviceid=' + encodeURIComponent(id));
+        }
+
+        /** 视频通道详情页（实时预览 + 云台 + 设备控制）
+         *  带上通道编码，详情页会直接选中该通道并自动播放 */
+        function openDevice(id, channelId) {
+            if (!id) { return; }
+            var url = '/pages/channel-detail.html?deviceid=' + encodeURIComponent(id);
+            if (channelId) { url += '&channel=' + encodeURIComponent(channelId); }
+            GB.nav(url);
         }
 
         function findDevice(id) {
@@ -442,7 +484,7 @@
                 var key = 'loc:' + l.id;
                 var devs = locDevices(l.id);
                 var kids = childrenOf(l.id).length > 0 || devs.length > 0;
-                var open = !state.collapsed[key];
+                var open = !!state.expanded[key];
                 html += treeRow(key, '📁', l.name, devs.length, depth, kids ? (open ? '▾' : '▸') : '');
                 if (kids && open) {
                     html += locNodes(l.id, depth + 1);
@@ -455,8 +497,8 @@
         function renderTree() {
             var unclassified = normalRows().filter(function (r) { return !r.locationId; });
             var vrows = virtualRows();
-            var allOpen = !state.collapsed['none'];
-            var vOpen = !state.collapsed['virtual'];
+            var allOpen = !!state.expanded['none'];
+            var vOpen = !!state.expanded['virtual'];
 
             var html = treeRow('all', '📂', '全部设备', normalRows().length, 0, '');
             html += treeRow('none', '🗂', '未分类', unclassified.length, 0, allOpen ? '▾' : '▸');
@@ -516,14 +558,16 @@
             var beat = r.lastKeepalive || '—';
             var reg = r.lastRegister || r.firstRegister || '—';
 
-            return '<div class="dev-card' + (r.online ? '' : ' offline') + '" data-id="' + GB.esc(id) + '">' +
-                '<div class="ribbon ' + (r.online ? 'on' : 'off') + '">' + (r.online ? '在线' : '离线') + '</div>' +
+            return '<div class="dev-card ' + (r.online ? 'online' : 'offline') + '" data-id="' + GB.esc(id) + '">' +
                 '<div class="dev-head">' +
                     '<div class="dev-ico">' + (isVirtual(r) ? '🛰' : '📹') + '</div>' +
-                    '<div style="min-width:0;">' +
+                    '<div class="dev-title">' +
                         '<div class="dev-name">' + GB.esc(name) + '</div>' +
                         '<div class="dev-id">' + GB.esc(id) + '</div>' +
                     '</div>' +
+                    '<span class="dev-status ' + (r.online ? 'on' : 'off') + '">' +
+                        '<i class="dot"></i>' + (r.online ? '在线' : '离线') +
+                    '</span>' +
                 '</div>' +
                 '<div class="dev-kvs">' +
                     '<div class="kv"><span class="k">厂商</span><span class="v">' + GB.esc(brief.manufacturer || '未上报') + '</span></div>' +
@@ -573,6 +617,16 @@
             return s === 'on' || s === 'online' || s === '0' || s === 'true';
         }
 
+        /** 通道卡片快照区：有封面图就显示封面，否则保留占位 */
+        function shotHtml(c) {
+            if (c.hasCover === true && c.channelId) {
+                var src = '/admin/api/channels/' + encodeURIComponent(c.channelId) + '/cover?v=' +
+                    encodeURIComponent(c.coverUpdatedAt || '');
+                return '<div class="ch-shot has-cover"><img src="' + GB.esc(src) + '" alt="通道封面" loading="lazy" /></div>';
+            }
+            return '<div class="ch-shot"><span class="cam">📷</span><span>暂无快照</span></div>';
+        }
+
         function chanCardHtml(c) {
             var online = channelOnline(c.status);
             var raw = String(c.status == null ? '' : c.status).trim();
@@ -580,7 +634,7 @@
             var stCls = !raw ? '' : (online ? 'on' : 'off');
 
             return '<div class="ch-card" data-cid="' + GB.esc(c.channelId) + '" data-did="' + GB.esc(c.deviceId) + '">' +
-                '<div class="ch-shot"><span class="cam">📷</span><span>暂无快照</span></div>' +
+                shotHtml(c) +
                 '<div class="ch-body">' +
                     '<div class="ch-name">' + GB.esc(c.name || c.channelId || '未命名通道') + '</div>' +
                     '<div class="kv"><span class="k">通道 ID</span><span class="v mono" title="' + GB.esc(c.channelId) + '">' + GB.esc(c.channelId) + '</span></div>' +
@@ -593,7 +647,7 @@
                 '<div class="ch-foot">' +
                     '<span class="pill ' + stCls + '">' + stText + '</span>' +
                     '<div class="ch-acts">' +
-                        '<button type="button" class="icon-btn b" data-act="detail" title="设备详情">ⓘ</button>' +
+                        '<button type="button" class="icon-btn b" data-act="detail" title="播放详情">ⓘ</button>' +
                         '<button type="button" class="icon-btn n" data-act="copy" title="复制通道编码">⧉</button>' +
                     '</div>' +
                 '</div>' +
@@ -682,7 +736,7 @@
         $('#locTree').on('click', '.tw[data-toggle]', function (e) {
             e.stopPropagation();
             var key = String($(this).data('toggle'));
-            if (state.collapsed[key]) { delete state.collapsed[key]; } else { state.collapsed[key] = true; }
+            if (state.expanded[key]) { delete state.expanded[key]; } else { state.expanded[key] = true; }
             renderTree();
         });
 
@@ -696,8 +750,7 @@
                 return;
             }
             state.selected = key;
-            /* 选中目录时自动展开，方便继续向下点设备 */
-            delete state.collapsed[key];
+            /* 默认只显示一级目录：点击目录只选中，不自动展开（需要看下级时点前面的箭头） */
             state.keyword = '';
             $('#kw').val('');
             render();
@@ -713,7 +766,7 @@
             e.stopPropagation();
             var act = $(this).data('act');
             var id = $(this).closest('.dev-card').attr('data-id');
-            if (act === 'detail') { openDevice(id); return; }
+            if (act === 'detail') { openDeviceInfo(id); return; }
             if (act === 'channels') {
                 if (!isViewingDevice()) { state.lastFolder = state.selected; }
                 state.selected = 'dev:' + id;
@@ -746,13 +799,13 @@
                     .catch(function () { GB.toast('复制失败，请手动选择编码'); });
                 return;
             }
-            openDevice($card.attr('data-did'));
+            openDevice($card.attr('data-did'), $card.attr('data-cid'));
         });
 
-        /* 点通道 → 设备详细页 */
+        /* 点通道 → 设备详细页（带通道编码，进入即选中该通道） */
         $('#chGrid').on('click', '.ch-card', function (e) {
             if ($(e.target).closest('.icon-btn').length) { return; }
-            openDevice($(this).attr('data-did'));
+            openDevice($(this).attr('data-did'), $(this).attr('data-cid'));
         });
 
         /* ---------------- 搜索 ---------------- */

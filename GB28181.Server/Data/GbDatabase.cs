@@ -17,7 +17,7 @@ namespace GB28181.Server.Data
     internal static class GbDatabase
     {
         /// <summary>当前 schema 版本，新增表/字段时 +1 并追加一段迁移 SQL</summary>
-        internal const int SchemaVersion = 14;
+        internal const int SchemaVersion = 17;
 
         private static readonly object _lock = new object();
         private static bool _created;
@@ -134,6 +134,18 @@ CREATE TABLE IF NOT EXISTS schema_version (
                     if (current < 14)
                     {
                         ApplyMigration(conn, 14, V14);
+                    }
+                    if (current < 15)
+                    {
+                        ApplyMigration(conn, 15, V15);
+                    }
+                    if (current < 16)
+                    {
+                        ApplyMigration(conn, 16, V16);
+                    }
+                    if (current < 17)
+                    {
+                        ApplyMigration(conn, 17, V17);
                     }
                 });
 
@@ -509,6 +521,54 @@ CREATE TABLE IF NOT EXISTS gb_alarm_subscription (
   last_error TEXT NULL,
   updated_at TEXT NOT NULL
 );
+";
+
+        /// <summary>
+        /// v15：早期版本的通道自定义名称与封面文件路径字段。
+        /// 13x 测试库已在 2026-11-06 08:42 应用过这一版（schema_version 记为 15），
+        /// 为避免重复执行 ALTER 导致启动失败，这里保留定义原样；实际使用的字段见 v16。
+        /// </summary>
+        private const string V15 = @"
+ALTER TABLE gb_channel ADD COLUMN custom_name TEXT NULL;
+ALTER TABLE gb_channel ADD COLUMN cover_file TEXT NULL;
+";
+
+        /// <summary>
+        /// v16：通道别名（控制台里改的通道名称，目录刷新不覆盖）+ 通道封面图。
+        /// 封面图是页面上「截图封面」保存的 JPEG/PNG 原始字节，按通道一行，供设备管理页的通道卡片展示。
+        /// </summary>
+        private const string V16 = @"
+ALTER TABLE gb_channel ADD COLUMN alias TEXT NULL;
+
+CREATE TABLE IF NOT EXISTS gb_channel_cover (
+  channel_id   TEXT PRIMARY KEY,
+  content_type TEXT NOT NULL,
+  data         BLOB NOT NULL,
+  updated_at   TEXT NOT NULL
+);
+";
+
+        /// <summary>
+        /// v17：视觉大模型配置表（控制台「系统管理 → 模型管理」维护）。
+        /// 一行一个 OpenAI 兼容端点配置（base_url / api_key / model / system_prompt / timeout_sec / enabled），
+        /// 供场景识别（车牌 / 人脸 / 文字 / 水表）与「AI 大模型识别」选用。
+        /// 早期版本把模型列表放在 vision_config JSON 里，首次启动会导入本表后不再回写。
+        /// </summary>
+        private const string V17 = @"
+CREATE TABLE IF NOT EXISTS gb_vision_model (
+  id            TEXT PRIMARY KEY,
+  name          TEXT NOT NULL,
+  base_url      TEXT NOT NULL,
+  api_key       TEXT NULL,
+  model         TEXT NOT NULL,
+  system_prompt TEXT NULL,
+  timeout_sec   INTEGER NOT NULL DEFAULT 60,
+  enabled       INTEGER NOT NULL DEFAULT 1,
+  created_at    TEXT NOT NULL,
+  updated_at    TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_gb_vision_model_enabled ON gb_vision_model(enabled);
 ";
     }
 }

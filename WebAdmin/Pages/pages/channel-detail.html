@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
     <meta charset="utf-8" />
-    <title>设备详情</title>
+    <title>视频通道详情</title>
     <link rel="stylesheet" href="../assets/css/admin.css" />
     <style>
         .detail-top { margin-bottom: 14px; }
@@ -42,38 +42,41 @@
         .session-row .kv-item { display: flex; gap: 8px; min-width: 0; }
         .session-row .kv-label { flex: 0 0 auto; color: var(--text-secondary); font-size: 13px; }
         .session-row .kv-value { color: var(--text); font-size: 13px; word-break: break-all; }
-        /* 播放器下方的播放连接地址（可复制） */
+        /* 播放地址：紧贴协议条下方，与协议条同为深色，等宽字体展示当前协议的地址 */
         .play-addr-line {
-            margin-top: 12px;
+            margin-top: 6px;
             display: flex;
             align-items: center;
             gap: 8px;
-            padding: 8px 10px;
-            border: 1px dashed var(--border);
+            padding: 6px 10px;
+            background: #0b1220;
             border-radius: 6px;
-            background: var(--bg, transparent);
         }
-        .play-addr-line .kv-label { flex: 0 0 auto; color: var(--text-secondary); font-size: 13px; }
+        .play-addr-line .kv-label { flex: 0 0 auto; color: #94a3b8; font-size: 12px; }
         .play-addr-text {
             flex: 1;
             min-width: 0;
             font-family: Consolas, Menlo, monospace;
-            font-size: 13px;
-            color: var(--text);
+            font-size: 12px;
+            color: #38bdf8;
             word-break: break-all;
             cursor: pointer;
         }
-        .btn-copy { flex: 0 0 auto; }
-        .advanced-panel {
-            margin-top: 14px;
-            padding-top: 12px;
-            border-top: 1px dashed var(--border);
+        .play-addr-line .btn-copy {
+            flex: 0 0 auto;
+            height: 22px;
+            padding: 0 8px;
+            font-size: 11.5px;
+            background: #1e293b;
+            border: 1px solid #334155;
+            color: #cbd5e1;
         }
+        .play-addr-line .btn-copy:hover { border-color: #60a5fa; color: #fff; }
         .detail-note { margin-top: 16px; }
-        /* 实时预览在左、云台控制在右 */
+        /* 实时预览在左、云台控制在右（预览更宽，云台固定窄栏） */
         .detail-split {
             display: grid;
-            grid-template-columns: minmax(0, 1.7fr) minmax(340px, 1fr);
+            grid-template-columns: minmax(0, 1fr) 352px;
             gap: 12px;
             align-items: start;
         }
@@ -94,18 +97,43 @@
             padding: 10px 12px;
             display: flex;
             flex-direction: column;
-            gap: 8px;
+            gap: 10px;
             flex: 1;
-            /* 与左侧预览等高后，把剩余高度均分到各组之间，避免底部留一大块空白 */
-            justify-content: space-between;
+            justify-content: flex-start;
         }
-        /* 方向键盘 + 速度/预置位 并排 */
-        .ptz-main { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; align-items: start; }
-        .ptz-side { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-        .ptz-side .form-item { gap: 4px; }
-        .ptz-side .form-item label,
+        /* 云台分四个功能区：方向 / 预置位 / 镜头 / 拉框，纵向排列并带小标题 */
+        .ptz-sec {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            padding-top: 10px;
+            border-top: 1px dashed var(--border);
+        }
+        .ptz-sec:first-child { padding-top: 0; border-top: 0; }
+        .ptz-sec-title {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            font-size: 12px;
+            font-weight: 600;
+            color: #475569;
+        }
+        .ptz-sec-title::before {
+            content: '';
+            width: 3px;
+            height: 11px;
+            border-radius: 2px;
+            background: #60a5fa;
+        }
+        .ptz-dir { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+        .ptz-speed { display: flex; align-items: center; gap: 8px; width: 100%; }
+        .ptz-speed label { flex: none; font-size: 12px; color: var(--text-secondary); white-space: nowrap; }
+        .ptz-speed input { flex: none; width: 96px; }
+        .ptz-preset { display: flex; flex-direction: column; gap: 6px; }
+        .ptz-preset .form-item { display: flex; align-items: center; gap: 8px; }
+        .ptz-preset .form-item label { flex: none; font-size: 12px; white-space: nowrap; }
+        .ptz-preset select { width: 100%; }
         .ptz-drag .form-item label { font-size: 12px; white-space: nowrap; }
-        .ptz-side input,
         .ptz-drag input { width: 100%; min-width: 0; }
         .ptz-btns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
         .ptz-btns .btn {
@@ -115,9 +143,10 @@
             font-size: 12px;
         }
         .ptz-lens { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+        .ptz-lens .btn:last-child { grid-column: 1 / -1; }
         .ptz-drag { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
         .ptz-drag .form-item { gap: 4px; }
-        .ptz-note { margin: 0; font-size: 11px; line-height: 1.4; }
+        .ptz-note { margin: auto 0 0; padding-top: 4px; font-size: 11px; line-height: 1.4; }
         .ptz-card .btn + .btn { margin-left: 0; }
         .ptz-card .ptz-pad {
             grid-template-columns: repeat(3, 46px);
@@ -219,16 +248,65 @@
             .preview-controls { flex-direction: column; align-items: stretch; }
             .preview-controls .grow { display: none; }
         }
+        /* 卡片标题右侧：编辑按钮 + 状态标签 */
+        .card-head-right { display: flex; align-items: center; gap: 8px; }
+        .btn-sm { height: 24px; padding: 0 10px; font-size: 12px; }
+        /* ---------- 通道信息编辑弹窗 ---------- */
+        .cd-mask {
+            position: fixed;
+            inset: 0;
+            z-index: 60;
+            display: none;
+            align-items: center;
+            justify-content: center;
+            background: rgba(15, 23, 42, .45);
+        }
+        .cd-mask.show { display: flex; }
+        .cd-dialog {
+            width: 440px;
+            max-width: calc(100vw - 32px);
+            background: #fff;
+            border-radius: 10px;
+            box-shadow: 0 20px 50px rgba(15, 23, 42, .25);
+            overflow: hidden;
+        }
+        .cd-head {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 12px 16px;
+            border-bottom: 1px solid var(--border);
+            font-size: 14px;
+            font-weight: 600;
+        }
+        .cd-x {
+            border: 0;
+            background: transparent;
+            color: #94a3b8;
+            font-size: 18px;
+            line-height: 1;
+            cursor: pointer;
+        }
+        .cd-x:hover { color: #dc2626; }
+        .cd-body { padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; }
+        .cd-body .form-item { flex-direction: column; align-items: stretch; gap: 6px; }
+        .cd-body .form-item > label { font-size: 12.5px; }
+        .cd-body input { width: 100%; }
+        .cd-body input[readonly] { background: #f8fafc; color: #64748b; }
+        .cd-tip { font-size: 11.5px; color: #64748b; line-height: 1.5; }
+        .cd-foot {
+            display: flex;
+            justify-content: flex-end;
+            gap: 8px;
+            padding: 12px 16px;
+            border-top: 1px solid var(--border);
+            background: #fcfdff;
+        }
     </style>
 </head>
 <body>
 
 <div class="toolbar detail-top">
-    <button class="btn btn-plain" id="btnBack">← 返回设备列表</button>
-    <div class="form-item">
-        <label>设备编码</label>
-        <input type="text" id="deviceId" class="w-220" readonly />
-    </div>
     <span class="pill" id="onlinePill">未知</span>
     <div class="grow"></div>
     <button class="btn btn-plain" id="btnPlayback">本地录像回放</button>
@@ -244,6 +322,7 @@
         </svg>
         Del
     </button>
+    <button class="btn btn-plain" id="btnBack">← 返回设备列表</button>
 </div>
 
 <!-- ====================== 实时预览（左） + 云台控制（右） ====================== -->
@@ -251,31 +330,32 @@
 <!-- 实时预览 -->
 <div class="card preview-card">
     <div class="card-head">
-        <div class="card-title">实时预览 <span class="sub" id="previewSub">选择通道后开始</span></div>
-        <span class="pill" id="statePill">未开始</span>
+        <div class="card-title">实时预览 <span class="sub" id="previewSub">未选择通道</span></div>
+        <div class="card-head-right">
+            <button class="btn btn-plain btn-sm" id="btnEditChannel" title="编辑当前通道的名称">编辑</button>
+            <span class="pill" id="statePill">未开始</span>
+        </div>
     </div>
     <div class="card-body">
         <div class="preview-controls">
-            <div class="form-item">
-                <label>通道</label>
-                <select id="channelSel" class="w-260"><option value="">先查询目录</option></select>
-            </div>
+            <!-- 当前通道由入口地址带入，不再提供通道选择 -->
+            <select id="channelSel" style="display:none;"><option value=""></option></select>
             <button class="btn btn-primary btn-lg" id="btnStart">开始预览</button>
             <button class="btn btn-danger" id="btnStop">停止</button>
             <button class="btn btn-plain" id="btnFindStream">查找媒体流</button>
-            <button class="btn btn-plain" id="btnSnap">截图</button>
             <button class="btn btn-primary" id="btnRtc" title="按当前选择的播放协议重新连接">重新播放</button>
             <div class="grow"></div>
-            <button class="btn btn-plain" id="btnAdvanced">高级设置 ▾</button>
         </div>
 
         <div class="player-box preview-player" id="playerBox">
             <div class="player-placeholder" id="placeholder">
                 尚未开始预览<br />
-                选择通道后点「开始预览」发起 INVITE
+                点「开始预览」发起 INVITE
             </div>
             <video id="video" controls playsinline muted style="display:none;"></video>
             <div class="player-tools">
+                <button class="ptool" id="btnSnap" title="把当前画面保存为图片">截图下载</button>
+                <button class="ptool" id="btnSnapCover" title="把当前画面设为设备管理页的通道封面">截图封面</button>
                 <button class="ptool" id="btnSound" title="开启/关闭声音">静音</button>
                 <button class="ptool" id="btnPip" title="小窗播放（画中画）">小窗</button>
                 <button class="ptool" id="btnClosePlayer" title="关闭画面并停止点播">关闭</button>
@@ -299,18 +379,19 @@
             <span class="pb-tip" id="protoTip">WebRTC 延迟最低，其余协议可在画面卡顿时切换</span>
         </div>
 
+        <!-- 当前播放地址：跟随上方所选协议（WebRTC 显示信令地址，FLV/HLS 显示播放地址） -->
+        <div class="play-addr-line" id="playAddrLine">
+            <span class="kv-label">播放地址</span>
+            <span class="play-addr-text" id="playAddrText" title="可点击复制">—</span>
+            <button class="btn btn-plain btn-copy" id="btnCopyAddr">复制</button>
+        </div>
+
         <div class="stat-bar" id="statBar">
             <div class="si"><span class="k">分辨率</span><span class="v" id="stRes">—</span></div>
             <div class="si"><span class="k">帧率</span><span class="v" id="stFps">—</span></div>
             <div class="si"><span class="k">码率</span><span class="v" id="stBitrate">—</span></div>
             <div class="si"><span class="k">编码</span><span class="v" id="stCodec">—</span></div>
             <div class="si"><span class="k">丢包/丢帧</span><span class="v" id="stLoss">—</span></div>
-        </div>
-
-        <div class="play-addr-line" id="playAddrLine" style="display:none;">
-            <span class="kv-label">播放连接地址</span>
-            <span class="play-addr-text" id="playAddrText" title="可点击复制">—</span>
-            <button class="btn btn-plain btn-copy" id="btnCopyAddr">复制</button>
         </div>
 
         <div class="session-row">
@@ -325,29 +406,6 @@
             <div class="kv-item"><span class="kv-label">当前媒体流</span><span class="kv-value" id="infoStream">—</span></div>
             <div class="kv-item"><span class="kv-label">返回信息</span><span class="kv-value" id="infoMsg">—</span></div>
         </div>
-
-        <div class="advanced-panel" id="advancedPanel" style="display:none;">
-            <div class="form-item">
-                <label>媒体地址</label>
-                <input type="text" id="mediaIp" class="w-160" placeholder="流媒体服务器 IP" />
-                <label style="margin-left:14px;">端口</label>
-                <input type="number" id="mediaPort" class="w-120" placeholder="9000" />
-            </div>
-            <div class="form-item mt-12">
-                <label>播放地址</label>
-                <input type="text" id="playUrl" style="flex:1;" placeholder="点播成功后自动填入" />
-                <button class="btn btn-plain" id="btnPlay">播放</button>
-            </div>
-            <div class="form-item mt-12">
-                <label>媒体流</label>
-                <select id="streamSel" class="w-260"><option value="">点播后自动查找，也可手动选择</option></select>
-                <span class="text-secondary" style="font-size:12px;">ZLM / 内置流媒体的流名 = 设备 SSRC 的十六进制</span>
-            </div>
-            <p class="text-secondary mt-12" style="font-size:12px;">
-                浏览器原生只支持 HLS/MP4；FLV 地址可直接复制到支持 FLV 的播放器。实时画面推荐用「WebRTC 播放」，
-                信令按当前流媒体服务器的类型自动选择（ZLMediaKit / 内置流媒体 / SRS / M7S 等均支持）。
-            </p>
-        </div>
     </div>
 </div>
 
@@ -358,30 +416,38 @@
         <span class="pill" id="ptzTarget">未选择通道</span>
     </div>
     <div class="card-body ptz-body" id="ptzExt">
-        <div class="ptz-main">
-            <div class="ptz-pad">
-                <span></span>
-                <button class="btn btn-plain" data-ptz="0,4,0" title="上">▲</button>
-                <span></span>
+        <!-- 1. 方向 -->
+        <div class="ptz-sec">
+            <div class="ptz-sec-title">方向控制</div>
+            <div class="ptz-dir">
+                <div class="ptz-pad">
+                    <span></span>
+                    <button class="btn btn-plain" data-ptz="0,4,0" title="上">▲</button>
+                    <span></span>
 
-                <button class="btn btn-plain" data-ptz="4,0,0" title="左">◀</button>
-                <button class="btn btn-plain" data-ptz="0,0,0" title="停止">■</button>
-                <button class="btn btn-plain" data-ptz="-4,0,0" title="右">▶</button>
+                    <button class="btn btn-plain" data-ptz="4,0,0" title="左">◀</button>
+                    <button class="btn btn-plain" data-ptz="0,0,0" title="停止">■</button>
+                    <button class="btn btn-plain" data-ptz="-4,0,0" title="右">▶</button>
 
-                <span></span>
-                <button class="btn btn-plain" data-ptz="0,-4,0" title="下">▼</button>
-                <span></span>
+                    <span></span>
+                    <button class="btn btn-plain" data-ptz="0,-4,0" title="下">▼</button>
+                    <span></span>
 
-                <button class="btn btn-plain" data-ptz="0,0,4" title="放大">＋</button>
-                <span></span>
-                <button class="btn btn-plain" data-ptz="0,0,-4" title="缩小">－</button>
-            </div>
-
-            <div class="ptz-side">
-                <div class="form-item">
+                    <button class="btn btn-plain" data-ptz="0,0,4" title="放大">＋</button>
+                    <span></span>
+                    <button class="btn btn-plain" data-ptz="0,0,-4" title="缩小">－</button>
+                </div>
+                <div class="ptz-speed">
                     <label>速度</label>
                     <input type="number" id="ptzSpeed" value="3" min="1" max="8" />
                 </div>
+            </div>
+        </div>
+
+        <!-- 2. 预置位 / 看守位 -->
+        <div class="ptz-sec">
+            <div class="ptz-sec-title">预置位</div>
+            <div class="ptz-preset">
                 <div class="form-item">
                     <label>预置位</label>
                     <input type="number" id="presetNo" value="1" min="1" />
@@ -391,30 +457,38 @@
                     <button class="btn btn-plain" id="btnPresetCall">调用</button>
                     <button class="btn btn-plain" id="btnPresetDel">删除</button>
                     <button class="btn btn-plain" id="btnPresetQuery">查询</button>
+                    <button class="btn btn-plain" id="btnHomeOn">看守位开</button>
+                    <button class="btn btn-plain" id="btnHomeOff">看守位关</button>
                 </div>
                 <select id="presetList"><option value="">（预置位结果）</option></select>
             </div>
         </div>
 
-        <div class="ptz-btns ptz-lens">
-            <button class="btn btn-plain" data-cmd="ZoomIn">变倍＋</button>
-            <button class="btn btn-plain" data-cmd="ZoomOut">变倍－</button>
-            <button class="btn btn-plain" data-cmd="FocusNear">聚焦＋</button>
-            <button class="btn btn-plain" data-cmd="FocusFar">聚焦－</button>
-            <button class="btn btn-plain" data-cmd="IrisOpen">光圈开</button>
-            <button class="btn btn-plain" data-cmd="IrisClose">光圈关</button>
-            <button class="btn btn-plain" id="btnKeyFrame">关键帧</button>
-            <button class="btn btn-plain" id="btnHomeOn">看守位开</button>
-            <button class="btn btn-plain" id="btnHomeOff">看守位关</button>
+        <!-- 3. 镜头 -->
+        <div class="ptz-sec">
+            <div class="ptz-sec-title">镜头控制</div>
+            <div class="ptz-btns ptz-lens">
+                <button class="btn btn-plain" data-cmd="ZoomIn">变倍＋</button>
+                <button class="btn btn-plain" data-cmd="ZoomOut">变倍－</button>
+                <button class="btn btn-plain" data-cmd="FocusNear">聚焦＋</button>
+                <button class="btn btn-plain" data-cmd="FocusFar">聚焦－</button>
+                <button class="btn btn-plain" data-cmd="IrisOpen">光圈开</button>
+                <button class="btn btn-plain" data-cmd="IrisClose">光圈关</button>
+                <button class="btn btn-plain" id="btnKeyFrame">关键帧</button>
+            </div>
         </div>
 
-        <div class="ptz-drag">
-            <div class="form-item"><label>中心X</label><input type="number" id="dzX" value="960" /></div>
-            <div class="form-item"><label>中心Y</label><input type="number" id="dzY" value="540" /></div>
-            <div class="form-item"><label>长度</label><input type="number" id="dzLen" value="400" /></div>
-            <div class="form-item"><label>宽度</label><input type="number" id="dzWid" value="300" /></div>
-            <button class="btn btn-plain" id="btnDragIn">拉框放大</button>
-            <button class="btn btn-plain" id="btnDragOut">拉框缩小</button>
+        <!-- 4. 拉框缩放 -->
+        <div class="ptz-sec">
+            <div class="ptz-sec-title">拉框缩放</div>
+            <div class="ptz-drag">
+                <div class="form-item"><label>中心X</label><input type="number" id="dzX" value="960" /></div>
+                <div class="form-item"><label>中心Y</label><input type="number" id="dzY" value="540" /></div>
+                <div class="form-item"><label>长度</label><input type="number" id="dzLen" value="400" /></div>
+                <div class="form-item"><label>宽度</label><input type="number" id="dzWid" value="300" /></div>
+                <button class="btn btn-plain" id="btnDragIn">拉框放大</button>
+                <button class="btn btn-plain" id="btnDragOut">拉框缩小</button>
+            </div>
         </div>
 
         <p class="text-secondary ptz-note">
@@ -425,44 +499,14 @@
 </div>
 <!-- /.detail-split -->
 
-<!-- ============================== 通道目录 ============================== -->
-<div class="card">
-    <div class="card-head">
-        <div class="card-title">通道目录</div>
-        <span class="pill brand" id="catalogHint">未查询</span>
-    </div>
-    <div class="card-body">
-        <div class="toolbar" style="margin-bottom:12px;">
-            <button class="btn btn-primary" id="btnCatalog">查询目录</button>
-            <button class="btn btn-plain" id="btnSubscribe">订阅目录</button>
-            <span class="text-secondary" style="font-size:12px;">目录由设备现场应答，超时 10 秒</span>
-        </div>
-        <div class="table-wrap catalog-wrap">
-            <table class="data">
-                <thead>
-                <tr>
-                    <th class="nowrap">序号</th>
-                    <th class="nowrap">通道编码</th>
-                    <th>名称</th>
-                    <th class="nowrap">厂商</th>
-                    <th class="nowrap">型号</th>
-                    <th class="nowrap">状态</th>
-                    <th class="nowrap">操作</th>
-                </tr>
-                </thead>
-                <tbody id="catalogBody">
-                <tr><td colspan="7" class="empty">尚未查询，请点击「查询目录」</td></tr>
-                </tbody>
-            </table>
-        </div>
-    </div>
-</div>
-
 <!-- ============================== 设备控制 ============================== -->
 <div class="card">
     <div class="card-head">
         <div class="card-title">设备控制</div>
-        <span class="pill" id="ctlDevice">—</span>
+        <span class="text-secondary" style="font-size:12px;">
+            设备编码
+            <b id="ctlDevice" style="font-family:Consolas,Monaco,monospace;font-weight:600;color:#334155;">—</b>
+        </span>
     </div>
     <div class="card-body">
         <div class="toolbar" style="margin-bottom:0;">
@@ -559,6 +603,35 @@
     </div>
 </div>
 
+<!-- ====================== 通道信息编辑 ====================== -->
+<div class="cd-mask" id="editMask">
+    <div class="cd-dialog">
+        <div class="cd-head">
+            编辑通道信息
+            <button type="button" class="cd-x" id="btnEditClose" title="关闭">×</button>
+        </div>
+        <div class="cd-body">
+            <div class="form-item">
+                <label for="editChannelId">通道编码</label>
+                <input type="text" id="editChannelId" readonly />
+            </div>
+            <div class="form-item">
+                <label for="editChannelName">通道名称</label>
+                <input type="text" id="editChannelName" maxlength="128" placeholder="留空表示使用设备上报的名称" />
+            </div>
+            <div class="form-item">
+                <label for="editDeviceId">所属设备</label>
+                <input type="text" id="editDeviceId" readonly />
+            </div>
+            <div class="cd-tip">名称保存在控制台，设备重新上报目录时不会被覆盖；清空后恢复成设备上报的名称。</div>
+        </div>
+        <div class="cd-foot">
+            <button class="btn btn-plain" id="btnEditCancel">取消</button>
+            <button class="btn btn-primary" id="btnEditSave">保存</button>
+        </div>
+    </div>
+</div>
+
 <script src="../assets/common/js/jquery-1.12.4.js"></script>
 <script src="../config/appsettings.js"></script>
 <script src="../assets/js/api.js"></script>
@@ -590,15 +663,7 @@
         var retryAction = null;      // 画面覆盖层「重试」要执行的动作
         var streamMeta = { width: 0, height: 0, codec: '' };
 
-        $('#deviceId').val(deviceId);
         $('#ctlDevice').text(deviceId || '—');
-        if (cfg.media) {
-            var follow = cfg.media.followConsoleHost !== false;
-            /* 媒体地址以当前浏览网址的 IP 为准，不再显示配置里的内网地址；
-             * 收流端口直接用配置值（公网与内网同端口），不做端口映射 */
-            $('#mediaIp').val(follow ? GB.host() : (cfg.media.ipaddr || ''));
-            $('#mediaPort').val(cfg.media.port || '');
-        }
 
         if (!deviceId) {
             GB.log('#logBox', '缺少设备编码：请从「设备管理」列表进入', 'err');
@@ -622,22 +687,28 @@
                 .always(function () { $btn.prop('disabled', false); });
         });
 
-        /* 跳转到回放 / 事件页：带上当前通道编码（未选通道时用设备编码），
-         * 目标页面按 deviceid 参数自动加载该摄像头的内容 */
-        function openWithDevice(page) {
-            var target = $.trim($('#channelSel').val()) || deviceId;
+        /* 跳转到回放 / 事件等下级页面：deviceid 带当前通道编码（这些页面按 deviceid 播放/查询），
+         * 同时追加 channel 参数，便于下级页面拿到明确的通道编码。
+         * keepDevice=true 时 deviceid 仍带设备编码（设备管理类页面，如视频内容识别入口页）。 */
+        function openWithDevice(page, keepDevice) {
+            var ch = $.trim($('#channelSel').val()) || wantedChannel || '';
+            var target = (keepDevice && deviceId) || ch || deviceId;
             if (!target) { GB.toast('缺少设备/通道编码'); return; }
-            GB.nav('/pages/' + page + '?deviceid=' + encodeURIComponent(target));
+            var url = '/pages/' + page + '?deviceid=' + encodeURIComponent(target);
+            if (ch) { url += '&channel=' + encodeURIComponent(ch); }
+            GB.nav(url);
         }
         $('#btnPlayback').on('click', function () { openWithDevice('playback.html'); });
         $('#btnCloudRecord').on('click', function () { openWithDevice('cloud-record.html'); });
         $('#btnEvents').on('click', function () { openWithDevice('event.html'); });
-        /* 预警信息按设备维度查询/订阅，固定带设备编码（不能带通道编码） */
+        /* 预警信息按设备维度查询/订阅，deviceid 固定带设备编码，channel 带当前通道 */
         $('#btnAlarm').on('click', function () {
             if (!deviceId) { GB.toast('缺少设备编码'); return; }
-            GB.nav('/pages/device-alarm.html?deviceid=' + encodeURIComponent(deviceId));
+            var ch = $.trim($('#channelSel').val()) || wantedChannel || '';
+            GB.nav('/pages/device-alarm.html?deviceid=' + encodeURIComponent(deviceId) +
+                (ch ? '&channel=' + encodeURIComponent(ch) : ''));
         });
-        $('#btnVision').on('click', function () { openWithDevice('videovision.html'); });
+        $('#btnVision').on('click', function () { openWithDevice('videovision.html', true); });
 
         $('#btnRefreshAll').on('click', function () {
             refreshOnline();
@@ -683,60 +754,86 @@
         }
 
         /* ---------------------------------------------------- 通道目录 */
-        /* GB28181 目录 Status：0/ON/ONLINE 表示在线，1/OFF 表示离线；
-           设备可能回数字也可能回字符串，这里统一处理（之前只认数字 0，把 "ON" 判成离线） */
-        function statusText(status) {
-            if (status === null || status === undefined || status === '') {
-                return '<span class="pill">未知</span>';
-            }
-            var s = String(status).toLowerCase();
-            var online = (s === '0' || s === 'on' || s === 'online' || s === 'true');
-            return '<span class="pill ' + (online ? 'on' : 'off') + '">' +
-                (online ? '在线' : '离线') + '</span>';
+        /** 当前通道编码：隐藏下拉选中的通道，其次入口带入的通道 */
+        function currentChannelId() {
+            return $.trim($('#channelSel').val()) || wantedChannel || '';
+        }
+
+        /** 当前通道名称（下拉文本形如「编码 - 名称」，取分隔符之后的部分） */
+        function currentChannelName() {
+            var text = $('#channelSel option:selected').text() || '';
+            var idx = text.indexOf(' - ');
+            return idx >= 0 ? text.substring(idx + 3) : '';
         }
 
         /** 预览标题里的当前通道名称 */
         function channelLabel() {
             var text = $('#channelSel option:selected').text() || '';
-            $('#previewSub').text(text || '选择通道后开始');
+            $('#previewSub').text(text || '未选择通道');
         }
 
+        /* ---------------------------------------------------- 编辑通道信息 */
+        function openEditDialog() {
+            var cid = currentChannelId();
+            if (!cid) { GB.toast('缺少通道编码'); return; }
+            $('#editChannelId').val(cid);
+            $('#editChannelName').val(currentChannelName());
+            $('#editDeviceId').val(deviceId || '—');
+            $('#editMask').addClass('show');
+            setTimeout(function () { $('#editChannelName').trigger('focus').trigger('select'); }, 30);
+        }
+
+        function closeEditDialog() { $('#editMask').removeClass('show'); }
+
+        $('#btnEditChannel').on('click', openEditDialog);
+        $('#btnEditClose, #btnEditCancel').on('click', closeEditDialog);
+        $('#editMask').on('click', function (e) { if (e.target === this) { closeEditDialog(); } });
+
+        $('#btnEditSave').on('click', function () {
+            var cid = $.trim($('#editChannelId').val());
+            if (!cid) { GB.toast('缺少通道编码'); return; }
+            var name = $.trim($('#editChannelName').val());
+            var $btn = $(this).prop('disabled', true).text('保存中…');
+            GB.Api.adminPost('/channels/' + encodeURIComponent(cid) + '/profile', { name: name })
+                .done(function (rep) {
+                    if (!rep || rep.success !== true) {
+                        GB.toast((rep && rep.message) || '保存失败');
+                        return;
+                    }
+                    // 就地更新下拉里的名称，标题与后续截图封面都按新名称走
+                    var $opt = $('#channelSel option[value="' + cid + '"]');
+                    if ($opt.length) {
+                        $opt.text(cid + (name ? (' - ' + name) : ''));
+                    }
+                    channelLabel();
+                    closeEditDialog();
+                    GB.toast('通道名称已保存');
+                    GB.log('#logBox', '通道 ' + cid + ' 名称改为「' + (name || '（设备上报名称）') + '」', 'ok');
+                })
+                .fail(function (xhr) { GB.toast(GB.Api.errText(xhr, '保存失败')); })
+                .always(function () { $btn.prop('disabled', false).text('保存'); });
+        });
+
+        /* 通道目录表格已移到「视频通道详情」页，这里只负责填充隐藏的当前通道 */
         function renderCatalog(rows) {
-            var $tb = $('#catalogBody');
             if (!rows.length) {
-                $tb.html('<tr><td colspan="7" class="empty">该设备未返回任何通道</td></tr>');
                 $('#channelSel').empty().append($('<option></option>').val('').text('无可用通道'));
                 channelLabel();
                 return;
             }
-            var html = '', opts = '';
-            rows.forEach(function (it, i) {
+            var opts = '';
+            rows.forEach(function (it) {
                 var id = GB.Api.field(it, ['deviceID', 'DeviceID'], '');
                 var name = GB.Api.field(it, ['name', 'Name'], '');
-                var maker = GB.Api.field(it, ['manufacturer', 'Manufacturer'], '');
-                var model = GB.Api.field(it, ['model', 'Model'], '');
-                var status = GB.Api.field(it, ['status', 'Status'], null);
-                var stText = statusText(status);
-
-                html += '<tr>' +
-                    '<td class="nowrap">' + (i + 1) + '</td>' +
-                    '<td class="mono nowrap">' + GB.esc(id) + '</td>' +
-                    '<td>' + GB.esc(name) + '</td>' +
-                    '<td class="nowrap">' + GB.esc(maker) + '</td>' +
-                    '<td class="nowrap">' + GB.esc(model) + '</td>' +
-                    '<td class="nowrap">' + stText + '</td>' +
-                    '<td class="actions"><button class="btn btn-plain" data-preview="' + GB.esc(id) + '">预览</button></td>' +
-                    '</tr>';
                 opts += '<option value="' + GB.esc(id) + '">' + GB.esc(id + (name ? (' - ' + name) : '')) + '</option>';
             });
-            $tb.html(html);
             $('#channelSel').html(opts);
             // 视频广场等入口可带 ?channel=通道编码，目录加载后自动选中
             if (wantedChannel && $('#channelSel option[value="' + wantedChannel + '"]').length) {
                 $('#channelSel').val(wantedChannel);
             }
             channelLabel();
-            $('#catalogHint').text('共 ' + rows.length + ' 个通道');
+            syncPtzTarget();
 
             // 从视频广场进入时直接开始播放（只自动触发一次）
             if (wantedChannel && !autoPreviewStarted) {
@@ -778,7 +875,6 @@
 
         function loadCatalog() {
             if (!deviceId) { return; }
-            $('#btnCatalog').prop('disabled', true).text('查询中…');
             GB.log('#logBox', '调用 DeviceCatalogQuery，deviceid=' + deviceId);
             GB.Api.catalogQuery(deviceId).done(function (reply) {
                 var rows = GB.Api.catalogItems(reply);
@@ -787,43 +883,35 @@
                 if (!rows.length) { GB.toast('目录为空：设备可能未上报或查询超时'); }
             }).fail(function (xhr) {
                 GB.log('#logBox', GB.fail(xhr, '目录查询失败'), 'err');
-            }).always(function () {
-                $('#btnCatalog').prop('disabled', false).text('查询目录');
             });
         }
 
-        $('#btnCatalog').on('click', loadCatalog);
-        $('#btnSubscribe').on('click', function () {
-            if (!deviceId) { return; }
-            GB.Api.catalogSubscribe(deviceId).done(function (reply) {
-                var msg = GB.Api.field(reply, ['message', 'Message'], 'OK');
-                GB.log('#logBox', '订阅结果：' + msg, 'ok');
-                GB.toast('目录订阅已发起');
-            }).fail(function (xhr) { GB.log('#logBox', GB.fail(xhr, '订阅失败'), 'err'); });
-        });
-
-        $('#catalogBody').on('click', 'button[data-preview]', function () {
-            $('#channelSel').val($(this).data('preview'));
-            startPreview();
-        });
-
         /* ---------------------------------------------------- 当前流媒体服务器 */
+        /** 收流地址：优先用当前流媒体服务器清单里的配置，缺省回落到本地配置 */
+        function mediaEndpoint() {
+            var ms = ACTIVE_MS || {};
+            var type = String(GB.Api.field(ms, ['type'], '')).toLowerCase();
+            var ip = GB.Api.field(ms, ['mediaIp'], '') || (cfg.media && cfg.media.ipaddr) || '';
+            var port = parseInt(GB.Api.field(ms, ['rtpPort'], 0), 10)
+                || parseInt((cfg.media && cfg.media.port) || 0, 10) || 0;
+            if (type === 'zlm' || type === 'builtin') {
+                /* 同机部署时收流 IP 跟随当前访问地址，端口不做内外网映射 */
+                var follow = !(cfg.media && cfg.media.followConsoleHost === false);
+                if (follow) { ip = GB.host(); }
+            }
+            return { ip: ip, port: port };
+        }
+
         function applyActiveMediaServer(ms) {
             ACTIVE_MS = ms || null;
             if (!ms) { return; }
             var type = String(GB.Api.field(ms, ['type'], '')).toLowerCase();
             var name = GB.Api.field(ms, ['name'], '');
-            var mediaIp = GB.Api.field(ms, ['mediaIp'], '');
-            var port = GB.Api.field(ms, ['rtpPort'], 0);
             if (type === 'zlm' || type === 'builtin') {
-                /* 收流端口始终取「流媒体服务器」里配置的收流端口（ZLM 9000 / 内置 9010）；
-                 * 同机部署时收流 IP 跟随当前访问地址，但端口不做内外网映射 */
-                var follow = !(cfg.media && cfg.media.followConsoleHost === false);
-                $('#mediaIp').val(follow ? GB.host() : (mediaIp || GB.host()));
-                if (port) { $('#mediaPort').val(port); }
+                var ep = mediaEndpoint();
                 GB.log('#logBox', '当前流媒体服务器：' + name + '（'
                     + (type === 'builtin' ? '内置流媒体' : 'ZLMediaKit') + '），收流 '
-                    + $('#mediaIp').val() + ':' + $('#mediaPort').val(), 'ok');
+                    + ep.ip + ':' + ep.port, 'ok');
             } else {
                 GB.log('#logBox', '当前流媒体服务器：' + name + '（' + type + '），暂不支持自动查找媒体流', 'err');
             }
@@ -837,10 +925,11 @@
 
         function startPreview() {
             var gbid = $.trim($('#channelSel').val());
-            var ip = $.trim($('#mediaIp').val());
-            var port = parseInt($('#mediaPort').val(), 10);
-            if (!gbid) { GB.toast('请先查询目录并选择通道'); return; }
-            if (!ip || !port) { GB.toast('请填写媒体地址与端口'); return; }
+            var ep = mediaEndpoint();
+            var ip = ep.ip;
+            var port = ep.port;
+            if (!gbid) { GB.toast('未获取到通道信息，请从通道列表进入'); return; }
+            if (!ip || !port) { GB.toast('流媒体服务器未配置收流地址'); return; }
 
             // 重新点播前先停掉上一次的会话与播放器：否则旧通道会继续推流（最长到心跳超时），
             // 旧画面和旧参数也会残留到新流就绪之前；等 Stop 返回再发新 INVITE，避免新旧会话打交叉。
@@ -933,7 +1022,6 @@
             resetPlayerView();
             currentStream = '';
             playUrls = { stream: '', flv: '', hls: '' };
-            $('#playUrl').val('');
             showPlayAddr('');
             setState('未开始');
             if (!session) { done(); return; }
@@ -982,7 +1070,7 @@
            1) 流名在点播前不存在（首次推流）；
            2) 该通道上次成功用过的流名（固定 SSRC 复用同一个流名）；
            3) 创建时间在本次点播前后（流被重建）。
-           最多等 30 秒，期间把媒体流列表填进下拉框，用户也可手动选。 */
+           最多等 30 秒，期间持续轮询媒体流列表。 */
         var streamsBefore = {};
         var streamCache = {};
         try { streamCache = JSON.parse(localStorage.getItem('gb_stream_cache') || '{}') || {}; } catch (e) { streamCache = {}; }
@@ -1001,7 +1089,6 @@
             }
             GB.Api.listStreams().done(function (reply) {
                 var streams = GB.Api.field(reply, ['streams'], []) || [];
-                fillStreamSelect(streams, $('#streamSel').val());
 
                 var hit = null;
                 // 1) 点播前不存在的流
@@ -1027,7 +1114,7 @@
                     if (attempt < 20) {
                         setTimeout(function () { findStream(attempt + 1, ch); }, 1500);
                     } else {
-                        GB.log('#logBox', '未找到本次推流，可在「媒体流」下拉框里手动选择', 'err');
+                        GB.log('#logBox', '未找到本次推流，可点「查找媒体流」重试', 'err');
                         setState('等待媒体流', 'off');
                         showMask('点播未完成', '设备未在预期时间内推流，可稍后重试', function () { findStream(1); });
                     }
@@ -1043,7 +1130,6 @@
                 if (ch) { streamCache[ch] = currentStream; saveStreamCache(); }
                 $('#infoStream').text(currentStream + '（' + streamMeta.width + 'x'
                     + streamMeta.height + ' ' + streamMeta.codec + '）');
-                fillStreamSelect(streams, currentStream);
                 fillPlayUrl(currentStream);
                 GB.log('#logBox', '找到媒体流：' + currentStream, 'ok');
                 playCurrent();
@@ -1057,7 +1143,6 @@
             attempt = attempt || 1;
             GB.Api.listStreams().done(function (reply) {
                 var streams = GB.Api.field(reply, ['streams'], []) || [];
-                fillStreamSelect(streams, name);
                 var hit = null;
                 for (var i = 0; i < streams.length; i++) {
                     if (GB.Api.field(streams[i], ['stream'], '') === name) { hit = streams[i]; break; }
@@ -1085,45 +1170,6 @@
                 GB.log('#logBox', GB.fail(xhr, '查询媒体流失败'), 'err');
             });
         }
-
-        /** 用媒体服务器上的流填充下拉框，selected 为要选中的流名 */
-        function fillStreamSelect(streams, selected) {
-            var $sel = $('#streamSel');
-            var html = '<option value="">（共 ' + streams.length + ' 路，可手动选择）</option>';
-            streams.forEach(function (s) {
-                var name = GB.Api.field(s, ['stream'], '');
-                if (!name) { return; }
-                var w = Number(GB.Api.field(s, ['width'], 0)) || 0;
-                var h = Number(GB.Api.field(s, ['height'], 0)) || 0;
-                var codec = GB.Api.field(s, ['codec'], '') || '';
-                var desc = name + '  ' + w + 'x' + h + ' ' + codec;
-                html += '<option value="' + GB.esc(name) + '"' +
-                    ' data-w="' + w + '" data-h="' + h + '" data-codec="' + GB.esc(codec) + '"' +
-                    (name === selected ? ' selected' : '') + '>' + GB.esc(desc) + '</option>';
-            });
-            $sel.html(html);
-        }
-
-        $('#streamSel').on('change', function () {
-            var name = $(this).val();
-            if (!name) { return; }
-            var $opt = $(this).find('option:selected');
-            currentStream = name;
-            streamMeta = {
-                width: Number($opt.attr('data-w')) || 0,
-                height: Number($opt.attr('data-h')) || 0,
-                codec: $opt.attr('data-codec') || ''
-            };
-            $('#infoStream').text(name + (streamMeta.width
-                ? '（' + streamMeta.width + 'x' + streamMeta.height + ' ' + streamMeta.codec + '）' : ''));
-            $('#stRes').text(streamMeta.width && streamMeta.height
-                ? streamMeta.width + '×' + streamMeta.height : '—');
-            $('#stCodec').text(streamMeta.codec || '—');
-            fillPlayUrl(name);
-            GB.log('#logBox', '手动选择媒体流：' + name);
-            // 已在播放（或失败覆盖层在场）时，选中即用新流重连
-            if ($('#video').is(':visible') || $('#playerMask').is(':visible')) { playCurrent(); }
-        });
 
         function msParts() {
             var ms = ACTIVE_MS || {};
@@ -1183,14 +1229,24 @@
                 .attr('title', u.flv ? '' : '当前流媒体服务器未提供 FLV 地址');
         }
 
-        /** 下方「播放连接地址」按当前协议展示（FLV / WS-FLV / HLS） */
+        /** 协议条下方「播放地址」按当前协议展示（WebRTC 信令 / FLV / WS-FLV / HLS） */
         function showAddrForProtocol(u) {
             u = u || playUrls;
-            var url = protocol === 'hls' ? (u.hls || '') : (u.flv || '');
-            if (!url) { url = u.flv || u.hls || ''; }
-            if (protocol === 'ws-flv' && url) { url = url.replace(/^http/i, 'ws'); }
-            $('#playUrl').val(url);
-            showPlayAddr(url);
+            var flv = u.flv || '';
+            var hls = u.hls || '';
+            /* 按当前协议挑选要展示的播放地址 */
+            var formUrl = protocol === 'hls' ? (hls || flv) : (flv || hls);
+            if (protocol === 'ws-flv' && formUrl) { formUrl = formUrl.replace(/^http/i, 'ws'); }
+            /* 展示行：WebRTC 没有独立播放地址，显示当前媒体服务器的信令地址 */
+            var shown = '';
+            if (protocol === 'webrtc') {
+                var p = msParts();
+                var st = u.stream || currentStream;
+                if (p.apiBase && st) { shown = rtcTarget(p, st).url; }
+            } else {
+                shown = formUrl;
+            }
+            showPlayAddr(shown);
         }
 
         function fillPlayUrl(stream) {
@@ -1198,21 +1254,18 @@
             loadPlayUrls(stream, function (u) {
                 if (!u || currentStream !== stream) { return; }   // 已切换/停止，不再回填地址
                 showAddrForProtocol(u);
-                GB.log('#logBox', '播放地址：' + ($('#playUrl').val() || '—'));
+                GB.log('#logBox', '播放地址：' + ($('#playAddrText').text() || '—'));
             });
         }
 
-        /* 播放器下方的「播放连接地址」展示 + 复制（地址为空时隐藏） */
+        /* 协议条下方的「播放地址」展示 + 复制（无地址时显示短横线，行始终可见） */
         function showPlayAddr(url) {
-            url = $.trim(url || '');
-            if (!url) { $('#playAddrLine').hide(); return; }
-            $('#playAddrText').text(url);
-            $('#playAddrLine').show();
+            $('#playAddrText').text($.trim(url || '') || '—');
         }
 
         function copyPlayAddr() {
             var url = $.trim($('#playAddrText').text());
-            if (!url) { GB.toast('没有可复制的播放地址'); return; }
+            if (!url || url === '—') { GB.toast('没有可复制的播放地址'); return; }
             function done() { GB.toast('播放地址已复制'); }
             function fallback() {
                 try {
@@ -1310,6 +1363,28 @@
             $('#placeholder').show();
             $('#statBar .v').text('—');
         }
+        /**
+         * 起播等待提示：FLV/HLS 没有补发关键帧，必须等下一个关键帧才能解码。
+         * 摄像机 I 帧间隔大的通道（实测有 12.7 秒的）要等十几秒，先给出提示避免被当成播放失败。
+         * 首帧真正解出来（loadeddata / playing）后再显示画面。
+         */
+        function waitForKeyFrame(seq) {
+            // 视频元素保持可见再叠覆盖层：display:none 的视频在部分浏览器里不出首帧事件
+            $('#placeholder').hide();
+            $('#video').show();
+            showMask('正在等待关键帧', '当前通道需从下一个关键帧开始解码，等待时间取决于摄像机的 I 帧间隔，请稍候…', null);
+            var v = $('#video')[0];
+            function onReady() {
+                v.removeEventListener('loadeddata', onReady);
+                v.removeEventListener('playing', onReady);
+                if (seq !== playSeq) { return; }
+                showPlayer();
+                setState('播放中', 'on');
+                startStats();
+            }
+            v.addEventListener('loadeddata', onReady);
+            v.addEventListener('playing', onReady);
+        }
 
         /** 停掉各协议的播放器与参数采集（不影响点播会话） */
         function stopPlayers() {
@@ -1382,7 +1457,10 @@
                 GB.log('#logBox', 'FLV 拉流（' + (useWs ? 'WS' : 'HTTP') + '）：' + url);
                 var v = $('#video')[0];
                 var player = flvjs.createPlayer(
-                    { type: 'flv', isLive: true, url: url, hasAudio: true },
+                    // 不写 hasAudio：让 flv.js 按 FLV 头的 flags 判断音轨。
+                    // 无音轨的通道若强制 hasAudio:true，flv.js 会一直等音频首帧元数据，
+                    // MSE 永远不初始化，表现为 readyState 恒为 0、且不报任何错。
+                    { type: 'flv', isLive: true, url: url },
                     { enableStashBuffer: false, stashInitialSize: 128, autoCleanupSourceBuffer: true }
                 );
                 flvPlayer = player;
@@ -1398,9 +1476,7 @@
                 });
                 player.attachMediaElement(v);
                 player.load();
-                showPlayer();
-                setState('播放中', 'on');
-                startStats();
+                waitForKeyFrame(seq);
                 safePlay(player.play());
             });
         }
@@ -1430,9 +1506,6 @@
                     // 必须等清单解析完成再 play()：在此之前 video 还没有可播放的媒体，play() 必然失败
                     hp.on(window.Hls.Events.MANIFEST_PARSED, function () {
                         if (hlsPlayer !== hp) { return; }
-                        showPlayer();
-                        setState('播放中', 'on');
-                        startStats();
                         safePlay(v.play());
                     });
                     hp.on(window.Hls.Events.ERROR, function (evt, data) {
@@ -1445,13 +1518,12 @@
                         if (hlsPlayer === hp) { hlsPlayer = null; }
                         showMask('点播未完成', msg, function () { playCurrent(); });
                     });
+                    waitForKeyFrame(seq);
                     hp.attachMedia(v);
                     hp.loadSource(url);
                 } else if (v.canPlayType('application/vnd.apple.mpegurl')) {
+                    waitForKeyFrame(seq);
                     v.src = url;
-                    showPlayer();
-                    setState('播放中', 'on');
-                    startStats();
                     safePlay(v.play());
                 } else {
                     showMask('点播未完成', '当前浏览器不支持 HLS，请改用 WebRTC 或 FLV', null);
@@ -1613,12 +1685,6 @@
         }
 
         $('#btnStart').on('click', startPreview);
-        $('#btnAdvanced').on('click', function () {
-            var $p = $('#advancedPanel');
-            var shown = $p.is(':visible');
-            $p.toggle(!shown);
-            $(this).text(shown ? '高级设置 ▾' : '收起高级设置 ▴');
-        });
         $('#btnStop').on('click', stopPreview);
         $('#btnRtc').on('click', function () { playCurrent(); });
         $('#btnFindStream').on('click', function () { findStream(1); });
@@ -1701,6 +1767,22 @@
                         setTimeout(function () { URL.revokeObjectURL(objectUrl); }, 3000);
                         GB.toast('截图已保存：' + a.download);
                         GB.log('#logBox', '截图已保存：' + a.download + '（' + (res.type || '') + ' ' + fmt + '）', 'ok');
+                        // 同时在服务端 file/{设备码}/{通道码}/{日期}/image 归档一份
+                        var cid = currentChannelId();
+                        if (cid) {
+                            GB.Api.adminPost('/channels/' + encodeURIComponent(cid) + '/snapshot', {
+                                image: jpeg,
+                                format: fmt
+                            }).done(function (rep) {
+                                if (rep && rep.success === true && rep.file) {
+                                    GB.log('#logBox', '截图已归档：' + rep.file, 'ok');
+                                } else if (rep && rep.success !== true) {
+                                    GB.log('#logBox', '截图归档失败：' + (rep.message || '未知原因'), 'err');
+                                }
+                            }).fail(function (xhr) {
+                                GB.log('#logBox', '截图归档失败：' + GB.Api.errText(xhr, '截图归档失败'), 'err');
+                            });
+                        }
                     } else if (imageUrl) {
                         // 流媒体直接给出可访问地址时，新窗口打开图片
                         window.open(imageUrl, '_blank');
@@ -1720,17 +1802,53 @@
                     $btn.prop('disabled', false).text(oldText);
                 });
         });
-        $('#btnPlay').on('click', function () {
-            var url = $.trim($('#playUrl').val());
-            if (!url) { GB.toast('请填写播放地址'); return; }
-            var v = $('#video')[0];
-            $('#placeholder').hide();
-            $('#video').show();
-            v.src = url;
-            v.play().catch(function (e) {
-                GB.log('#logBox', '播放失败：' + (e && e.message ? e.message : e), 'err');
-            });
-            GB.log('#logBox', '开始播放：' + url);
+        /* 截图封面：把当前画面存成该通道的封面，设备管理页的通道卡片直接显示它 */
+        $('#btnSnapCover').on('click', function () {
+            var cid = currentChannelId();
+            if (!cid) { GB.toast('缺少通道编码，无法设置封面'); return; }
+            if (!currentStream) { GB.toast('还没有媒体流，请先点播或查找媒体流'); return; }
+            var $btn = $(this);
+            var oldText = $btn.text();
+            $btn.prop('disabled', true).text('保存中…');
+            GB.Api.getSnap(currentStream, 5000)
+                .done(function (res) {
+                    if (!res || res.success !== true) {
+                        var msg = '截图失败：' + ((res && res.message) ? res.message : '未知原因');
+                        GB.toast(msg);
+                        GB.log('#logBox', msg, 'err');
+                        return;
+                    }
+                    var base64 = res.image || '';
+                    if (!base64) {
+                        GB.toast('返回数据中没有图片，无法设为封面');
+                        GB.log('#logBox', '截图封面失败：返回数据中没有图片', 'err');
+                        return;
+                    }
+                    var fmt = (res.image_format || 'jpg').toLowerCase();
+                    GB.Api.adminPost('/channels/' + encodeURIComponent(cid) + '/cover', {
+                        image: base64,
+                        format: fmt
+                    }).done(function (rep) {
+                        if (!rep || rep.success !== true) {
+                            var fail = (rep && rep.message) || '封面保存失败';
+                            GB.toast(fail);
+                            GB.log('#logBox', fail, 'err');
+                            return;
+                        }
+                        GB.toast('封面已更新，设备管理页的通道卡片会显示这张图');
+                        GB.log('#logBox', '通道 ' + cid + ' 封面已更新（' + fmt + '）', 'ok');
+                    }).fail(function (xhr) {
+                        var msg = GB.Api.errText(xhr, '封面保存失败');
+                        GB.toast(msg);
+                        GB.log('#logBox', msg, 'err');
+                    });
+                })
+                .fail(function (xhr) {
+                    var msg = GB.Api.errText(xhr, '截图失败');
+                    GB.toast(msg);
+                    GB.log('#logBox', msg, 'err');
+                })
+                .always(function () { $btn.prop('disabled', false).text(oldText); });
         });
 
         /* 播放连接地址：复制按钮 / 点击地址文本直接复制 */
@@ -1746,8 +1864,9 @@
         }
 
         function syncPtzTarget() {
-            var t = ptzTarget();
-            $('#ptzTarget').text(t || '未选择通道');
+            /* 只显示当前点播 / 选中的通道编码，不回落成设备编码 */
+            var ch = (session && session.gbid) || $.trim($('#channelSel').val()) || '';
+            $('#ptzTarget').text(ch || '未选择通道');
         }
 
         function ptzSpeed() {

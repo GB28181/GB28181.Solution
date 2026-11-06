@@ -237,7 +237,7 @@
 
         $('#deviceId').val(state.deviceId);
         $('#btnBack').on('click', function () {
-            GB.nav('/pages/device-detail.html?deviceid=' + encodeURIComponent(state.deviceId));
+            GB.nav('/pages/channel-detail.html?deviceid=' + encodeURIComponent(state.deviceId));
         });
         $('#btnRefresh').on('click', refreshAll);
         $('#btnSubscribe').on('click', toggleSubscription);

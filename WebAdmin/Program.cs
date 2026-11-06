@@ -17,8 +17,9 @@ builder.Services.AddControllers();
 
 builder.Services.AddHttpClient("proxy", client =>
 {
-    // 目录查询等接口服务端最多等待 10 秒，这里留足余量
-    client.Timeout = TimeSpan.FromSeconds(120);
+    // 目录查询等接口服务端最多等待 10 秒，这里留足余量；
+    // 图像识别调大模型可能耗时 1~3 分钟（模型配置超时最长 300s），代理超时需大于它，否则会提前返回 502
+    client.Timeout = TimeSpan.FromSeconds(330);
 });
 
 // 登录态校验：页面导航时带 Cookie 问一次服务端，超时要短，避免拖慢页面

@@ -61,18 +61,48 @@
         .slot.on:hover { background: #60a5fa; }
         .slot.on.half { background: #bfdbfe; }
 
-        .plan-foot {
-            display: flex;
-            align-items: center;
-            gap: 10px;
-            padding: 12px 16px;
-            margin-top: 10px;
-            border-top: 1px solid var(--border);
-        }
-        .plan-foot .hint { font-size: 12px; color: var(--text-secondary); line-height: 1.6; }
-        .plan-form { display: flex; flex-wrap: wrap; gap: 10px 18px; padding: 10px 16px 0; }
+        .plan-form { display: flex; flex-wrap: wrap; gap: 10px 18px; }
         .plan-form .form-item > label { width: 60px; }
         .plan-form .w-420 { width: 420px; max-width: 100%; }
+
+        /* 计划摘要 */
+        .plan-summary { padding: 14px 16px; }
+        .plan-empty { padding: 26px 8px; text-align: center; }
+        .plan-empty-title { font-size: 13.5px; color: var(--text); }
+        .plan-empty-sub { margin-top: 5px; font-size: 12px; color: var(--text-secondary); }
+        .plan-row {
+            display: flex;
+            align-items: center;
+            gap: 16px;
+            padding: 12px 14px;
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            background: #f8fafc;
+        }
+        .plan-main { flex: 1; min-width: 0; }
+        .plan-name { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; color: var(--text); }
+        .plan-badge {
+            padding: 1px 8px;
+            border-radius: 10px;
+            font-size: 11.5px;
+            font-weight: 500;
+            white-space: nowrap;
+        }
+        .plan-badge.on { color: #15803d; background: #f0fdf4; border: 1px solid #bbf7d0; }
+        .plan-badge.off { color: #64748b; background: #f1f5f9; border: 1px solid #e2e8f0; }
+        .plan-desc { margin-top: 5px; font-size: 12.5px; color: var(--text-secondary); }
+        .plan-meta { margin-top: 6px; font-size: 12px; color: var(--text-secondary); }
+        .plan-meta b { color: var(--primary); font-weight: 600; }
+        .plan-actions { display: flex; gap: 8px; flex-shrink: 0; }
+        .plan-actions .btn { height: 28px; padding: 0 10px; font-size: 12px; }
+        .plan-actions .btn + .btn { margin-left: 0; }
+
+        /* 计划配置弹窗 */
+        #planModal .modal-card { max-width: 900px; }
+        #planModal .modal-body { padding: 16px 20px 18px; }
+        #planModal .plan-tools { padding: 12px 0 0; }
+        #planModal .plan-scroll { padding: 10px 0 0; }
+        .plan-hint { margin-top: 12px; font-size: 12px; color: var(--text-secondary); line-height: 1.6; }
 
         /* ---------- 录像记录 ---------- */
         .rec-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 16px 0; }
@@ -132,39 +162,53 @@
 <div class="card">
     <div class="card-head">
         <div class="card-title">录像计划 <span class="sub" id="planSub">按通道配置，30 分钟粒度</span></div>
-        <label class="text-secondary" style="font-size:13px;">
-            <input type="checkbox" id="planEnabled" checked /> 启用
-        </label>
+        <button class="btn btn-primary" id="btnNewPlan">新建计划</button>
     </div>
+    <div class="plan-summary" id="planSummary">
+        <div class="plan-empty"><div class="plan-empty-title">加载中…</div></div>
+    </div>
+</div>
 
-    <div class="plan-form">
-        <div class="form-item">
-            <label>计划名称</label>
-            <input type="text" id="planName" class="w-220" maxlength="40" placeholder="例如：全天录像" />
+<!-- 新建 / 编辑录像计划 -->
+<div class="modal-mask" id="planModal">
+    <div class="modal-card">
+        <div class="modal-head" id="planModalTitle">新建录像计划</div>
+        <div class="modal-body">
+            <div class="plan-form">
+                <div class="form-item">
+                    <label>计划名称</label>
+                    <input type="text" id="planName" class="w-220" maxlength="40" placeholder="例如：全天录像" />
+                </div>
+                <div class="form-item">
+                    <label>说明</label>
+                    <input type="text" id="planDesc" class="w-420" maxlength="120" placeholder="可选，例如：工作日白天连续录像" />
+                </div>
+                <div class="form-item">
+                    <label>状态</label>
+                    <label class="text-secondary" style="font-size:13px;">
+                        <input type="checkbox" id="planEnabled" checked /> 启用
+                    </label>
+                </div>
+            </div>
+
+            <div class="plan-tools">
+                <button type="button" class="btn btn-plain" id="btnAllDay">全天</button>
+                <button type="button" class="btn btn-plain" id="btnClearAll">清空</button>
+                <span class="plan-stat" id="planStat"></span>
+                <div class="grow"></div>
+                <span class="text-secondary" style="font-size:12px;">按住鼠标拖动可连续选择</span>
+            </div>
+
+            <div class="plan-scroll">
+                <div class="plan-grid" id="planGrid"></div>
+            </div>
+
+            <div class="plan-hint">计划保存在平台侧，用于管理该通道的录像时段；「录像记录」来自流媒体节点实际落盘的文件。</div>
         </div>
-        <div class="form-item">
-            <label>说明</label>
-            <input type="text" id="planDesc" class="w-420" maxlength="120" placeholder="可选，例如：工作日白天连续录像" />
+        <div class="modal-foot">
+            <button type="button" class="btn btn-plain" id="btnPlanCancel">取消</button>
+            <button type="button" class="btn btn-primary" id="btnSavePlan">保存计划</button>
         </div>
-    </div>
-
-    <div class="plan-tools">
-        <button class="btn btn-plain" id="btnAllDay">全天</button>
-        <button class="btn btn-plain" id="btnClearAll">清空</button>
-        <span class="plan-stat" id="planStat"></span>
-        <div class="grow"></div>
-        <span class="text-secondary" style="font-size:12px;">按住鼠标拖动可连续选择</span>
-    </div>
-
-    <div class="plan-scroll">
-        <div class="plan-grid" id="planGrid"></div>
-    </div>
-
-    <div class="plan-foot">
-        <span class="hint">计划保存在平台侧，用于管理该通道的录像时段；下方「录像记录」来自流媒体节点实际落盘的文件。</span>
-        <div class="grow"></div>
-        <button class="btn btn-plain" id="btnPlanDelete">删除计划</button>
-        <button class="btn btn-primary" id="btnSavePlan">保存计划</button>
     </div>
 </div>
 
@@ -235,6 +279,7 @@
             deviceId: '',
             channelId: '',
             channels: [],
+            plan: null,
             slots: blankSlots(),
             drag: null,      // null / 'on' / 'off'
             page: 1,
@@ -333,17 +378,22 @@
 
         function pad(n) { return (n < 10 ? '0' : '') + n; }
 
-        function updateStat() {
+        function slotsStat(source) {
             var count = 0, days = 0;
             for (var d = 0; d < DAYS.length; d++) {
                 var dayCount = 0;
                 for (var s = 0; s < SLOTS_PER_DAY; s++) {
-                    if (state.slots[slotIndex(d, s)] === '1') { dayCount++; }
+                    if (source[slotIndex(d, s)] === '1') { dayCount++; }
                 }
                 count += dayCount;
                 if (dayCount > 0) { days++; }
             }
-            $('#planStat').html('已选 <b>' + count + '</b> 个时段（<b>' + (count / 2) + '</b> 小时），覆盖 <b>' + days + '</b> 天');
+            return { count: count, days: days };
+        }
+
+        function updateStat() {
+            var st = slotsStat(state.slots);
+            $('#planStat').html('已选 <b>' + st.count + '</b> 个时段（<b>' + (st.count / 2) + '</b> 小时），覆盖 <b>' + st.days + '</b> 天');
         }
 
         function setSlot(d, s, value) {
@@ -352,26 +402,45 @@
             $cell.toggleClass('on', !!value);
         }
 
+        function renderPlanSummary() {
+            var plan = state.plan;
+            if (!plan) {
+                $('#planSummary').html('<div class="plan-empty">' +
+                    '<div class="plan-empty-title">该通道暂无录像计划</div>' +
+                    '<div class="plan-empty-sub">点击右上角「新建计划」配置录像时段</div></div>');
+                return;
+            }
+
+            var st = slotsStat(splitSlots(plan.slots));
+            $('#planSummary').html('<div class="plan-row">' +
+                '<div class="plan-main">' +
+                '<div class="plan-name">' + GB.esc(plan.name || '未命名计划') +
+                '<span class="plan-badge ' + (plan.enabled ? 'on' : 'off') + '">' +
+                (plan.enabled ? '已启用' : '已停用') + '</span></div>' +
+                (plan.description ? '<div class="plan-desc">' + GB.esc(plan.description) + '</div>' : '') +
+                '<div class="plan-meta">已选 <b>' + st.count + '</b> 个时段（<b>' + (st.count / 2) +
+                '</b> 小时），覆盖 <b>' + st.days + '</b> 天 · 更新于 ' + GB.esc(plan.updatedAt || '—') + '</div>' +
+                '</div>' +
+                '<div class="plan-actions">' +
+                '<button class="btn btn-plain" id="btnEditPlan">编辑</button>' +
+                '<button class="btn btn-plain" id="btnPlanDelete">删除</button>' +
+                '</div></div>');
+        }
+
         function loadPlan() {
-            if (!state.channelId) { return; }
+            if (!state.channelId) {
+                state.plan = null;
+                renderPlanSummary();
+                return;
+            }
             GB.Api.adminGet('/record-plans?channelId=' + encodeURIComponent(state.channelId))
                 .done(function (rep) {
-                    var plan = rep.plan;
-                    var ch = currentChannel();
-                    if (plan) {
-                        $('#planName').val(plan.name || '');
-                        $('#planDesc').val(plan.description || '');
-                        $('#planEnabled').prop('checked', plan.enabled !== false);
-                        state.slots = splitSlots(plan.slots);
-                    } else {
-                        $('#planName').val((ch ? (ch.name || ch.channelId) : '') + ' 录像计划');
-                        $('#planDesc').val('');
-                        $('#planEnabled').prop('checked', true);
-                        state.slots = blankSlots();
-                    }
-                    renderGrid();
+                    state.plan = rep.plan || null;
+                    renderPlanSummary();
                 })
                 .fail(function (xhr) {
+                    state.plan = null;
+                    renderPlanSummary();
                     GB.toast(GB.Api.errText(xhr, '读取录像计划失败'));
                 });
         }
@@ -383,6 +452,36 @@
                 arr[i] = text.charAt(i) === '1' ? '1' : '0';
             }
             return arr;
+        }
+
+        function openPlanModal(isNew) {
+            if (!state.channelId) { GB.toast('请先选择通道'); return; }
+
+            if (isNew) {
+                var ch = currentChannel();
+                $('#planModalTitle').text('新建录像计划');
+                $('#planName').val((ch ? (ch.name || ch.channelId) : '') + ' 录像计划');
+                $('#planDesc').val('');
+                $('#planEnabled').prop('checked', true);
+                state.slots = blankSlots();
+            } else {
+                var plan = state.plan;
+                if (!plan) { return; }
+                $('#planModalTitle').text('编辑录像计划');
+                $('#planName').val(plan.name || '');
+                $('#planDesc').val(plan.description || '');
+                $('#planEnabled').prop('checked', plan.enabled !== false);
+                state.slots = splitSlots(plan.slots);
+            }
+
+            renderGrid();
+            $('#planModal').addClass('show');
+            setTimeout(function () { $('#planName').focus(); }, 50);
+        }
+
+        function closePlanModal() {
+            $('#planModal').removeClass('show');
+            state.drag = null;
         }
 
         function savePlan() {
@@ -400,6 +499,8 @@
                 slots: state.slots.join('')
             }).done(function (rep) {
                 GB.toast(rep.message || '已保存');
+                closePlanModal();
+                loadPlan();
             }).fail(function (xhr) {
                 GB.toast(GB.Api.errText(xhr, '保存失败'));
             }).always(function () { $btn.prop('disabled', false); });
@@ -409,7 +510,11 @@
             if (!state.channelId) { return; }
             if (!window.confirm('确定删除该通道的录像计划？')) { return; }
             GB.Api.adminDelete('/record-plans/' + encodeURIComponent(state.channelId))
-                .done(function (rep) { GB.toast(rep.message || '已删除'); loadPlan(); })
+                .done(function (rep) {
+                    GB.toast(rep.message || '已删除');
+                    state.plan = null;
+                    renderPlanSummary();
+                })
                 .fail(function (xhr) { GB.toast(GB.Api.errText(xhr, '删除失败')); });
         }
 
@@ -530,8 +635,18 @@
             state.slots = blankSlots();
             renderGrid();
         });
+        $('#btnNewPlan').on('click', function () {
+            if (state.plan && !window.confirm('该通道已有录像计划，新建将覆盖原计划，确定继续？')) { return; }
+            openPlanModal(true);
+        });
+        $('#planSummary').on('click', '#btnEditPlan', function () { openPlanModal(false); });
+        $('#planSummary').on('click', '#btnPlanDelete', deletePlan);
         $('#btnSavePlan').on('click', savePlan);
-        $('#btnPlanDelete').on('click', deletePlan);
+        $('#btnPlanCancel').on('click', closePlanModal);
+        $('#planModal').on('click', function (e) { if (e.target === this) { closePlanModal(); } });
+        $(document).on('keydown', function (e) {
+            if (e.keyCode === 27 && $('#planModal').hasClass('show')) { closePlanModal(); }
+        });
 
         $('#btnSearch').on('click', function () { loadRecords(1); });
         $('#recKeyword').on('keydown', function (e) { if (e.keyCode === 13) { loadRecords(1); } });
@@ -547,7 +662,7 @@
 
         $('#btnRefresh').on('click', function () { loadPlan(); loadRecords(state.page); });
         $('#btnBack').on('click', function () {
-            GB.nav('/pages/device-detail.html?deviceid=' + encodeURIComponent(state.deviceId || state.param));
+            GB.nav('/pages/channel-detail.html?deviceid=' + encodeURIComponent(state.deviceId || state.param));
         });
 
         /* ---------------- 启动 ---------------- */

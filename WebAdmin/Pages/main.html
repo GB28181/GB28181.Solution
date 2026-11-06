@@ -6,7 +6,7 @@
     <meta http-equiv="Pragma" content="no-cache" />
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
     <meta http-equiv="Expires" content="0" />
-    <title>监控后台</title>
+    <title>视频监控平台</title>
     <link rel="stylesheet" href="assets/css/shell.css" />
 </head>
 <body>
@@ -84,10 +84,9 @@
      * 新增业务页面时在此追加即可，无需改动其它逻辑。
      */
     var MENUS = [
-        { name: '仪表盘', icon: '📈', url: '/pages/dashboard.html' },
+        { name: '平台概览', icon: '📈', url: '/pages/dashboard.html' },
         {
             name: '监控中心', icon: '📡', open: true, children: [
-                { name: '平台概览', icon: '📊', url: '/pages/overview.html' },
                 { name: '设备管理', icon: '📟', url: '/pages/device.html' },
                 { name: '多屏直播', icon: '🎞', url: '/pages/live-wall.html' },
                 { name: '视频广场', icon: '🎥', url: '/pages/video-square.html' },
@@ -99,6 +98,7 @@
                 { name: '平台配置', icon: '🧩', url: '/pages/platform.html' },
                 { name: '设备级联', icon: '🔗', url: '/pages/cascade.html' },
                 { name: '流媒体服务器', icon: '🖥', url: '/pages/media.html' },
+                { name: '模型管理', icon: '🧠', url: '/pages/model-manage.html' },
                 { name: '用户管理', icon: '👤', url: '/pages/user-manage.html' },
                 { name: '角色管理', icon: '🛡', url: '/pages/role-manage.html' },
                 { name: '操作日志', icon: '📨', url: '/pages/sys-logs.html' }
@@ -328,7 +328,7 @@
             var u = w.location.pathname + w.location.search;
             if (!u || u === '/') { return; }
             if (hashUrl() !== u) { location.hash = '#' + u; return; }
-            /* 深链页面（如 pages/device-detail.html）不在菜单表里，
+            /* 深链页面（如 pages/channel-detail.html）不在菜单表里，
              * 首次加载时 applyHash 读不到 iframe 标题会导致顶栏空白，这里补一次 */
             if (!MENU_MAP[u.split('?')[0]]) {
                 var t = '';

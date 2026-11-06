@@ -733,6 +733,11 @@
             return this.visionPost('/llm-config-delete', { id: id });
         },
 
+        /** 测试模型连接（可传已保存配置 id，或完整配置，用于保存前验证） */
+        visionModelTest: function (cfg) {
+            return this.visionPost('/model-test', cfg || {});
+        },
+
         /** 执行一次大模型识别 */
         visionLlmRun: function (o) {
             return this.visionPost('/llm-run', o || {});
@@ -747,6 +752,18 @@
         visionLlmSnapshotUrl: function (deviceId, index) {
             return '/open/api/vision/llm-snapshot?deviceId=' + encodeURIComponent(deviceId) +
                 '&index=' + (index === undefined ? -1 : index);
+        },
+
+        /** 场景识别（车牌/人脸/文字/水表）：抓帧 → OpenCV 预处理 → 大模型 → 结构化 */
+        visionSceneRun: function (o) {
+            return this.visionPost('/scene-run', o || {});
+        },
+
+        /** 场景识别画面 URL（kind: preview 送模图 / original 抓帧原图） */
+        visionSceneSnapshotUrl: function (deviceId, scene, kind) {
+            return '/open/api/vision/scene-snapshot?deviceId=' + encodeURIComponent(deviceId) +
+                '&scene=' + encodeURIComponent(scene) +
+                '&kind=' + (kind || 'preview') + '&t=' + Date.now();
         }
     };
 

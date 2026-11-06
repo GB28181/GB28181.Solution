@@ -24,6 +24,16 @@
     <None Include="Models\yolov8n.onnx" Condition="Exists('Models\yolov8n.onnx')">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
+    <None Include="Models\haarcascade_frontalface_default.xml" Condition="Exists('Models\haarcascade_frontalface_default.xml')">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <!-- 本地 OCR（PP-OCRv4 ONNX）：场景识别本地优先，不调用云端模型 -->
+    <None Include="Models\ocr\*.onnx" Condition="Exists('Models\ocr\ch_PP-OCRv4_det_mobile.onnx')">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="Models\ocr\ppocr_keys_v1.txt" Condition="Exists('Models\ocr\ppocr_keys_v1.txt')">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
   </ItemGroup>
 
 </Project>

@@ -8,6 +8,7 @@
 <body>
 
 <div class="toolbar">
+    <button class="btn btn-plain" id="btnBack">← 返回上级</button>
     <div class="form-item">
         <label>设备编码</label>
         <input type="text" id="deviceId" class="w-220" placeholder="通道编码" />
@@ -161,6 +162,15 @@
             GB.toast(tag + '成功');
             return true;
         }
+
+        $('#btnBack').on('click', function () {
+            var id = GB.qs('deviceid') || deviceId() || '';
+            var ch = GB.qs('channel') || '';
+            var url = '/pages/channel-detail.html';
+            if (id || ch) { url += '?deviceid=' + encodeURIComponent(id || ch); }
+            if (ch) { url += '&channel=' + encodeURIComponent(ch); }
+            GB.nav(url);
+        });
 
         /* ---------------- 订阅类操作 ---------------- */
         function subscribe(tag, call) {

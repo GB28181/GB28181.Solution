@@ -43,7 +43,9 @@ services:
       - ./logs/server:/app/Logs
       # 运行期状态：点播会话对话信息（重启后据此向设备补发 BYE，释放设备侧占用的并发路数）
       - ./state:/app/state
-      # 录像落盘（内置流媒体 RecordDir=recordings 时写到该卷，容器重建不丢录像）
+      # 业务文件（截图图片 + 云录像）：file/{设备码}/{通道码}/{日期}/image|video
+      - ./file:/app/file
+      # 历史录像目录（旧版本落盘位置，保留挂载避免容器重建丢文件）
       - ./recordings:/app/recordings
 
   webadmin:

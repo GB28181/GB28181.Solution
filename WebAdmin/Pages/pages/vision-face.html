@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8" />
+    <title>人脸识别</title>
+    <link rel="stylesheet" href="../assets/css/admin.css" />
+    <link rel="stylesheet" href="../assets/css/vision.css" />
+</head>
+<body>
+
+<div class="toolbar" style="margin-bottom:12px;">
+    <button class="btn btn-plain" id="btnBack">← 返回识别入口</button>
+    <div class="form-item">
+        <label>设备编码</label>
+        <input type="text" id="deviceId" class="w-220" readonly />
+    </div>
+    <div class="form-item">
+        <label>通道</label>
+        <input type="text" id="channelId" class="w-220" readonly />
+    </div>
+</div>
+
+<div id="sceneRoot"></div>
+
+<script src="../assets/common/js/jquery-1.12.4.js"></script>
+<script src="../config/appsettings.js"></script>
+<script src="../assets/js/api.js"></script>
+<script src="../assets/js/page.js"></script>
+<script>window.VISION_SCENE = 'face';</script>
+<script src="../assets/js/vision-scene.js"></script>
+</body>
+</html>

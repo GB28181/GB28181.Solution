@@ -200,7 +200,7 @@ namespace GB28181.BuiltInMedia
                 string dir = _dirResolver();
                 if (string.IsNullOrWhiteSpace(dir))
                 {
-                    dir = Path.Combine(AppContext.BaseDirectory, "recordings");
+                    dir = Path.Combine(AppContext.BaseDirectory, "file");
                 }
                 else if (!Path.IsPathRooted(dir))
                 {

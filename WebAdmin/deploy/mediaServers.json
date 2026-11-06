@@ -10,11 +10,11 @@
       "MediaIp": "192.168.197.31",
       "RtpPort": 9010,
       "WebRtcPort": 23046,
-      "RecordDir": "recordings",
+      "RecordDir": "file",
       "PlayBase": "http://192.168.197.31:8038",
       "App": "rtp",
       "Active": true,
-      "Remark": "平台内置：独立端口 HTTP 8038 + RTP 9010 + WebRTC 23046，可与 ZLM 同时运行；录像落盘 recordings"
+      "Remark": "平台内置：独立端口 HTTP 8038 + RTP 9010 + WebRTC 23046，可与 ZLM 同时运行；录像按 file/设备码/通道码/日期/video 落盘"
     },
     {
       "Id": "zlm-local",

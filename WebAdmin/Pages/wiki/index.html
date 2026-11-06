@@ -168,7 +168,7 @@
         <div class="callout callout--info">
           <div class="callout-title">当前状态（2026-10-17）</div>
           <ul>
-            <li><strong>Web 控制台已落地</strong>，由 <code>WebAdmin</code>（ASP.NET Core）托管（<code>WebAdmin/web/</code>）：平台概览、设备管理、实时预览、录像回放、事件中心，以及本文档站 <code>wiki/</code>；</li>
+            <li><strong>Web 控制台已落地</strong>，由 <code>WebAdmin</code>（ASP.NET Core）托管（<code>WebAdmin/web/</code>）：平台概览、设备管理、多屏直播、视频广场、设备日志，以及本文档站 <code>wiki/</code>；</li>
             <li>为替代 WinTool 的平台侧功能，新增 <strong>29 个 REST 接口</strong>（云台扩展、设备控制、事件与告警、移动位置、录像下载、流媒体服务器管理，以及平台自身接入配置的读写），服务端对外接口合计 <strong>40 个</strong>；</li>
             <li><strong>WinTool 予以保留</strong>，作为本地采集 / 推流客户端（本机摄像头采集推流、本地播放）；平台侧运维全部走 Web；</li>
             <li>视频流的接收与转出由<strong>流媒体服务器</strong>完成（默认 ZLMediaKit，可在控制台「系统管理 → 流媒体服务器」维护与探测），服务端只做 SIP 信令与状态缓存（见 3.2 与第 8 节）。</li>
@@ -989,7 +989,6 @@ Content-Type: application/json
                 <tr><th>页面</th><th>依赖接口</th><th>状态</th></tr>
               </thead>
               <tbody>
-                <tr><th>平台概览</th><td>接口连通性探测（<code>/api/gb/_ping</code> 或直连 <code>/v1</code>）</td><td><span class="pill pill--brand">已完成</span></td></tr>
                 <tr><th>设备管理</th><td>DeviceCatalogQuery / Subscribe / Notify、DeviceStateQuery，以及设备控制（信息 / 重启 / 配置 / 布防撤防 / 报警复位）</td><td><span class="pill pill--brand">已完成</span></td></tr>
                 <tr><th>实时预览</th><td>VideoSession.StartLive / KeepAlive / Stop、PtzDirect 与云台扩展（PtzCommand / PresetQuery / HomePosition / DragZoom / KeyFrame）</td><td><span class="pill pill--brand">已完成</span></td></tr>
                 <tr><th>录像回放</th><td>VideoOnDemand.RecordFileQuery、StartPlayback / PlaybackControl / Stop，以及 StartDownload（录像下载含倍速）</td><td><span class="pill pill--brand">已完成</span></td></tr>

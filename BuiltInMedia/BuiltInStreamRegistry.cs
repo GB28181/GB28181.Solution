@@ -2,6 +2,7 @@ using System;
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Sockets;
@@ -468,6 +469,13 @@ namespace GB28181.BuiltInMedia
         private ILog _log;
         private Func<string> _recordDirResolver;
 
+        /// <summary>
+        /// 录像子目录解析器：入参是流名（SSRC 8 位十六进制），返回相对录像根目录的子路径，
+        /// 例如「设备码/通道码/20261106/video」；返回空表示直接写到根目录。
+        /// 由宿主（GB28181.Server）启动时注入，用于按设备/通道/日期分目录落盘。
+        /// </summary>
+        internal static Func<string, string> StreamSubDirResolver;
+
         /// <summary>配置录像目录（由服务启动时注入；目录缺省时取 AppContext.BaseDirectory/recordings）。</summary>
         public void Configure(ILog log, Func<string> recordDirResolver)
         {
@@ -484,7 +492,29 @@ namespace GB28181.BuiltInMedia
                 log = Logger4Net.LogManager.GetLogger("RpcServer");
             }
             return _streams.GetOrAdd(ssrc.ToString("X8"),
-                _ => new BuiltInStream(ssrc, log, resolver));
+                key => new BuiltInStream(ssrc, log, () => BuildRecordDir(resolver, key)));
+        }
+
+        /// <summary>录像目录 = 根目录 + 按设备/通道/日期生成的子目录（子目录缺失时退回根目录）。</summary>
+        private static string BuildRecordDir(Func<string> rootResolver, string streamName)
+        {
+            string root = rootResolver == null ? "" : (rootResolver() ?? "");
+            string sub = "";
+            try
+            {
+                var hook = StreamSubDirResolver;
+                if (hook != null)
+                {
+                    sub = (hook(streamName) ?? "").Trim().Trim('/', '\\');
+                }
+            }
+            catch
+            {
+                sub = "";
+            }
+            if (string.IsNullOrEmpty(sub)) { return root; }
+            root = string.IsNullOrWhiteSpace(root) ? "file" : root;
+            return Path.Combine(root, sub);
         }
 
         public BuiltInStream Find(string streamName)

@@ -75,7 +75,9 @@ namespace GB28181.Server.Services
             Dictionary<string, string> devices = LoadDeviceNames();
 
             var all = new List<CloudRecordItem>();
-            foreach (string path in Directory.EnumerateFiles(dir, "*.ts"))
+            string root = Path.GetFullPath(dir);
+            // 录像按 file/{设备码}/{通道码}/{日期}/video 分层存放，需要递归扫描
+            foreach (string path in Directory.EnumerateFiles(dir, "*.ts", SearchOption.AllDirectories))
             {
                 Match m = FilePattern.Match(Path.GetFileName(path));
                 if (!m.Success) { continue; }
@@ -91,14 +93,21 @@ namespace GB28181.Server.Services
                 try { fi = new FileInfo(path); } catch { continue; }
                 if (!fi.Exists) { continue; }
 
-                string ssrc = m.Groups["ssrc"].Value.ToUpperInvariant();
-                string chan = "";
-                ssrcChannels.TryGetValue(ssrc, out chan);
-
+                // 优先按分层路径取通道；历史平铺文件再按 SSRC 映射兜底
+                string chan = ChannelFromPath(root, path);
                 ChannelBrief brief = null;
                 if (!string.IsNullOrEmpty(chan))
                 {
                     channels.TryGetValue(chan, out brief);
+                }
+                if (brief == null)
+                {
+                    string ssrc = m.Groups["ssrc"].Value.ToUpperInvariant();
+                    ssrcChannels.TryGetValue(ssrc, out chan);
+                    if (!string.IsNullOrEmpty(chan))
+                    {
+                        channels.TryGetValue(chan, out brief);
+                    }
                 }
 
                 string devId = brief == null ? "" : (brief.DeviceId ?? "");
@@ -174,8 +183,40 @@ namespace GB28181.Server.Services
             ResolveNode(out dir, out node);
             if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) { return null; }
 
-            string path = Path.Combine(dir, fileName);
-            return File.Exists(path) ? path : null;
+            try
+            {
+                // 文件按 设备/通道/日期/video 分层，逐个目录找同名文件
+                return Directory.EnumerateFiles(dir, fileName, SearchOption.AllDirectories).FirstOrDefault();
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// 从相对录像根目录的路径解析通道编码：形如 {设备码}/{通道码}/{yyyyMMdd}/video/xxx.ts。
+        /// 段数不足或第 4 段不是 video 时返回空串（历史平铺文件走 SSRC 映射兜底）。
+        /// </summary>
+        private static string ChannelFromPath(string root, string path)
+        {
+            try
+            {
+                string full = Path.GetFullPath(path);
+                if (!full.StartsWith(root, StringComparison.OrdinalIgnoreCase)) { return ""; }
+                string[] seg = full.Substring(root.Length)
+                    .Split(new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar },
+                        StringSplitOptions.RemoveEmptyEntries);
+                if (seg.Length >= 5 && string.Equals(seg[3], "video", StringComparison.OrdinalIgnoreCase))
+                {
+                    return seg[1];
+                }
+            }
+            catch
+            {
+                // 路径异常按解析失败处理
+            }
+            return "";
         }
 
         private static bool Contains(string source, string keyword)
@@ -190,10 +231,10 @@ namespace GB28181.Server.Services
             public string Name;
         }
 
-        /// <summary>录像目录与节点名：读 Config/mediaServers.json 里 type=builtin 的那一项</summary>
+        /// <summary>录像根目录与节点名：读 Config/mediaServers.json 里 type=builtin 的那一项</summary>
         private static void ResolveNode(out string dir, out string node)
         {
-            dir = Path.Combine(AppContext.BaseDirectory, "recordings");
+            dir = FileStorage.Root;
             node = "内置流媒体";
 
             string configPath = Path.Combine(AppContext.BaseDirectory, "Config", "mediaServers.json");

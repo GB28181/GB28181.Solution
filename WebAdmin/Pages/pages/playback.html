@@ -4,10 +4,29 @@
     <meta charset="utf-8" />
     <title>本地录像回放</title>
     <link rel="stylesheet" href="../assets/css/admin.css" />
+    <style>
+        /* 回放控制 / 录像文件列表 左右并排 */
+        .playback-layout {
+            display: grid;
+            grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
+            gap: 16px;
+            align-items: start;
+            margin-bottom: 16px;
+        }
+        .playback-layout > .card { margin-bottom: 0; }
+        .playback-layout .player-box { max-width: none; }
+        .playback-layout .table-wrap { max-height: 640px; overflow: auto; }
+        .playback-layout table.data th { position: sticky; top: 0; background: var(--card); z-index: 1; }
+        @media (max-width: 1280px) {
+            .playback-layout { grid-template-columns: minmax(0, 1fr); }
+            .playback-layout .table-wrap { max-height: none; }
+        }
+    </style>
 </head>
 <body>
 
 <div class="toolbar">
+    <button class="btn btn-plain" id="btnBack">← 返回上级</button>
     <div class="form-item">
         <label>设备编码</label>
         <input type="text" id="deviceId" class="w-220" placeholder="通道编码" />
@@ -34,80 +53,82 @@
     </div>
 </div>
 
-<div class="card">
-    <div class="card-head">
-        <div class="card-title">录像文件列表</div>
-        <span class="pill" id="listDevice">未检索</span>
-    </div>
-    <div class="table-wrap">
-        <table class="data">
-            <thead>
-            <tr>
-                <th class="nowrap">序号</th>
-                <th>名称</th>
-                <th>文件路径</th>
-                <th class="nowrap">开始时间</th>
-                <th class="nowrap">结束时间</th>
-                <th class="nowrap">类型</th>
-                <th class="nowrap">操作</th>
-            </tr>
-            </thead>
-            <tbody id="tbody">
-            <tr><td colspan="7" class="empty">请选择时间段后点击「检索录像」</td></tr>
-            </tbody>
-        </table>
-    </div>
-</div>
-
-<div class="card">
-    <div class="card-head">
-        <div class="card-title">回放控制</div>
-        <span class="pill" id="pbPill">未开始</span>
-    </div>
-    <div class="card-body">
-        <div class="toolbar" style="margin-bottom:12px;border:0;padding:0;background:transparent;">
-            <button class="btn btn-plain" id="btnPause" disabled>暂停</button>
-            <button class="btn btn-plain" id="btnResume" disabled>继续</button>
-            <div class="form-item">
-                <label>倍速</label>
-                <select id="scale" disabled>
-                    <option value="0.25">0.25×</option>
-                    <option value="0.5">0.5×</option>
-                    <option value="1" selected>1×</option>
-                    <option value="2">2×</option>
-                    <option value="4">4×</option>
-                </select>
-                <button class="btn btn-plain" id="btnScale" disabled>应用</button>
-            </div>
-            <div class="form-item">
-                <label>跳转到(秒)</label>
-                <input type="number" id="seekTime" class="w-120" value="0" min="0" disabled />
-                <button class="btn btn-plain" id="btnSeek" disabled>跳转</button>
-            </div>
-            <div class="grow"></div>
-            <button class="btn btn-danger" id="btnStop" disabled>停止回放</button>
+<div class="playback-layout">
+    <div class="card">
+        <div class="card-head">
+            <div class="card-title">回放控制</div>
+            <span class="pill" id="pbPill">未开始</span>
         </div>
-
-        <div class="player-box" style="max-width:720px;">
-            <div class="player-placeholder" id="placeholder">
-                尚未开始回放<br />
-                在列表中选择一条录像，点击「回放」
+        <div class="card-body">
+            <div class="toolbar" style="margin-bottom:12px;border:0;padding:0;background:transparent;">
+                <button class="btn btn-plain" id="btnPause" disabled>暂停</button>
+                <button class="btn btn-plain" id="btnResume" disabled>继续</button>
+                <div class="form-item">
+                    <label>倍速</label>
+                    <select id="scale" disabled>
+                        <option value="0.25">0.25×</option>
+                        <option value="0.5">0.5×</option>
+                        <option value="1" selected>1×</option>
+                        <option value="2">2×</option>
+                        <option value="4">4×</option>
+                    </select>
+                    <button class="btn btn-plain" id="btnScale" disabled>应用</button>
+                </div>
+                <div class="form-item">
+                    <label>跳转到(秒)</label>
+                    <input type="number" id="seekTime" class="w-120" value="0" min="0" disabled />
+                    <button class="btn btn-plain" id="btnSeek" disabled>跳转</button>
+                </div>
+                <div class="grow"></div>
+                <button class="btn btn-danger" id="btnStop" disabled>停止回放</button>
             </div>
-            <video id="video" controls playsinline style="display:none;"></video>
-        </div>
 
-        <div class="form-item mt-12">
-            <label>播放地址</label>
-            <input type="text" id="playUrl" style="flex:1;"
-                   placeholder="流媒体服务器输出的播放地址（m3u8 / mp4）" />
-            <button class="btn btn-plain" id="btnPlay">播放</button>
-        </div>
+            <div class="player-box">
+                <div class="player-placeholder" id="placeholder">
+                    尚未开始回放<br />
+                    在列表中选择一条录像，点击「回放」
+                </div>
+                <video id="video" controls playsinline style="display:none;"></video>
+            </div>
 
-        <div class="kv mt-12">
-            <div class="kv-item"><span class="kv-label">媒体 IP</span><span class="kv-value" id="infoIp">—</span></div>
-            <div class="kv-item"><span class="kv-label">媒体端口</span><span class="kv-value" id="infoPort">—</span></div>
-            <div class="kv-item"><span class="kv-label">CSeq</span><span class="kv-value" id="infoSeq">—</span></div>
-            <div class="kv-item"><span class="kv-label">会话 ID</span><span class="kv-value" id="infoSession">—</span></div>
+            <div class="form-item mt-12">
+                <label>播放地址</label>
+                <input type="text" id="playUrl" style="flex:1;"
+                       placeholder="流媒体服务器输出的播放地址（m3u8 / mp4）" />
+                <button class="btn btn-plain" id="btnPlay">播放</button>
+            </div>
+
+            <div class="kv mt-12">
+                <div class="kv-item"><span class="kv-label">媒体 IP</span><span class="kv-value" id="infoIp">—</span></div>
+                <div class="kv-item"><span class="kv-label">媒体端口</span><span class="kv-value" id="infoPort">—</span></div>
+                <div class="kv-item"><span class="kv-label">CSeq</span><span class="kv-value" id="infoSeq">—</span></div>
+                <div class="kv-item"><span class="kv-label">会话 ID</span><span class="kv-value" id="infoSession">—</span></div>
+            </div>
+        </div>
+    </div>
+
+    <div class="card">
+        <div class="card-head">
+            <div class="card-title">录像文件列表</div>
+            <span class="pill" id="listDevice">未检索</span>
+        </div>
+        <div class="table-wrap">
+            <table class="data">
+                <thead>
+                <tr>
+                    <th class="nowrap">序号</th>
+                    <th>名称</th>
+                    <th>文件路径</th>
+                    <th class="nowrap">开始时间</th>
+                    <th class="nowrap">结束时间</th>
+                    <th class="nowrap">类型</th>
+                    <th class="nowrap">操作</th>
+                </tr>
+                </thead>
+                <tbody id="tbody">
+                <tr><td colspan="7" class="empty">请选择时间段后点击「检索录像」</td></tr>
+                </tbody>
+            </table>
         </div>
     </div>
 </div>
@@ -506,6 +527,15 @@
         }
 
         /* ---------------- 事件 ---------------- */
+        $('#btnBack').on('click', function () {
+            var id = GB.qs('deviceid') || gbid() || '';
+            var ch = GB.qs('channel') || '';
+            var url = '/pages/channel-detail.html';
+            if (id || ch) { url += '?deviceid=' + encodeURIComponent(id || ch); }
+            if (ch) { url += '&channel=' + encodeURIComponent(ch); }
+            GB.nav(url);
+        });
+
         $('#btnSearch').on('click', search);
         $('#deviceId').on('keydown', function (e) { if (e.keyCode === 13) { search(); } });
 

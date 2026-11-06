@@ -57,6 +57,10 @@ namespace GB28181.Server.Data
         public double Longitude { get; set; }
         public double Latitude { get; set; }
         public string UpdatedAt { get; set; }
+        /// <summary>控制台编辑的通道名称；为空表示沿用设备目录上报的名称</summary>
+        public string Alias { get; set; }
+        /// <summary>封面图更新时间；为空表示该通道还没有封面</summary>
+        public string CoverUpdatedAt { get; set; }
     }
 
     /// <summary>gb_channel 的汇总信息</summary>
@@ -428,11 +432,15 @@ ON CONFLICT(channel_id) DO UPDATE SET
             using (SqliteCommand cmd = conn.CreateCommand())
             {
                 cmd.CommandText = @"
-SELECT channel_id, device_id, name, manufacturer, model, owner, civil_code,
-       address, parent_id, status, longitude, latitude, updated_at
-FROM gb_channel
-WHERE $id = '' OR device_id = $id
-ORDER BY device_id, name, channel_id;";
+SELECT c.channel_id, c.device_id,
+       CASE WHEN IFNULL(c.alias, '') <> '' THEN c.alias ELSE c.name END AS name,
+       c.manufacturer, c.model, c.owner, c.civil_code,
+       c.address, c.parent_id, c.status, c.longitude, c.latitude, c.updated_at,
+       IFNULL(c.alias, ''),
+       IFNULL((SELECT k.updated_at FROM gb_channel_cover k WHERE k.channel_id = c.channel_id), '')
+FROM gb_channel c
+WHERE $id = '' OR c.device_id = $id
+ORDER BY c.device_id, name, c.channel_id;";
                 cmd.Parameters.AddWithValue("$id", deviceId ?? "");
 
                 using (SqliteDataReader reader = cmd.ExecuteReader())
@@ -453,12 +461,135 @@ ORDER BY device_id, name, channel_id;";
                             Status = reader.IsDBNull(9) ? "" : reader.GetString(9),
                             Longitude = reader.IsDBNull(10) ? 0 : reader.GetDouble(10),
                             Latitude = reader.IsDBNull(11) ? 0 : reader.GetDouble(11),
-                            UpdatedAt = reader.IsDBNull(12) ? "" : reader.GetString(12)
+                            UpdatedAt = reader.IsDBNull(12) ? "" : reader.GetString(12),
+                            Alias = reader.IsDBNull(13) ? "" : reader.GetString(13),
+                            CoverUpdatedAt = reader.IsDBNull(14) ? "" : reader.GetString(14)
                         });
                     }
                 }
             }
             return list;
+        }
+
+        /// <summary>
+        /// 保存控制台里编辑的通道名称。写的是 alias 列，设备重新上报目录时只更新 name，
+        /// 所以自定义名称不会被覆盖；传入空字符串表示恢复成设备上报的名称。
+        /// </summary>
+        internal static bool UpdateChannelAlias(string channelId, string alias)
+        {
+            if (string.IsNullOrWhiteSpace(channelId)) { throw new ArgumentException("缺少通道编码"); }
+
+            string value = (alias ?? "").Trim();
+            int rows = 0;
+            GbDatabase.Ensure();
+            SqliteWriteQueue.Run(GbDatabase.ConnStr, conn =>
+            {
+                using (SqliteCommand cmd = conn.CreateCommand())
+                {
+                    cmd.CommandText = "UPDATE gb_channel SET alias = $alias WHERE channel_id = $id;";
+                    cmd.Parameters.AddWithValue("$alias", value);
+                    cmd.Parameters.AddWithValue("$id", channelId.Trim());
+                    rows = cmd.ExecuteNonQuery();
+                }
+            });
+            return rows > 0;
+        }
+
+        /// <summary>通道所属设备编码；通道不存在时返回空串。</summary>
+        internal static string GetChannelDeviceId(string channelId)
+        {
+            if (string.IsNullOrWhiteSpace(channelId)) { return ""; }
+            using (SqliteConnection conn = GbDatabase.Open())
+            using (SqliteCommand cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = "SELECT device_id FROM gb_channel WHERE channel_id = $id;";
+                cmd.Parameters.AddWithValue("$id", channelId.Trim());
+                object value = cmd.ExecuteScalar();
+                return value == null || value == DBNull.Value ? "" : value.ToString();
+            }
+        }
+
+        /// <summary>
+        /// 点播会话里按 SSRC 反查「设备编码 / 通道编码」，用于录像按 设备/通道/日期 分目录落盘。
+        /// gb_play_session.device_id 存的是通道编码（gbid），这里联表取真正的设备编码。
+        /// </summary>
+        internal static bool ResolveSsrcChannel(uint ssrc, out string deviceId, out string channelId)
+        {
+            deviceId = "";
+            channelId = "";
+            try
+            {
+                using (SqliteConnection conn = GbDatabase.Open())
+                using (SqliteCommand cmd = conn.CreateCommand())
+                {
+                    cmd.CommandText = @"
+SELECT IFNULL(c.device_id, ''), IFNULL(s.device_id, '')
+FROM gb_play_session s
+LEFT JOIN gb_channel c ON c.channel_id = s.device_id
+WHERE s.ssrc = $ssrc
+ORDER BY s.started_at DESC
+LIMIT 1;";
+                    cmd.Parameters.AddWithValue("$ssrc", (long)ssrc);
+                    using (SqliteDataReader reader = cmd.ExecuteReader())
+                    {
+                        if (!reader.Read()) { return false; }
+                        deviceId = reader.IsDBNull(0) ? "" : reader.GetString(0);
+                        channelId = reader.IsDBNull(1) ? "" : reader.GetString(1);
+                        return !string.IsNullOrEmpty(channelId);
+                    }
+                }
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        /// <summary>保存通道封面图（整行替换）。data 是 JPEG/PNG 原始字节。</summary>
+        internal static void SaveChannelCover(string channelId, string contentType, byte[] data)
+        {
+            if (string.IsNullOrWhiteSpace(channelId)) { throw new ArgumentException("缺少通道编码"); }
+            if (data == null || data.Length == 0) { throw new ArgumentException("封面图内容为空"); }
+
+            GbDatabase.Ensure();
+            SqliteWriteQueue.Run(GbDatabase.ConnStr, conn =>
+            {
+                using (SqliteCommand cmd = conn.CreateCommand())
+                {
+                    cmd.CommandText = @"
+INSERT INTO gb_channel_cover(channel_id, content_type, data, updated_at)
+VALUES($id, $ct, $data, $now)
+ON CONFLICT(channel_id) DO UPDATE SET
+  content_type = excluded.content_type,
+  data = excluded.data,
+  updated_at = excluded.updated_at;";
+                    cmd.Parameters.AddWithValue("$id", channelId.Trim());
+                    cmd.Parameters.AddWithValue("$ct", string.IsNullOrWhiteSpace(contentType) ? "image/jpeg" : contentType);
+                    cmd.Parameters.Add("$data", SqliteType.Blob).Value = data;
+                    cmd.Parameters.AddWithValue("$now", DateTime.Now.ToString(TimeFmt));
+                    cmd.ExecuteNonQuery();
+                }
+            });
+        }
+
+        /// <summary>读取通道封面图；没有时返回 null（contentType 同时置空）。</summary>
+        internal static byte[] LoadChannelCover(string channelId, out string contentType)
+        {
+            contentType = null;
+            if (string.IsNullOrWhiteSpace(channelId)) { return null; }
+
+            using (SqliteConnection conn = GbDatabase.Open())
+            using (SqliteCommand cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = "SELECT content_type, data FROM gb_channel_cover WHERE channel_id = $id;";
+                cmd.Parameters.AddWithValue("$id", channelId.Trim());
+                using (SqliteDataReader reader = cmd.ExecuteReader())
+                {
+                    if (!reader.Read()) { return null; }
+                    contentType = reader.IsDBNull(0) ? "image/jpeg" : reader.GetString(0);
+                    return reader.IsDBNull(1) ? null : (byte[])reader.GetValue(1);
+                }
+            }
         }
 
         /// <summary>

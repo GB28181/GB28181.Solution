@@ -146,6 +146,75 @@ docker compose up -d --build
 - **Linux**：命令完全相同，无需额外参数；如需 SIP / 媒体零 NAT，可改用 `WebAdmin/deploy` 下 host 网络 + 预发布产物的方案。
 - 运行期数据落在仓库根目录 `state/`（数据库、点播会话）、`recordings/`（录像）、`logs/`，已加入 `.gitignore`；SIP 配置以 `GB28181.Server/Config/gb28181.xml` 挂载进容器。
 
+### 一键部署到远端 Linux 主机（deploy.ps1）
+
+上面是「在仓库根目录用 `docker compose` 起本机容器」；如果开发机是 Windows、另有一台装了 Docker 的 Linux 主机，
+用 `WebAdmin/deploy/deploy.ps1` 一条命令即可完成 **编译 → 打包 → 上传 → 远端重建容器 → 冒烟验证**，
+目标主机不需要装 .NET SDK，也不用手工拷文件。
+
+```powershell
+# 仓库根目录执行；不带参数时发布到 root@192.168.197.31:/opt/gb28181-test，控制台端口 60501
+powershell -NoProfile -ExecutionPolicy Bypass -File .\WebAdmin\deploy\deploy.ps1
+
+# 换成自己的主机（-MediaHost 是写进媒体配置、给设备和播放端使用的地址）
+powershell -NoProfile -ExecutionPolicy Bypass -File .\WebAdmin\deploy\deploy.ps1 `
+  -Target root@192.168.1.10 -RemoteDir /opt/gb28181-test -MediaHost 192.168.1.10
+```
+
+**前提**：本机有 .NET SDK（`dotnet publish`）、`tar`、`ssh` / `scp`，并已配置到目标主机的免密登录
+（脚本用 `BatchMode=yes`，不会提示输密码）；目标主机已安装 Docker + Compose V2。
+
+| 参数 | 默认值 | 说明 |
+| --- | --- | --- |
+| `-Target` | `root@192.168.197.31` | 目标主机，格式 `用户@地址` |
+| `-RemoteDir` | `/opt/gb28181-test` | 远端部署目录，脚本只写这里 |
+| `-HttpPort` | `60501` | 控制台端口（同时承载 `/open/v1`、`/open/api`、`/swagger` 反代） |
+| `-ServerPort` | `60500` | 服务端内部端口，仅本机监听、由控制台反代 |
+| `-MediaHost` | `192.168.197.31` | 写入 `Config/mediaServers.json` 的主机地址，设备 / 播放端据此拉流 |
+| `-PkgName` | `gb28181-test.tar.gz` | 打包文件名 |
+
+脚本的 8 个步骤（日志按 `[1/8]` … `[8/8]` 打印）：
+
+| 步骤 | 动作 |
+| --- | --- |
+| 1 | 在 `%TEMP%\gb28181-stage` 准备干净的暂存目录（位于仓库之外） |
+| 2 | `dotnet publish GB28181.Server`（linux-x64 / Release / 依赖框架，运行时由镜像提供） |
+| 3 | `dotnet publish WebAdmin` |
+| 4 | 校验产物（`GB28181.Server.dll`、`WebAdmin.dll`、`Pages/main.html` 等）并统计发布页面数 |
+| 5 | 写入 Dockerfile、`docker-compose.yml`、`gb28181.xml`；把 `mediaServers.json` 的 host 替换为 `-MediaHost`；把 `appsettings.json` 的 `Protocols` 改成 `Http1AndHttp2`（否则 REST 调用会 400） |
+| 6 | 打包 `gb28181-test.tar.gz`（约 80MB） |
+| 7 | `scp` 上传到 `/tmp` 并在 `-RemoteDir` 解开：先备份 `server/app/Config` 下控制台改过的配置，清掉旧 `server/`、`webadmin/` 再解包，最后把备份覆盖回去 |
+| 8 | 远端 `docker compose -p gb28181test up -d --build --remove-orphans --force-recreate`，随后执行 `verify-platform.sh` 冒烟测试 |
+
+部署完成后的访问地址（host 网络，无端口映射）：
+
+| 用途 | 地址 |
+| --- | --- |
+| 监控后台 | `http://<主机IP>:60501/`（默认 `admin` / `admin123`，登录后请改密码） |
+| 平台接口 | `http://<主机IP>:60501/open/v1/{Service}/{Method}`、`/open/api/{模块}/*`、`/swagger` |
+| 服务端（内部） | `http://127.0.0.1:60500/` |
+| SIP 信令 | `<主机IP>:5061/udp` |
+| 内置流媒体 | `8038`（FLV / HLS / WebRTC）、`9010/udp`（RTP）、`23046-23076/udp`（WebRTC） |
+
+常用运维命令：
+
+```bash
+# 看日志
+ssh root@<主机IP> "docker logs -f webadmin"
+ssh root@<主机IP> "docker logs -f gb28181-test-server"
+
+# 只重启
+ssh root@<主机IP> "cd /opt/gb28181-test && docker compose -p gb28181test restart"
+
+# 停止并移除容器（state/、file/、recordings/ 等运行期数据仍保留在 /opt/gb28181-test 下）
+ssh root@<主机IP> "cd /opt/gb28181-test && docker compose -p gb28181test down"
+```
+
+- **重复部署不会丢配置**：控制台保存的 SIP 配置、流媒体清单、识别配置落在 `state/` 数据库和 `server/app/Config` 下，脚本在解包前备份、解包后还原；`state/`、`file/`、`recordings/`、`logs/` 都不会被清空。
+- **不影响主机上其它项目**：使用独立的 compose 工程名 `gb28181test` 与容器名（`webadmin`、`gb28181-test-server`）。
+- **只需要模拟设备**：用 `WebAdmin/deploy/deploy-simulator.ps1`（独立工程 `gb28181sim`，默认 `/opt/gb28181-simulator`），可用 `-PlatformHost`、`-MediaIp` 指向平台主机，参数说明见脚本头部注释。
+- 这两个 `.ps1` 都是 **ASCII-only**（Windows PowerShell 5.1 按 ANSI 解析无 BOM 的脚本），修改时不要加中文注释。
+
 ## 实现范围与外部依赖
 
 ```mermaid

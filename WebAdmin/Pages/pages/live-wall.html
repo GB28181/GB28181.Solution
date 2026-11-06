@@ -34,53 +34,56 @@
         .lw-side-head .btn { height: 26px; padding: 0 8px; font-size: 12px; }
         .lw-tree { flex: 1; overflow: auto; padding: 4px 0 10px; }
 
+        /* 目录树：与「设备管理」保持一致 */
         .tr-row {
             display: flex;
-            align-items: flex-start;
-            gap: 6px;
-            padding: 5px 10px;
+            align-items: center;
+            gap: 5px;
+            padding: 5px 8px;
+            border-radius: 6px;
             cursor: pointer;
-            font-size: 12.5px;
+            font-size: 13px;
             color: #334155;
+            white-space: nowrap;
+            user-select: none;
         }
         .tr-row:hover { background: #f1f5f9; }
-        .tr-row .caret {
-            flex: 0 0 12px;
-            width: 12px;
-            font-size: 10px;
-            line-height: 18px;
-            color: #94a3b8;
-            text-align: center;
-        }
-        .tr-row .dot {
-            flex: 0 0 6px;
-            width: 6px;
-            height: 6px;
-            border-radius: 50%;
-            background: #cbd5e1;
-            margin-top: 6px;
-        }
-        .tr-row .dot.on { background: #22c55e; }
-        .tr-row .txt { flex: 1; min-width: 0; }
-        .tr-row .nm {
+        .tr-row .tw { flex: none; width: 13px; text-align: center; color: #94a3b8; font-size: 10px; }
+        .tr-row .ti { flex: none; width: 16px; text-align: center; font-size: 13px; }
+        .tr-row .tt { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+        .tr-row .tc { flex: none; font-size: 11.5px; color: var(--text-secondary); }
+
+        .tr-row .td { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+        .tr-row .td-name {
             display: block;
             overflow: hidden;
             text-overflow: ellipsis;
             white-space: nowrap;
         }
-        .tr-row .cd {
+        .tr-row .td-code {
             display: block;
             font-family: Consolas, Menlo, monospace;
             font-size: 11px;
+            line-height: 1.2;
             color: #94a3b8;
             overflow: hidden;
             text-overflow: ellipsis;
             white-space: nowrap;
         }
-        .tr-row .cnt { flex: 0 0 auto; font-size: 11px; color: #94a3b8; margin-top: 2px; }
-        .tr-row.ch { padding-left: 30px; }
+
+        /* 设备节点：第一行名称、第二行编码 */
+        .tr-row.dev { align-items: flex-start; padding-top: 4px; padding-bottom: 4px; }
+        .tr-row.dev .td-name { font-size: 13px; }
+        .tr-row.dev .dot { margin-top: 6px; }
+        .dot { flex: none; width: 6px; height: 6px; border-radius: 50%; }
+        .dot.on { background: #16a34a; }
+        .dot.off { background: #cbd5e1; }
+
+        /* 通道节点 */
+        .tr-row.ch { padding-top: 4px; padding-bottom: 4px; }
+        .tr-row.ch .td-name { font-size: 12.5px; }
         .tr-row.ch .play {
-            flex: 0 0 auto;
+            flex: none;
             width: 22px;
             height: 22px;
             margin-top: -1px;
@@ -94,7 +97,8 @@
             cursor: pointer;
         }
         .tr-row.ch .play:hover { background: #eff6ff; border-color: #bfdbfe; }
-        .tr-row.ch.playing .nm { color: #1d4ed8; font-weight: 600; }
+        .tr-row.ch.playing .td-name { color: #1d4ed8; font-weight: 600; }
+        .tr-hint { padding: 4px 10px 4px 34px; font-size: 12px; color: #94a3b8; }
         .tr-empty { padding: 24px 12px; text-align: center; color: #94a3b8; font-size: 12.5px; }
 
         /* ---------------- 右侧画面区 ---------------- */
@@ -263,7 +267,11 @@
         var state = {
             devices: [],
             channels: [],
-            collapsed: {},
+            locations: [],
+            collapsed: {},     // 设备节点折叠状态（默认展开）
+            expanded: { all: true }, // 目录节点展开状态（默认展开「全部设备」）
+            devLoaded: false,
+            devError: '',
             count: 4,          // 当前窗口数
             active: 0,         // 当前选中窗口下标
             cells: [],         // { channel, pc, session, stream, keep, attempt }
@@ -341,15 +349,17 @@
          * 流媒体地址（与设备详情页同一套规则）
          * ============================================================ */
         function mediaTarget() {
+            var ms = state.ms || {};
             var m = cfg.media || {};
             var follow = m.followConsoleHost !== false;
-            var ip = follow ? GB.host() : (m.ipaddr || '');
-            var port = Number(m.port || 0);
-            if (!ip || !port) {
-                var ms = state.ms || {};
-                if (!ip) { ip = GB.Api.field(ms, ['mediaIp'], ''); }
-                if (!port) { port = Number(GB.Api.field(ms, ['rtpPort'], 0)) || 0; }
-            }
+            /* 收流端口以「当前启用的流媒体服务器」为准（内置 9010 / ZLM 9000），
+             * cfg.media.port 只作为未取到启用服务器时的兜底，否则切到内置后
+             * 设备仍被要求把 RTP 发到 9000，内置收不到流，播放会报 not found */
+            var msIp = GB.Api.field(ms, ['mediaIp'], '') || '';
+            var msPort = Number(GB.Api.field(ms, ['rtpPort'], 0)) || 0;
+            var ip = follow ? GB.host() : (m.ipaddr || msIp || '');
+            var port = msPort || Number(m.port || 0) || 0;
+            if (!ip) { ip = msIp; }
             return { ip: ip, port: port };
         }
 
@@ -396,6 +406,21 @@
          * ============================================================ */
         function playChannel(idx, ch) {
             if (!ch || !ch.channelId) { return; }
+            /* 启用服务器还没取到就点播：先补齐，否则端口会退回 cfg.media.port（9000），
+               切到内置流媒体（9010）后设备会把流推错端口，表现为 not found */
+            if (!state.ms) {
+                GB.Api.getActiveMediaServer().done(function (ms) {
+                    if (!ms || !(Number(GB.Api.field(ms, ['rtpPort'], 0)) > 0)) {
+                        GB.toast('未配置可用的流媒体服务器（缺少收流端口），请到「流媒体服务器」检查');
+                        return;
+                    }
+                    state.ms = ms;
+                    playChannel(idx, ch);
+                }).fail(function () {
+                    GB.toast('读取流媒体服务器配置失败，请稍后重试');
+                });
+                return;
+            }
             var target = mediaTarget();
             if (!target.ip || !target.port) {
                 GB.toast('未配置流媒体收流地址，请先到「流媒体服务器」检查');
@@ -610,17 +635,30 @@
          * 左侧设备目录
          * ============================================================ */
         function loadTree() {
+            state.devLoaded = false;
+            state.devError = '';
             GB.Api.adminGet('/devices').done(function (rep) {
                 state.devices = (rep && rep.devices) || [];
+                state.devLoaded = true;
                 renderTree();
             }).fail(function (xhr) {
-                $('#tree').html('<div class="tr-empty">' + GB.esc(GB.Api.errText(xhr, '读取设备失败')) + '</div>');
+                state.devices = [];
+                state.devLoaded = true;
+                state.devError = GB.Api.errText(xhr, '读取设备失败');
+                renderTree();
             });
             GB.Api.adminGet('/channels?includeVirtual=true').done(function (rep) {
                 state.channels = (rep && rep.channels) || [];
                 renderTree();
             }).fail(function () {
                 state.channels = [];
+                renderTree();
+            });
+            GB.Api.adminGet('/locations').done(function (rep) {
+                state.locations = (rep && rep.locations) || [];
+                renderTree();
+            }).fail(function () {
+                state.locations = [];
                 renderTree();
             });
         }
@@ -633,42 +671,143 @@
             return state.cells.some(function (c) { return c.channel && c.channel.channelId === channelId; });
         }
 
+        var VIRTUAL_GROUP = '模拟设备组';
+
+        /* 虚拟设备：显式标记的，以及挂在「模拟设备组」目录下的 */
+        function isVirtualDevice(d) {
+            return d.deviceForm === 'virtual' || d.locationName === VIRTUAL_GROUP;
+        }
+
+        function normalDevices() {
+            return state.devices.filter(function (d) { return !isVirtualDevice(d); });
+        }
+
+        function childrenOf(parentId) {
+            var pid = (parentId === null || parentId === undefined) ? '' : String(parentId);
+            return state.locations.filter(function (l) {
+                if (l.name === VIRTUAL_GROUP) { return false; }
+                var p = (l.parentId === null || l.parentId === undefined) ? '' : String(l.parentId);
+                return p === pid;
+            });
+        }
+
+        function subtreeIds(id) {
+            var ids = {};
+            (function walk(pid, depth) {
+                if (depth > 24) { return; }
+                childrenOf(pid).forEach(function (l) {
+                    ids[String(l.id)] = true;
+                    walk(l.id, depth + 1);
+                });
+            })(id, 0);
+            return ids;
+        }
+
+        function locDevices(locId) {
+            var ids = subtreeIds(locId);
+            ids[String(locId)] = true;
+            return normalDevices().filter(function (d) {
+                return d.locationId !== null && d.locationId !== undefined && ids[String(d.locationId)];
+            });
+        }
+
+        function folderRow(key, icon, name, count, depth, open, expandable) {
+            return '<div class="tr-row folder" data-exp="' + GB.esc(key) + '" style="padding-left:' + (8 + depth * 14) + 'px">' +
+                '<span class="tw">' + (expandable ? (open ? '▾' : '▸') : '') + '</span>' +
+                '<span class="ti">' + icon + '</span>' +
+                '<span class="tt">' + GB.esc(name) + '</span>' +
+                '<span class="tc">' + count + '</span>' +
+                '</div>';
+        }
+
+        function deviceRowHtml(d, depth) {
+            var id = d.deviceId || '';
+            var chs = channelsOf(id);
+            var name = d.alias || (chs[0] && chs[0].name) || '未命名设备';
+            var open = !state.collapsed[id];
+            var html = '<div class="tr-row dev" data-dev="' + GB.esc(id) + '" style="padding-left:' + (8 + depth * 14) + 'px">' +
+                '<span class="tw">' + (chs.length ? (open ? '▾' : '▸') : '') + '</span>' +
+                '<span class="dot ' + (d.online ? 'on' : 'off') + '"></span>' +
+                '<span class="td"><span class="td-name" title="' + GB.esc(name) + '">' + GB.esc(name) + '</span>' +
+                '<span class="td-code">' + GB.esc(id) + '</span></span>' +
+                '<span class="tc">' + chs.length + '</span>' +
+                '</div>';
+
+            if (!chs.length) {
+                if (open) {
+                    html += '<div class="tr-hint">暂无通道（点击「刷新」或到设备详情查询目录）</div>';
+                }
+                return html;
+            }
+            if (!open) { return html; }
+            chs.forEach(function (c) {
+                var cid = c.channelId || '';
+                var cname = c.name || cid;
+                html += '<div class="tr-row ch' + (isPlayingChannel(cid) ? ' playing' : '') +
+                    '" data-ch="' + GB.esc(cid) + '" data-did="' + GB.esc(id) + '"' +
+                    ' style="padding-left:' + (8 + (depth + 1) * 14) + 'px">' +
+                    '<span class="tw"></span>' +
+                    '<span class="ti">🎥</span>' +
+                    '<span class="td"><span class="td-name" title="' + GB.esc(cname) + '">' + GB.esc(cname) + '</span>' +
+                    '<span class="td-code">' + GB.esc(cid) + '</span></span>' +
+                    '<span class="play" title="在选中的窗口播放">▶</span>' +
+                    '</div>';
+            });
+            return html;
+        }
+
+        function locNodes(parentId, depth) {
+            var html = '';
+            childrenOf(parentId).forEach(function (l) {
+                var key = 'loc:' + l.id;
+                var devs = locDevices(l.id);
+                var hasChild = childrenOf(l.id).length > 0 || devs.length > 0;
+                var open = !!state.expanded[key];
+                html += folderRow(key, '📁', l.name, devs.length, depth, open, hasChild);
+                if (!open) { return; }
+                html += locNodes(l.id, depth + 1);
+                devs.forEach(function (d) { html += deviceRowHtml(d, depth + 1); });
+            });
+            return html;
+        }
+
         function renderTree() {
-            if (!state.devices.length) {
-                $('#tree').html('<div class="tr-empty">暂无设备</div>');
+            if (state.devError) {
+                $('#tree').html('<div class="tr-empty">' + GB.esc(state.devError) + '</div>');
                 return;
             }
-            var html = '';
-            state.devices.forEach(function (d) {
-                var id = d.deviceId || '';
-                var chs = channelsOf(id);
-                var name = d.alias || (chs[0] && chs[0].name) || '未命名设备';
-                var open = !state.collapsed[id];
-                html += '<div class="tr-row dev" data-dev="' + GB.esc(id) + '">' +
-                    '<span class="caret" data-toggle="' + GB.esc(id) + '">' + (open ? '▾' : '▸') + '</span>' +
-                    '<span class="dot' + (d.online ? ' on' : '') + '"></span>' +
-                    '<span class="txt"><span class="nm" title="' + GB.esc(name) + '">' + GB.esc(name) + '</span>' +
-                    '<span class="cd">' + GB.esc(id) + '</span></span>' +
-                    '<span class="cnt">' + chs.length + '</span>' +
-                    '</div>';
+            if (!state.devLoaded) {
+                $('#tree').html('<div class="tr-empty">加载中…</div>');
+                return;
+            }
 
-                if (!open) { return; }
-                if (!chs.length) {
-                    html += '<div class="tr-row ch" style="cursor:default;color:#94a3b8;padding-left:30px;">' +
-                        '<span class="txt"><span class="nm">暂无通道（点击「刷新」或到设备详情查询目录）</span></span></div>';
-                    return;
-                }
-                chs.forEach(function (c) {
-                    var cid = c.channelId || '';
-                    var cname = c.name || cid;
-                    html += '<div class="tr-row ch' + (isPlayingChannel(cid) ? ' playing' : '') +
-                        '" data-ch="' + GB.esc(cid) + '" data-did="' + GB.esc(id) + '">' +
-                        '<span class="txt"><span class="nm" title="' + GB.esc(cname) + '">' + GB.esc(cname) + '</span>' +
-                        '<span class="cd">' + GB.esc(cid) + '</span></span>' +
-                        '<span class="play" title="在选中的窗口播放">▶</span>' +
-                        '</div>';
-                });
+            var normal = normalDevices();
+            var virtuals = state.devices.filter(isVirtualDevice);
+            var unclassified = normal.filter(function (d) {
+                return d.locationId === null || d.locationId === undefined;
             });
+
+            var html = '';
+            var allOpen = !!state.expanded['all'];
+            html += folderRow('all', '📂', '全部设备', normal.length, 0, allOpen, true);
+            if (allOpen) {
+                normal.forEach(function (d) { html += deviceRowHtml(d, 1); });
+            }
+
+            var noneOpen = !!state.expanded['none'];
+            html += folderRow('none', '🗂', '未分类', unclassified.length, 0, noneOpen, true);
+            if (noneOpen) {
+                unclassified.forEach(function (d) { html += deviceRowHtml(d, 1); });
+            }
+
+            html += locNodes(null, 0);
+
+            var vOpen = !!state.expanded['virtual'];
+            html += folderRow('virtual', '🛰', VIRTUAL_GROUP, virtuals.length, 0, vOpen, true);
+            if (vOpen) {
+                virtuals.forEach(function (d) { html += deviceRowHtml(d, 1); });
+            }
+
             $('#tree').html(html);
         }
 
@@ -689,8 +828,16 @@
             stopCell(parseInt($(this).data('stop'), 10));
         });
 
-        $('#tree').on('click', '.caret, .tr-row.dev', function (e) {
-            var id = $(this).data('toggle') || $(this).data('dev');
+        $('#tree').on('click', '.tr-row.folder', function (e) {
+            var key = String($(this).data('exp') || '');
+            if (!key) { return; }
+            if (state.expanded[key]) { delete state.expanded[key]; } else { state.expanded[key] = true; }
+            renderTree();
+            e.stopPropagation();
+        });
+
+        $('#tree').on('click', '.tr-row.dev', function (e) {
+            var id = String($(this).data('dev') || '');
             if (!id) { return; }
             if (state.collapsed[id]) { delete state.collapsed[id]; } else { state.collapsed[id] = true; }
             renderTree();

@@ -31,15 +31,19 @@ namespace GB28181.BuiltInMedia
             _pps = pps;
         }
 
-        /// <summary>FLV 头：版本 1，标记音频+视频 0x05，数据偏移 9，然后 PreviousTagSize0。</summary>
-        public static byte[] BuildHeader()
+        /// <summary>
+        /// FLV 头：版本 1，flags 按实际音轨写（0x01 仅视频 / 0x05 音频+视频），数据偏移 9，然后 PreviousTagSize0。
+        /// 无音轨的流必须写 0x01：flv.js 会按 flags 认定有音轨并一直等音频首帧元数据，
+        /// MSE 永远不初始化，表现为 readyState 恒为 0 且不报错。
+        /// </summary>
+        public static byte[] BuildHeader(bool hasAudio)
         {
             var header = new byte[13];
             header[0] = (byte)'F';
             header[1] = (byte)'L';
             header[2] = (byte)'V';
             header[3] = 0x01;
-            header[4] = 0x05;
+            header[4] = (byte)(hasAudio ? 0x05 : 0x01);
             header[5] = 0;
             header[6] = 0;
             header[7] = 0;

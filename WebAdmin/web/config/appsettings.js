@@ -15,8 +15,8 @@
     }
 
     window.APP_CONFIG = {
-        /* 站点名称（本系统：监控后台） */
-        siteName: '监控后台',
+        /* 站点名称（本系统：视频监控平台） */
+        siteName: '视频监控平台',
         subTitle: 'GB28181 视频监控平台',
         copyright: 'GB28181.Solution',
 

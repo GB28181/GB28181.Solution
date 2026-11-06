@@ -11,7 +11,7 @@ docker ps -a --filter name=webadmin --format '{{.Names}} | {{.Status}} | {{.Port
 
 echo
 echo "=== console static (served by WebAdmin) ==="
-for p in / /login.html /main.html /pages/overview.html /pages/device.html /pages/device-log.html /pages/playback.html \
+for p in / /login.html /main.html /pages/dashboard.html /pages/device.html /pages/device-log.html /pages/playback.html \
          /pages/event.html /pages/media.html \
          /assets/css/shell.css /assets/css/admin.css /assets/js/api.js /assets/js/page.js \
          /assets/common/js/jquery-1.12.4.js /config/appsettings.js /wiki/ /favicon.ico; do

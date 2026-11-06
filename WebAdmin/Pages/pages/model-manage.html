@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8" />
+    <title>模型管理</title>
+    <link rel="stylesheet" href="../assets/css/admin.css" />
+</head>
+<body>
+
+<div class="toolbar">
+    <button class="btn btn-primary" id="btnNew">＋ 新增模型</button>
+    <button class="btn btn-plain" id="btnRefresh">刷新列表</button>
+    <span class="grow"></span>
+    <span class="pill" id="listHint">加载中…</span>
+</div>
+
+<div class="stat-row">
+    <div class="stat">
+        <div class="label">模型总数</div>
+        <div class="value" id="statTotal">0</div>
+    </div>
+    <div class="stat">
+        <div class="label">已启用</div>
+        <div class="value ok" id="statEnabled">0</div>
+    </div>
+    <div class="stat">
+        <div class="label">已停用</div>
+        <div class="value bad" id="statDisabled">0</div>
+    </div>
+</div>
+
+<div class="alert info">
+    <div>
+        这里维护<strong>视觉大模型</strong>接入配置，统一使用 <code>OpenAI 兼容协议</code>
+        （<code>POST {baseUrl}/chat/completions</code>，图片以 <code>data:image/jpeg;base64</code> 上传）。<br />
+        可对接：阿里百炼通义千问 VL（<code>https://dashscope.aliyuncs.com/compatible-mode/v1</code>）、
+        智谱 GLM-4V（<code>https://open.bigmodel.cn/api/paas/v4</code>）、OpenAI GPT-4o、
+        本地 Ollama（<code>http://127.0.0.1:11434/v1</code>，API Key 可留空）等。<br />
+        保存后即可在<strong>通道详情 → 视频内容识别</strong>页面的「车牌 / 人脸 / 文字 / 水表」场景中选用。
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-head">
+        <div class="card-title">模型列表 <span class="sub">API Key 仅在本页展示掩码，编辑时可查看与修改</span></div>
+    </div>
+    <div class="table-wrap">
+        <table class="data">
+            <thead>
+            <tr>
+                <th class="nowrap">名称</th>
+                <th class="nowrap">模型</th>
+                <th>API 地址</th>
+                <th class="nowrap">API Key</th>
+                <th class="nowrap">超时</th>
+                <th class="nowrap">状态</th>
+                <th class="nowrap">操作</th>
+            </tr>
+            </thead>
+            <tbody id="tbody">
+            <tr><td colspan="7" class="empty">加载中…</td></tr>
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<!-- 新增 / 编辑模型 -->
+<div class="modal-mask" id="modelModal">
+    <div class="modal-card">
+        <div class="modal-head" id="modalTitle">新增模型</div>
+        <div class="modal-body">
+            <div class="field">
+                <label>配置名称</label>
+                <input type="text" id="fName" placeholder="如：通义千问 VL Max" autocomplete="off" />
+            </div>
+            <div class="field">
+                <label>API 地址（baseUrl）</label>
+                <input type="text" id="fBaseUrl" placeholder="如：https://dashscope.aliyuncs.com/compatible-mode/v1" autocomplete="off" />
+                <div class="hint">OpenAI 兼容端点前缀，不要带 <code>/chat/completions</code>，末尾 <code>/v1</code> 一般保留。</div>
+            </div>
+            <div class="field">
+                <label>API Key</label>
+                <input type="text" id="fApiKey" placeholder="本地模型可留空" autocomplete="off" />
+            </div>
+            <div class="field">
+                <label>模型名（model）</label>
+                <input type="text" id="fModel" placeholder="如：qwen-vl-max / glm-4v / gpt-4o / llava" autocomplete="off" />
+            </div>
+            <div class="field">
+                <label>系统提示词</label>
+                <textarea id="fSystemPrompt" rows="3" placeholder="留空则使用默认：你是安防图像识别助手，请客观、简洁地描述图片内容。"></textarea>
+            </div>
+            <div class="field">
+                <label>请求超时（秒）</label>
+                <input type="number" id="fTimeout" min="5" max="300" step="5" value="60" style="width:140px;" />
+            </div>
+            <div class="field field-inline">
+                <input type="checkbox" id="fEnabled" checked />
+                <label for="fEnabled" style="margin:0;">启用该模型（停用后不在识别页面下拉框中出现）</label>
+            </div>
+            <div class="hint" id="testResult" style="display:none;"></div>
+        </div>
+        <div class="modal-foot">
+            <button type="button" class="btn btn-plain" id="btnTest" style="float:left;">测试连接</button>
+            <button type="button" class="btn btn-plain" id="btnCancel">取消</button>
+            <button type="button" class="btn btn-primary" id="btnSave">保存</button>
+        </div>
+    </div>
+</div>
+
+<script src="../assets/common/js/jquery-1.12.4.js"></script>
+<script src="../config/appsettings.js"></script>
+<script src="../assets/js/api.js"></script>
+<script src="../assets/js/page.js"></script>
+<script>
+    $(function () {
+        var models = [];
+        var editingId = '';
+
+        /* /open/api/vision 统一返回 { respCode, respMsg, data } */
+        function payload(rep) {
+            return rep && String(rep.respCode) === '200' ? rep.data : null;
+        }
+
+        function respMsg(rep, fallback) {
+            return (rep && rep.respMsg) || fallback || '操作失败';
+        }
+
+        function maskKey(k) {
+            if (!k) { return '<span class="text-secondary">未设置</span>'; }
+            if (k.length <= 8) { return GB.esc(k.charAt(0) + '****'); }
+            return GB.esc(k.slice(0, 4) + '****' + k.slice(-4));
+        }
+
+        function render() {
+            var enabled = 0;
+            models.forEach(function (m) { if (m.enabled !== false) { enabled++; } });
+
+            $('#statTotal').text(models.length);
+            $('#statEnabled').text(enabled);
+            $('#statDisabled').text(models.length - enabled);
+            $('#listHint').text('共 ' + models.length + ' 个模型配置');
+
+            var $tb = $('#tbody');
+            if (!models.length) {
+                $tb.html('<tr><td colspan="7" class="empty">暂无模型配置，点「新增模型」接入一个 OpenAI 兼容视觉模型</td></tr>');
+                return;
+            }
+
+            var html = '';
+            models.forEach(function (m) {
+                var on = m.enabled !== false;
+                html += '<tr>' +
+                    '<td class="nowrap">' + GB.esc(m.name || '—') + '</td>' +
+                    '<td class="mono nowrap">' + GB.esc(m.model || '—') + '</td>' +
+                    '<td class="mono">' + GB.esc(m.baseUrl || '—') + '</td>' +
+                    '<td class="mono nowrap">' + maskKey(m.apiKey) + '</td>' +
+                    '<td class="nowrap">' + GB.esc((m.timeoutSec || 60) + ' s') + '</td>' +
+                    '<td class="nowrap">' + (on
+                        ? '<span class="pill on">启用</span>'
+                        : '<span class="pill off">停用</span>') + '</td>' +
+                    '<td class="actions nowrap">' +
+                    '<button class="btn btn-plain" data-test="' + GB.esc(m.id) + '">测试</button>' +
+                    '<button class="btn btn-plain" data-edit="' + GB.esc(m.id) + '">编辑</button>' +
+                    '<button class="btn btn-danger" data-del="' + GB.esc(m.id) + '">删除</button>' +
+                    '</td></tr>';
+            });
+            $tb.html(html);
+        }
+
+        function load() {
+            GB.Api.visionLlmConfigs().done(function (rep) {
+                var list = payload(rep);
+                if (!list) {
+                    $('#tbody').html('<tr><td colspan="7" class="empty">' + GB.esc(respMsg(rep, '加载失败')) + '</td></tr>');
+                    return;
+                }
+                models = list;
+                render();
+            }).fail(function (xhr) {
+                $('#tbody').html('<tr><td colspan="7" class="empty">加载失败：' + GB.esc(GB.Api.errText(xhr)) + '</td></tr>');
+            });
+        }
+
+        function findModel(id) {
+            for (var i = 0; i < models.length; i++) {
+                if (models[i].id === id) { return models[i]; }
+            }
+            return null;
+        }
+
+        function openModal(m) {
+            editingId = m ? (m.id || '') : '';
+            $('#modalTitle').text(m ? '编辑模型' : '新增模型');
+            $('#fName').val(m ? (m.name || '') : '');
+            $('#fBaseUrl').val(m ? (m.baseUrl || '') : '');
+            $('#fApiKey').val(m ? (m.apiKey || '') : '');
+            $('#fModel').val(m ? (m.model || '') : '');
+            $('#fSystemPrompt').val(m ? (m.systemPrompt || '') : '');
+            $('#fTimeout').val(m && m.timeoutSec ? m.timeoutSec : 60);
+            $('#fEnabled').prop('checked', m ? m.enabled !== false : true);
+            $('#testResult').hide().empty();
+            $('#modelModal').addClass('show');
+            $('#fName').focus();
+        }
+
+        function closeModal() { $('#modelModal').removeClass('show'); }
+
+        /* 测试连接：body 传 {id} 测已保存配置；传完整字段则测表单当前值（保存前验证） */
+        function testModel(body, $btn, showDetail) {
+            var label = $btn.text();
+            $btn.prop('disabled', true).text('测试中…');
+            GB.Api.visionModelTest(body).done(function (rep) {
+                var d = payload(rep);
+                if (!d) {
+                    showTest(false, respMsg(rep, '测试失败'), showDetail);
+                    return;
+                }
+                var text = d.success
+                    ? '连接成功（' + (d.costMs || 0) + ' ms）· 回复：' + (d.content || '—')
+                    : '连接失败：' + (d.error || '未知错误');
+                showTest(d.success, text, showDetail);
+            }).fail(function (xhr) {
+                showTest(false, '测试失败：' + GB.Api.errText(xhr), showDetail);
+            }).always(function () {
+                $btn.prop('disabled', false).text(label);
+            });
+        }
+
+        function showTest(ok, text, showDetail) {
+            if (showDetail) {
+                $('#testResult')
+                    .html('<span class="pill ' + (ok ? 'on' : 'off') + '">' + (ok ? '成功' : '失败') + '</span> ' +
+                        GB.esc(text))
+                    .show();
+            } else {
+                GB.toast(text.length > 120 ? text.slice(0, 120) + '…' : text);
+            }
+        }
+
+        $('#btnTest').on('click', function () {
+            var body = {
+                id: editingId,
+                name: $.trim($('#fName').val()),
+                baseUrl: $.trim($('#fBaseUrl').val()),
+                apiKey: $.trim($('#fApiKey').val()),
+                model: $.trim($('#fModel').val()),
+                systemPrompt: $.trim($('#fSystemPrompt').val()),
+                timeoutSec: Number($('#fTimeout').val()) || 60,
+                enabled: $('#fEnabled').is(':checked')
+            };
+            if (!body.baseUrl || !body.model) { GB.toast('请先填写 API 地址与模型名'); return; }
+            testModel(body, $(this), true);
+        });
+
+        $('#tbody').on('click', 'button[data-test]', function () {
+            var id = String($(this).data('test'));
+            var m = findModel(id);
+            if (!m) { return; }
+            if (!m.baseUrl || !m.model) { GB.toast('该配置缺少 API 地址或模型名'); return; }
+            testModel({ id: id }, $(this), false);
+        });
+
+        $('#btnNew').on('click', function () { openModal(null); });
+        $('#btnRefresh').on('click', load);
+        $('#btnCancel').on('click', closeModal);
+        $('#modelModal').on('click', function (e) { if (e.target === this) { closeModal(); } });
+
+        $(document).on('keydown', function (e) {
+            if (e.keyCode === 27) { closeModal(); }
+        });
+
+        $('#btnSave').on('click', function () {
+            var body = {
+                id: editingId,
+                name: $.trim($('#fName').val()),
+                baseUrl: $.trim($('#fBaseUrl').val()),
+                apiKey: $.trim($('#fApiKey').val()),
+                model: $.trim($('#fModel').val()),
+                systemPrompt: $.trim($('#fSystemPrompt').val()),
+                timeoutSec: Number($('#fTimeout').val()) || 60,
+                enabled: $('#fEnabled').is(':checked')
+            };
+
+            if (!body.name) { GB.toast('请输入配置名称'); return; }
+            if (!body.baseUrl) { GB.toast('请输入 API 地址'); return; }
+            if (!body.model) { GB.toast('请输入模型名'); return; }
+
+            var $btn = $(this).prop('disabled', true).text('保存中…');
+            GB.Api.visionLlmConfigSave(body).done(function (rep) {
+                if (!payload(rep)) {
+                    GB.toast(respMsg(rep, '保存失败'));
+                    return;
+                }
+                closeModal();
+                load();
+                GB.toast(editingId ? '已保存' : '已新增');
+            }).fail(function (xhr) {
+                GB.toast('保存失败：' + GB.Api.errText(xhr));
+            }).always(function () {
+                $btn.prop('disabled', false).text('保存');
+            });
+        });
+
+        $('#tbody').on('click', 'button[data-edit]', function () {
+            var m = findModel(String($(this).data('edit')));
+            if (m) { openModal(m); }
+        });
+
+        $('#tbody').on('click', 'button[data-del]', function () {
+            var id = String($(this).data('del'));
+            var m = findModel(id);
+            if (!m) { return; }
+            if (!confirm('确认删除模型「' + (m.name || id) + '」？删除后识别页面将无法再选用该配置。')) { return; }
+            GB.Api.visionLlmConfigDelete(id).done(function (rep) {
+                if (!payload(rep)) {
+                    GB.toast(respMsg(rep, '删除失败'));
+                    return;
+                }
+                load();
+                GB.toast('已删除');
+            }).fail(function (xhr) {
+                GB.toast('删除失败：' + GB.Api.errText(xhr));
+            });
+        });
+
+        load();
+    });
+</script>
+</body>
+</html>

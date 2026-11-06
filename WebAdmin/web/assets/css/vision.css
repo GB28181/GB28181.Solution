@@ -1,0 +1,69 @@
+/* 视频内容识别：入口卡片 + 场景识别工作台（videovision.html 与各 scene 页共用） */
+
+/* ---------- 能力入口卡片 ---------- */
+.scene-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin-bottom: 12px; }
+.scene-card {
+    display: flex; gap: 12px; align-items: flex-start; padding: 14px 16px;
+    background: var(--card, #fff); border: 1px solid var(--border); border-radius: var(--radius-card, 12px);
+    cursor: pointer; transition: border-color .15s, box-shadow .15s, transform .15s;
+}
+.scene-card:hover { border-color: var(--primary, #2563eb); box-shadow: 0 6px 18px rgba(37,99,235,.12); transform: translateY(-1px); }
+.scene-card.active { border-color: var(--primary, #2563eb); box-shadow: inset 0 0 0 1px var(--primary, #2563eb); }
+.scene-icon {
+    width: 40px; height: 40px; flex: 0 0 40px; border-radius: 10px;
+    display: flex; align-items: center; justify-content: center; color: #fff; background: var(--primary, #2563eb);
+}
+.scene-icon svg { width: 22px; height: 22px; }
+.scene-icon.ic-plate { background: #2563eb; }
+.scene-icon.ic-people { background: #0ea5e9; }
+.scene-icon.ic-face { background: #8b5cf6; }
+.scene-icon.ic-ocr { background: #f59e0b; }
+.scene-icon.ic-meter { background: #10b981; }
+.scene-name { font-size: 15px; font-weight: 600; line-height: 1.4; }
+.scene-desc { font-size: 12px; color: var(--text-secondary); line-height: 1.5; margin-top: 2px; }
+.scene-tag { display: inline-block; margin-top: 6px; font-size: 11px; padding: 1px 8px; border-radius: 10px; background: #e0edff; color: #1d4ed8; }
+.scene-tag.tag-llm { background: #ede9fe; color: #6d28d9; }
+.scene-tag.tag-mix { background: #fef3c7; color: #b45309; }
+
+/* ---------- 场景识别工作台 ---------- */
+.scene-work { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(260px, 0.75fr); gap: 12px; }
+@media (max-width: 900px) { .scene-work { grid-template-columns: 1fr; } }
+.scene-view {
+    position: relative; background: #111; border-radius: 6px; overflow: hidden;
+    min-height: 220px; display: flex; align-items: center; justify-content: center;
+}
+.scene-view img { width: 100%; display: block; }
+.scene-overlay { position: absolute; inset: 0; pointer-events: none; }
+.face-box { position: absolute; border: 2px solid #22c55e; border-radius: 4px; box-sizing: border-box; }
+.scene-view-empty { color: #888; font-size: 13px; text-align: center; line-height: 1.8; padding: 40px 12px; }
+.scene-meta { font-size: 12px; color: var(--text-secondary); line-height: 1.8; margin-top: 10px; }
+.scene-result { margin-top: 12px; }
+.result-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 8px; }
+.result-item { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; background: var(--bg-2, #f8fafc); }
+.result-item .k { font-size: 12px; color: var(--text-secondary); }
+.result-item .v { font-size: 17px; font-weight: 600; margin-top: 2px; word-break: break-all; }
+.big-reading { font-size: 36px; font-weight: 700; color: var(--brand, #2563eb); line-height: 1.2; }
+.scene-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.scene-table th, .scene-table td { border-bottom: 1px solid var(--border); padding: 7px 8px; text-align: left; }
+.scene-table th { color: var(--text-secondary); font-weight: 600; }
+.scene-text { font-size: 13px; line-height: 1.9; white-space: pre-wrap; word-break: break-all; }
+.scene-raw {
+    margin-top: 10px; padding: 12px; border-radius: 6px; background: #0f172a; color: #e2e8f0;
+    font-size: 12px; line-height: 1.7; white-space: pre-wrap; word-break: break-all; max-height: 280px; overflow: auto;
+}
+
+/* ---------- 人数识别（OpenCV 实时检测） ---------- */
+.vision-split { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(300px, 1fr); gap: 12px; align-items: start; }
+@media (max-width: 900px) { .vision-split { grid-template-columns: 1fr; } }
+.canvas-wrap { position: relative; background: #111; border-radius: 6px; overflow: hidden; }
+.canvas-wrap canvas { width: 100%; display: block; }
+.canvas-wrap .placeholder {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    color: #888; font-size: 14px; text-align: center; line-height: 1.8;
+}
+.controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 10px; }
+.controls label { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; cursor: pointer; }
+.metrics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 12px; }
+.metric { background: var(--bg-2, #f1f5f9); border-radius: 6px; padding: 10px 8px; text-align: center; }
+.metric b { display: block; font-size: 22px; color: var(--brand, #2563eb); }
+.metric span { font-size: 12px; color: var(--text-secondary); }

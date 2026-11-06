@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
     <meta charset="utf-8" />
-    <title>仪表盘</title>
+    <title>平台概览</title>
     <link rel="stylesheet" href="../assets/css/admin.css" />
     <style>
         .dash-head {
@@ -94,8 +94,49 @@
 
         .tbl-empty { padding: 26px 10px; text-align: center; color: var(--text-secondary); font-size: 13px; }
 
+        /* 内置流媒体 */
+        .bm-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+        .bm-stat {
+            border: 1px solid var(--border); border-radius: 10px;
+            padding: 9px 11px; background: #fbfcfe; min-width: 0;
+        }
+        .bm-stat .l {
+            font-size: 11.5px; color: var(--text-secondary);
+            white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+        }
+        .bm-stat .v { font-size: 18px; font-weight: 700; line-height: 1.4; margin-top: 3px; white-space: nowrap; }
+        .bm-stat .v .u { font-size: 11.5px; font-weight: 500; color: var(--text-faint); margin-left: 2px; }
+        .bm-stat .v.good { color: #0f9d58; }
+        .bm-stat .v.bad { color: var(--danger); }
+        .bm-stat .f {
+            font-size: 11.5px; color: var(--text-faint); margin-top: 2px;
+            white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+        }
+        .bm-sub {
+            display: flex; align-items: baseline; justify-content: space-between;
+            gap: 8px; margin: 14px 0 5px; font-size: 12.5px; font-weight: 600;
+        }
+        .bm-sub .s { font-size: 11.5px; font-weight: 400; color: var(--text-faint); }
+        .bm-chart { border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px 2px; background: #fff; }
+
+        .bm-list { display: flex; flex-direction: column; }
+        .bm-item { padding: 9px 0; border-bottom: 1px dashed var(--border); font-size: 13px; }
+        .bm-item:last-child { border-bottom: none; }
+        .bm-item .r1 { display: flex; align-items: center; gap: 7px; }
+        .bm-item .r1 .txt {
+            flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+            font-family: Consolas, Monaco, monospace;
+        }
+        .bm-item .r2 {
+            display: flex; justify-content: space-between; gap: 8px;
+            margin-top: 4px; font-size: 11.5px; color: var(--text-faint);
+        }
+        .bm-bar { height: 5px; border-radius: 3px; background: #eef2f7; margin-top: 5px; overflow: hidden; }
+        .bm-bar i { display: block; height: 100%; border-radius: 3px; background: linear-gradient(90deg, #2563eb, #60a5fa); }
+
         @media (max-width: 900px) {
             .dash-row.split { grid-template-columns: minmax(0, 1fr); }
+            .bm-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
         }
         @media (max-width: 760px) {
             .dash-row.kpi { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -107,7 +148,7 @@
 
 <div class="dash-head">
     <div>
-        <h1>仪表盘</h1>
+        <h1>平台概览</h1>
         <div class="sub">GB28181 视频接入平台 · 实时数据 · <b id="clock">--:--:--</b></div>
     </div>
     <div>
@@ -185,32 +226,45 @@
 
 <div class="dash-row split">
     <div class="dash-card">
-        <div class="hd"><div class="t">最近设备通讯</div><div class="s">最新 10 条</div></div>
-        <div class="table-wrap">
-            <table class="data">
-                <thead>
-                <tr>
-                    <th class="nowrap" style="width:150px;">时间</th>
-                    <th class="nowrap">设备编码</th>
-                    <th class="nowrap" style="width:60px;">方向</th>
-                    <th class="nowrap" style="width:70px;">方法</th>
-                    <th>摘要</th>
-                </tr>
-                </thead>
-                <tbody id="commBody">
-                <tr><td colspan="5" class="tbl-empty">加载中…</td></tr>
-                </tbody>
-            </table>
+        <div class="hd">
+            <div class="t">内置流媒体 <span class="s">播放与响应</span></div>
+            <div class="s" id="bmHint">加载中…</div>
+        </div>
+        <div class="bd">
+            <div class="bm-stats">
+                <div class="bm-stat">
+                    <div class="l">服务状态</div>
+                    <div class="v" id="bmState">—</div>
+                    <div class="f" id="bmStateFoot">—</div>
+                </div>
+                <div class="bm-stat">
+                    <div class="l">播放路数</div>
+                    <div class="v" id="bmStreams">—<span class="u">路</span></div>
+                    <div class="f" id="bmStreamsFoot">—</div>
+                </div>
+                <div class="bm-stat">
+                    <div class="l">观看连接</div>
+                    <div class="v" id="bmClients">—</div>
+                    <div class="f" id="bmClientsFoot">—</div>
+                </div>
+                <div class="bm-stat">
+                    <div class="l">接口响应</div>
+                    <div class="v" id="bmLatency">—</div>
+                    <div class="f" id="bmLatencyFoot">—</div>
+                </div>
+            </div>
+
+            <div class="bm-sub"><span>播放路数趋势</span><span class="s" id="bmTrendHint">每 15 秒采样</span></div>
+            <div class="bm-chart" id="bmTrendChart"><div class="tbl-empty">采样中…</div></div>
+
+            <div class="bm-sub"><span>接口响应速度</span><span class="s" id="bmLatHint">近 60 分钟</span></div>
+            <div class="bm-chart" id="bmLatChart"><div class="tbl-empty">加载中…</div></div>
         </div>
     </div>
 
     <div class="dash-card">
-        <div class="hd"><div class="t">媒体节点健康</div><div class="s" id="nodeHint">—</div></div>
-        <div class="bd">
-            <div class="node-list" id="nodeList">
-                <div class="tbl-empty">加载中…</div>
-            </div>
-        </div>
+        <div class="hd"><div class="t">当前播放</div><div class="s" id="bmListHint">—</div></div>
+        <div class="bd"><div class="bm-list" id="bmList"><div class="tbl-empty">加载中…</div></div></div>
     </div>
 </div>
 
@@ -221,7 +275,7 @@
 <script>
     $(function () {
         var devices = [], channels = [], commLogs = [], mediaLogs = [], servers = [];
-        var loaded = { dev: false, ch: false, comm: false, node: false };
+        var loaded = { dev: false, ch: false, comm: false, node: false, stream: false };
 
         function pad(n) { return n < 10 ? '0' + n : '' + n; }
         function hms(d) { return pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds()); }
@@ -285,7 +339,7 @@
         }
 
         function loadAll() {
-            loadDevices(); loadChannels(); loadComm(); loadNodes();
+            loadDevices(); loadChannels(); loadComm(); loadNodes(); loadStreams();
         }
 
         /* ---------------- KPI ---------------- */
@@ -427,63 +481,268 @@
             $('#trendChart').html(svg);
         }
 
-        /* ---------------- 通讯记录 ---------------- */
-        function renderComm() {
-            var list = commLogs.slice(0, 10);
-            if (!list.length) {
-                $('#commBody').html('<tr><td colspan="5" class="tbl-empty">暂无通讯记录（设备注册/心跳/点播后会在此出现）</td></tr>');
-                return;
+        /* ---------------- 内置流媒体 ---------------- */
+        var bmStreams = [], bmStreamsOk = false, bmSamples = [], bmListType = '';
+
+        function builtinServer() {
+            for (var i = 0; i < servers.length; i++) {
+                if (String(GB.Api.field(servers[i], ['type', 'Type'], '')).toLowerCase() === 'builtin') {
+                    return servers[i];
+                }
             }
-            var html = '';
-            list.forEach(function (l) {
-                var dir = String(GB.Api.field(l, ['direction'], '')).toUpperCase();
-                var dirPill = dir === 'OUT'
-                    ? '<span class="pill">出</span>'
-                    : '<span class="pill brand">入</span>';
-                html += '<tr>' +
-                    '<td class="mono nowrap">' + esc(GB.Api.field(l, ['time'], '')) + '</td>' +
-                    '<td class="mono nowrap">' + esc(GB.Api.field(l, ['deviceId'], '')) + '</td>' +
-                    '<td class="nowrap">' + dirPill + '</td>' +
-                    '<td class="nowrap">' + esc(GB.Api.field(l, ['method'], '')) + '</td>' +
-                    '<td>' + esc(GB.Api.field(l, ['summary'], '')) + '</td>' +
-                    '</tr>';
-            });
-            $('#commBody').html(html);
+            return null;
         }
 
-        /* ---------------- 节点健康 ---------------- */
-        function renderNodes() {
-            if (!servers.length) {
-                $('#nodeHint').text('—');
-                $('#nodeList').html('<div class="tbl-empty">未配置流媒体服务器</div>');
+        /* 只取内置流媒体自己的 API 调用记录（响应速度、成功率） */
+        function builtinLogs() {
+            var out = [], start = Date.now() - 60 * 60000;
+            mediaLogs.forEach(function (m) {
+                if (String(GB.Api.field(m, ['serverType', 'ServerType'], '')).toLowerCase() !== 'builtin') { return; }
+                var t = parseTime(GB.Api.field(m, ['time'], ''));
+                if (t && t.getTime() >= start) { out.push(m); }
+            });
+            return out;
+        }
+
+        function fmtDur(sec) {
+            sec = Math.max(0, Math.round(sec));
+            if (sec < 60) { return sec + ' 秒'; }
+            var m = Math.floor(sec / 60), s = sec % 60;
+            if (m < 60) { return m + ' 分 ' + pad(s) + ' 秒'; }
+            return Math.floor(m / 60) + ' 时 ' + pad(m % 60) + ' 分';
+        }
+
+        function loadStreams() {
+            GB.Api.listStreams()
+                .done(function (rep) {
+                    var type = String(GB.Api.field(rep, ['type'], '') || '').toLowerCase();
+                    bmListType = type;
+                    bmStreamsOk = GB.Api.field(rep, ['success'], false) === true && type === 'builtin';
+                    bmStreams = bmStreamsOk ? (GB.Api.field(rep, ['streams'], []) || []) : [];
+                })
+                .fail(function () { bmStreams = []; bmStreamsOk = false; })
+                .always(function () {
+                    loaded.stream = true;
+                    var s = builtinServer();
+                    bmSamples.push({
+                        t: Date.now(),
+                        n: bmStreamsOk ? bmStreams.length : (s ? Number(GB.Api.field(s, ['streams'], 0)) || 0 : 0)
+                    });
+                    if (bmSamples.length > 40) { bmSamples.shift(); }
+                    render();
+                });
+        }
+
+        function renderBuiltin() {
+            var s = builtinServer();
+            var logs = builtinLogs();
+            var lCount = logs.length, lOk = 0, lSum = 0, lArr = [];
+            logs.forEach(function (m) {
+                var ms = Number(GB.Api.field(m, ['latencyMs'], 0)) || 0;
+                lSum += ms;
+                lArr.push(ms);
+                if (GB.Api.field(m, ['success'], false) === true) { lOk++; }
+            });
+            /* 中位数比平均值稳：容器刚启动时的首次调用会拖高均值 */
+            var lMed = 0;
+            if (lCount) {
+                lArr.sort(function (a, b) { return a - b; });
+                lMed = lArr[(lCount - 1) >> 1];
+            }
+
+            if (!s) {
+                $('#bmHint').text('未配置');
+                $('#bmState').attr('class', 'v').text('—');
+                $('#bmStateFoot').text('未找到内置流媒体配置');
+                $('#bmStreams').html('—<span class="u">路</span>');
+                $('#bmStreamsFoot').text('—');
+                $('#bmClients').text('—');
+                $('#bmClientsFoot').text('—');
+                $('#bmLatency').text('—');
+                $('#bmLatencyFoot').text('—');
+                $('#bmListHint').text('—');
+                $('#bmList').html('<div class="tbl-empty">未配置内置流媒体</div>');
+                renderBmTrend();
+                renderBmLatency(logs);
                 return;
             }
-            var online = 0;
-            servers.forEach(function (s) { if (serverStatus(s).online) { online++; } });
-            $('#nodeHint').text(online + '/' + servers.length + ' 节点正常');
 
-            var html = '';
-            servers.forEach(function (s) {
-                var st = serverStatus(s);
-                var name = GB.Api.field(s, ['name'], '未命名');
-                var active = GB.Api.field(s, ['active', 'Active'], false) === true;
-                var streams = Number(GB.Api.field(s, ['streams'], 0)) || 0;
-                var clients = Number(GB.Api.field(s, ['clients'], 0)) || 0;
-                var latency = Number(GB.Api.field(s, ['latencyMs'], 0)) || 0;
-                html += '<div class="node-item">' +
-                    '<span class="pill ' + st.cls + '">' + st.text + '</span>' +
-                    '<span class="nm"><span class="txt">' + esc(name) + '</span>' +
-                    (active ? '<span class="pill brand">当前</span>' : '') + '</span>' +
-                    '<span class="meta">流 ' + streams + ' · 观看 ' + clients + (latency ? ' · ' + latency + 'ms' : '') + '</span>' +
-                    '</div>';
+            var st = serverStatus(s);
+            var name = GB.Api.field(s, ['name'], '内置流媒体');
+            var streams = bmStreamsOk ? bmStreams.length : (Number(GB.Api.field(s, ['streams'], 0)) || 0);
+            var clients = Number(GB.Api.field(s, ['clients'], 0)) || 0;
+            var active = GB.Api.field(s, ['active', 'Active'], false) === true;
+            var maxAlive = 0;
+            bmStreams.forEach(function (x) {
+                maxAlive = Math.max(maxAlive, Number(GB.Api.field(x, ['aliveSeconds'], 0)) || 0);
             });
-            $('#nodeList').html(html);
+
+            $('#bmHint').text(name + (active ? ' · 当前使用' : ' · 非当前使用'));
+            $('#bmState').attr('class', 'v' + (st.online ? ' good' : (st.cls === 'off' ? ' bad' : ''))).text(st.text);
+            $('#bmStateFoot').text(st.online ? '收流与转出正常' : (GB.Api.field(s, ['message'], '') || '尚未探测'));
+            $('#bmStreams').html(streams + '<span class="u">路</span>');
+            $('#bmStreamsFoot').text(bmStreamsOk
+                ? (maxAlive ? '已有最长 ' + fmtDur(maxAlive) + ' 的流' : '当前无持续流')
+                : '流列表不可用');
+            $('#bmClients').text(clients);
+            $('#bmClientsFoot').text(streams ? '平均每路 ' + (clients / streams).toFixed(1) + ' 连接' : '暂无观看者');
+            var probeMs = Number(GB.Api.field(s, ['latencyMs'], 0)) || 0;
+            $('#bmLatency').html(lCount ? (Math.round(lMed) + '<span class="u">ms</span>')
+                : (probeMs ? (probeMs + '<span class="u">ms</span>') : '—'));
+            $('#bmLatencyFoot').text(lCount
+                ? ('成功 ' + lOk + '/' + lCount + ' · 平均 ' + Math.round(lSum / lCount) + ' ms')
+                : (probeMs ? '取自最近一次探测' : '近 1 小时无 API 调用'));
+
+            $('#bmListHint').text(streams ? streams + ' 路在播' : '空闲');
+            if (!bmStreamsOk) {
+                $('#bmList').html('<div class="tbl-empty">' + (bmListType && bmListType !== 'builtin'
+                    ? ('当前使用其它流媒体（' + esc(bmListType) + '），内置流媒体未在转出')
+                    : '内置流媒体未运行，无法获取流列表') + '</div>');
+            } else if (!bmStreams.length) {
+                $('#bmList').html('<div class="tbl-empty">当前没有正在播放的流</div>');
+            } else {
+                var list = bmStreams.slice().sort(function (a, b) {
+                    return (Number(GB.Api.field(b, ['aliveSeconds'], 0)) || 0) - (Number(GB.Api.field(a, ['aliveSeconds'], 0)) || 0);
+                });
+                var html = '';
+                list.forEach(function (x) {
+                    var nm = GB.Api.field(x, ['stream'], '');
+                    var codec = String(GB.Api.field(x, ['codec'], '') || '').toUpperCase();
+                    var w = Number(GB.Api.field(x, ['width'], 0)) || 0;
+                    var h = Number(GB.Api.field(x, ['height'], 0)) || 0;
+                    var alive = Number(GB.Api.field(x, ['aliveSeconds'], 0)) || 0;
+                    var ratio = maxAlive ? Math.max(4, alive * 100 / maxAlive) : 100;
+                    html += '<div class="bm-item">' +
+                        '<div class="r1">' +
+                        '<span class="pill brand">' + esc(codec || '—') + '</span>' +
+                        '<span class="txt" title="' + esc(nm) + '">' + esc(nm) + '</span>' +
+                        '<span class="pill">' + (w && h ? w + '×' + h : '—') + '</span>' +
+                        '</div>' +
+                        '<div class="r2"><span>已播放 ' + fmtDur(alive) + '</span>' +
+                        '<span>app ' + esc(GB.Api.field(x, ['app'], '')) + '</span></div>' +
+                        '<div class="bm-bar"><i style="width:' + ratio.toFixed(1) + '%"></i></div>' +
+                        '</div>';
+                });
+                $('#bmList').html(html);
+            }
+
+            renderBmTrend();
+            renderBmLatency(logs);
+        }
+
+        /* 播放路数趋势：本页每 15 秒采样一次，最多 40 个点（约 10 分钟） */
+        function renderBmTrend() {
+            var n = bmSamples.length;
+            if (n < 2) {
+                $('#bmTrendChart').html('<div class="tbl-empty">采样中…（每 15 秒一次）</div>');
+                $('#bmTrendHint').text('每 15 秒采样');
+                return;
+            }
+            var peak = 1;
+            bmSamples.forEach(function (p) { peak = Math.max(peak, p.n); });
+            var yMax = Math.max(2, Math.ceil(peak * 1.2));
+
+            var W = 560, H = 128, padL = 30, padR = 8, padT = 10, padB = 20;
+            var plotW = W - padL - padR, plotH = H - padT - padB;
+            function x(i) { return padL + plotW * (i / (n - 1)); }
+            function y(v) { return padT + plotH - plotH * (v / yMax); }
+
+            var svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" height="128" ' +
+                'preserveAspectRatio="none" style="display:block;">';
+            for (var g = 0; g <= 2; g++) {
+                var gy = padT + plotH * g / 2;
+                var gv = Math.round(yMax * (2 - g) / 2);
+                svg += '<line x1="' + padL + '" y1="' + gy + '" x2="' + (W - padR) + '" y2="' + gy +
+                    '" stroke="#eef2f7" stroke-width="1" vector-effect="non-scaling-stroke"/>';
+                svg += '<text x="' + (padL - 6) + '" y="' + (gy + 3.5) + '" text-anchor="end" ' +
+                    'font-size="10" fill="#94a3b8">' + gv + '</text>';
+            }
+            var pts = [];
+            for (var i = 0; i < n; i++) { pts.push(x(i) + ',' + y(bmSamples[i].n)); }
+            svg += '<polygon points="' + (padL + ',' + (padT + plotH) + ' ' + pts.join(' ') + ' ' +
+                (W - padR) + ',' + (padT + plotH)) + '" fill="rgba(37,99,235,.10)"/>';
+            svg += '<polyline points="' + pts.join(' ') + '" fill="none" stroke="#2563eb" stroke-width="1.8" ' +
+                'stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/>';
+            svg += '<circle cx="' + x(n - 1) + '" cy="' + y(bmSamples[n - 1].n) + '" r="2.6" fill="#2563eb"/>';
+            svg += '<text x="' + padL + '" y="' + (H - 6) + '" font-size="10" fill="#94a3b8">' +
+                hm(new Date(bmSamples[0].t)) + '</text>';
+            svg += '<text x="' + (W - padR) + '" y="' + (H - 6) + '" text-anchor="end" font-size="10" fill="#94a3b8">' +
+                hm(new Date(bmSamples[n - 1].t)) + '</text>';
+            svg += '</svg>';
+            $('#bmTrendChart').html(svg);
+            $('#bmTrendHint').text('近 ' + Math.max(1, Math.round((bmSamples[n - 1].t - bmSamples[0].t) / 60000)) +
+                ' 分钟 · 当前 ' + bmSamples[n - 1].n + ' 路');
+        }
+
+        /* 接口响应速度：内置流媒体 API 调用按分钟聚合平均耗时 */
+        function renderBmLatency(logs) {
+            var minutes = 60;
+            var now = new Date();
+            now.setSeconds(0, 0);
+            var start = new Date(now.getTime() - (minutes - 1) * 60000);
+            var sum = new Array(minutes), cnt = new Array(minutes);
+            for (var i = 0; i < minutes; i++) { sum[i] = 0; cnt[i] = 0; }
+
+            logs.forEach(function (m) {
+                var t = parseTime(GB.Api.field(m, ['time'], ''));
+                if (!t || t < start) { return; }
+                var idx = Math.floor((t.getTime() - start.getTime()) / 60000);
+                if (idx < 0 || idx >= minutes) { return; }
+                sum[idx] += Number(GB.Api.field(m, ['latencyMs'], 0)) || 0;
+                cnt[idx]++;
+            });
+
+            var calls = 0, peak = 0;
+            for (var k = 0; k < minutes; k++) {
+                if (cnt[k]) { calls += cnt[k]; peak = Math.max(peak, sum[k] / cnt[k]); }
+            }
+            if (!calls) {
+                $('#bmLatChart').html('<div class="tbl-empty">近 60 分钟没有内置流媒体接口调用</div>');
+                $('#bmLatHint').text('近 60 分钟');
+                return;
+            }
+
+            var yMax = Math.max(20, Math.ceil(peak * 1.2));
+            var W = 560, H = 128, padL = 34, padR = 8, padT = 10, padB = 20;
+            var plotW = W - padL - padR, plotH = H - padT - padB;
+            var svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" height="128" ' +
+                'preserveAspectRatio="none" style="display:block;">';
+            for (var g = 0; g <= 2; g++) {
+                var gy = padT + plotH * g / 2;
+                var gv = Math.round(yMax * (2 - g) / 2);
+                svg += '<line x1="' + padL + '" y1="' + gy + '" x2="' + (W - padR) + '" y2="' + gy +
+                    '" stroke="#eef2f7" stroke-width="1" vector-effect="non-scaling-stroke"/>';
+                svg += '<text x="' + (padL - 6) + '" y="' + (gy + 3.5) + '" text-anchor="end" ' +
+                    'font-size="10" fill="#94a3b8">' + gv + 'ms</text>';
+            }
+            var barW = Math.max(1, plotW / minutes * 0.62);
+            for (var i = 0; i < minutes; i++) {
+                if (!cnt[i]) { continue; }
+                var v = sum[i] / cnt[i];
+                var bh = Math.max(1, plotH * (v / yMax));
+                var bx = padL + plotW * (i + 0.5) / minutes - barW / 2;
+                svg += '<rect x="' + bx.toFixed(1) + '" y="' + (padT + plotH - bh).toFixed(1) + '" ' +
+                    'width="' + barW.toFixed(1) + '" height="' + bh.toFixed(1) + '" rx="1.5" ' +
+                    'fill="' + (v > 300 ? '#f59e0b' : '#60a5fa') + '"><title>' +
+                    Math.round(v) + ' ms · ' + cnt[i] + ' 次</title></rect>';
+            }
+            for (var t2 = 0; t2 <= 2; t2++) {
+                var idx2 = Math.round((minutes - 1) * t2 / 2);
+                var tm = new Date(start.getTime() + idx2 * 60000);
+                var anchor = t2 === 0 ? 'start' : (t2 === 2 ? 'end' : 'middle');
+                var lx = t2 === 0 ? padL : (t2 === 2 ? (W - padR) : padL + plotW * (t2 / 2));
+                svg += '<text x="' + lx + '" y="' + (H - 6) + '" text-anchor="' + anchor + '" ' +
+                    'font-size="10" fill="#94a3b8">' + hm(tm) + '</text>';
+            }
+            svg += '</svg>';
+            $('#bmLatChart').html(svg);
+            $('#bmLatHint').text('近 60 分钟 · ' + calls + ' 次 · 峰值 ' + Math.round(peak) + ' ms');
         }
 
         function render() {
             if (loaded.dev && loaded.ch) { renderKpi(); }
-            if (loaded.comm) { renderKpi(); renderTrend(); renderComm(); }
-            if (loaded.node) { renderKpi(); renderNodes(); }
+            if (loaded.comm) { renderKpi(); renderTrend(); }
+            if (loaded.node && loaded.stream) { renderKpi(); renderBuiltin(); }
         }
 
         /* ---------------- 时钟 / 交互 ---------------- */
@@ -498,7 +757,7 @@
             GB.Api.probeAllMediaServers()
                 .always(function () {
                     $b.prop('disabled', false).text('探测节点');
-                    loadNodes(); loadComm();
+                    loadNodes(); loadComm(); loadStreams();
                 });
         });
 

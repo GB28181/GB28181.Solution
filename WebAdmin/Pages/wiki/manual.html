@@ -59,14 +59,13 @@
           <a class="toc-link" href="#console">3. 控制台使用</a>
           <ul class="toc-sub">
             <li class="toc-item"><a class="toc-link" href="#console-base">3.0 界面与接口设置</a></li>
-            <li class="toc-item"><a class="toc-link" href="#console-overview">3.1 平台概览</a></li>
-            <li class="toc-item"><a class="toc-link" href="#console-device">3.2 设备管理</a></li>
-            <li class="toc-item"><a class="toc-link" href="#console-live">3.3 实时预览</a></li>
-            <li class="toc-item"><a class="toc-link" href="#console-playback">3.4 录像回放</a></li>
-            <li class="toc-item"><a class="toc-link" href="#console-event">3.5 事件中心</a></li>
-            <li class="toc-item"><a class="toc-link" href="#console-media">3.6 流媒体服务器</a></li>
-            <li class="toc-item"><a class="toc-link" href="#console-wiki">3.7 文档站</a></li>
-            <li class="toc-item"><a class="toc-link" href="#console-platform">3.8 平台配置</a></li>
+            <li class="toc-item"><a class="toc-link" href="#console-device">3.1 设备管理</a></li>
+            <li class="toc-item"><a class="toc-link" href="#console-live">3.2 实时预览</a></li>
+            <li class="toc-item"><a class="toc-link" href="#console-playback">3.3 录像回放</a></li>
+            <li class="toc-item"><a class="toc-link" href="#console-event">3.4 事件中心</a></li>
+            <li class="toc-item"><a class="toc-link" href="#console-media">3.5 流媒体服务器</a></li>
+            <li class="toc-item"><a class="toc-link" href="#console-wiki">3.6 文档站</a></li>
+            <li class="toc-item"><a class="toc-link" href="#console-platform">3.7 平台配置</a></li>
           </ul>
         </li>
 
@@ -216,7 +215,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File WebAdmin\deploy\deploy-simul
           </p>
           <ul>
             <li>服务端配置文件：<code>GB28181.Server/Config/mediaServers.json</code>（首次运行自动生成 <code>zlm-local</code> 与 <code>srs-local</code> 两条默认配置）；</li>
-            <li>控制台维护入口：<strong>系统管理 → 流媒体服务器</strong>（见 3.6）；</li>
+            <li>控制台维护入口：<strong>系统管理 → 流媒体服务器</strong>（见 3.5）；</li>
             <li>前端默认值：<code>WebAdmin/web/config/appsettings.js</code> 的 <code>media</code>（收流地址，默认 <code>192.168.197.31:9000</code>）与 <code>zlm</code>（播放基址、应用名 <code>rtp</code>、<code>ssrc</code>）。</li>
           </ul>
 
@@ -237,7 +236,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File WebAdmin\deploy\deploy-simul
             设备（摄像机、NVR、下级平台）通过 <strong>SIP 注册</strong>接入本平台：平台监听 UDP <code>5061</code>，
             设备以自身编码向平台登记，登记成功后平台才能对它下发目录查询、点播、云台等指令。
             这一步要<strong>两边都配</strong>：平台侧在服务端 <code>Config/gb28181.xml</code>（推荐用控制台
-            <strong>系统管理 → 平台配置</strong>，见 3.8），设备侧在它自己的「平台接入」页面。
+            <strong>系统管理 → 平台配置</strong>，见 3.7），设备侧在它自己的「平台接入」页面。
           </p>
 
           <p><strong>① 平台侧：<code>GB28181.Server/Config/gb28181.xml</code></strong>（发布后位于程序同目录的 <code>Config/</code> 下）</p>
@@ -324,7 +323,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File WebAdmin\deploy\deploy-simul
           <ul>
             <li>左侧菜单：
               <ul>
-                <li><strong>监控中心</strong>：平台概览、设备管理、实时预览、录像回放、事件中心</li>
+                <li><strong>监控中心</strong>：设备管理、多屏直播、视频广场、设备日志</li>
                 <li><strong>系统管理</strong>：平台配置、流媒体服务器</li>
                 <li><strong>帮助文档</strong>：系统说明、使用手册（本页）、接口接入说明</li>
               </ul>
@@ -334,13 +333,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File WebAdmin\deploy\deploy-simul
           </ul>
         </div>
 
-        <div class="block" id="console-overview">
-          <h3 class="block-title">3.1 平台概览</h3>
-          <p>显示当前接口前缀与连通性检测结果，用于确认「控制台 ↔ 服务端」链路是否正常。接口异常时优先按 2.1 排查端口与前缀。</p>
-        </div>
-
         <div class="block" id="console-device">
-          <h3 class="block-title">3.2 设备管理</h3>
+          <h3 class="block-title">3.1 设备管理</h3>
           <ol>
             <li>填入<strong>设备/平台编码</strong>（默认已填模拟设备编码，便于开箱验证）；</li>
             <li>依次可用：<strong>查询目录</strong> → <strong>订阅目录</strong>（设备目录变化会推送）→ <strong>拉取目录通知</strong>；</li>
@@ -351,7 +345,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File WebAdmin\deploy\deploy-simul
         </div>
 
         <div class="block" id="console-live">
-          <h3 class="block-title">3.3 实时预览</h3>
+          <h3 class="block-title">3.2 实时预览</h3>
           <ol>
             <li>填设备编码 + 媒体地址 + 端口 → <strong>开始预览</strong>（平台下发 INVITE，并通过 SDP 告知设备往哪发流）；</li>
             <li>会话信息会显示本次会话的媒体 IP / 端口 / CSeq / 会话 ID / SSRC；</li>
@@ -371,7 +365,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File WebAdmin\deploy\deploy-simul
         </div>
 
         <div class="block" id="console-playback">
-          <h3 class="block-title">3.4 录像回放</h3>
+          <h3 class="block-title">3.3 录像回放</h3>
           <ol>
             <li>填设备编码 + 起止时间 → <strong>检索录像</strong>（返回录像文件列表：名称 / 路径 / 起止时间 / 类型）；</li>
             <li>每行可 <strong>回放</strong> 或 <strong>下载</strong>；也可在「录像下载」卡中单独发起；</li>
@@ -381,7 +375,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File WebAdmin\deploy\deploy-simul
         </div>
 
         <div class="block" id="console-event">
-          <h3 class="block-title">3.5 事件中心</h3>
+          <h3 class="block-title">3.4 事件中心</h3>
           <p>分两类操作：</p>
           <ul>
             <li><strong>订阅类</strong>（告诉设备往哪上报）：报警订阅、事件订阅、移动位置订阅（可填上报周期秒数）、取消位置订阅、语音广播下发；</li>
@@ -395,7 +389,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File WebAdmin\deploy\deploy-simul
         </div>
 
         <div class="block" id="console-media">
-          <h3 class="block-title">3.6 流媒体服务器（系统管理）</h3>
+          <h3 class="block-title">3.5 流媒体服务器（系统管理）</h3>
           <ul>
             <li><strong>新增服务器 / 全部探测 / 刷新列表</strong>；列表显示名称、类型、在线状态、版本、流数、客户端数、探测耗时、是否"当前使用"；</li>
             <li>表单字段：类型（ZLMediaKit / SRS / 其它）、名称、API 基址、Secret、应用名、媒体 IP、RTP 端口、播放基址、备注、是否设为当前使用；</li>
@@ -405,7 +399,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File WebAdmin\deploy\deploy-simul
         </div>
 
         <div class="block" id="console-wiki">
-          <h3 class="block-title">3.7 文档站</h3>
+          <h3 class="block-title">3.6 文档站</h3>
           <p>
             左侧菜单「帮助文档」下有三份文档，也可以直接访问：
             <strong>系统说明</strong>（<code>/wiki/index.html</code>，架构与接口清单）、
@@ -415,7 +409,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File WebAdmin\deploy\deploy-simul
         </div>
 
         <div class="block" id="console-platform">
-          <h3 class="block-title">3.8 平台配置（系统管理）</h3>
+          <h3 class="block-title">3.7 平台配置（系统管理）</h3>
           <p>
             读写服务端 <code>Config/gb28181.xml</code>，即<strong>本平台作为 SIP 服务端的接入参数</strong>
             （<code>LocalID</code> / <code>LocalIP</code> / <code>LocalPort</code> / 媒体接收地址 / 心跳 / 编码等）；

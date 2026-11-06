@@ -66,6 +66,28 @@ namespace GB28181.Service
             // 内置流媒体（RTP 收流 + PS→H264 + WebRTC 应答）：使用独立端口
             // （默认 8038/tcp、9010/udp、22807/udp），可与 ZLMediaKit 同时运行
             services.AddHostedService<BuiltInMediaService>();
+            // 录像按 file/{设备码}/{通道码}/{日期}/video 分目录落盘；解析不到通道时退回录像根目录
+            BuiltInMediaHooks.SetRecordSubDirResolver(streamName =>
+            {
+                uint ssrc;
+                if (!uint.TryParse(streamName, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out ssrc))
+                {
+                    return "";
+                }
+
+                // 点播会话入库与首包 RTP 存在先后竞争，查不到时短暂重试，避免首个文件落到根目录
+                for (int attempt = 0; attempt < 5; attempt++)
+                {
+                    string deviceId;
+                    string channelId;
+                    if (GB28181.Server.Data.DeviceRepository.ResolveSsrcChannel(ssrc, out deviceId, out channelId))
+                    {
+                        return GB28181.Server.Services.FileStorage.VideoSubDir(deviceId, channelId, System.DateTime.Now);
+                    }
+                    System.Threading.Thread.Sleep(400);
+                }
+                return "";
+            });
             services.AddGrpc();
 
             //添加grpchttpapi的引用

@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8" />
+    <title>设备详情</title>
+    <link rel="stylesheet" href="../assets/css/admin.css" />
+    <style>
+        body { padding: 12px; }
+        .card { margin-bottom: 10px; }
+
+        /* ---------- 设备抬头 ---------- */
+        .dev-head {
+            display: flex; align-items: flex-start; gap: 12px;
+            padding: 14px 16px;
+            border-bottom: 1px solid var(--border);
+        }
+        .dev-avatar {
+            flex: none;
+            width: 42px; height: 42px;
+            display: flex; align-items: center; justify-content: center;
+            border-radius: 10px;
+            background: #eff6ff;
+            font-size: 20px;
+        }
+        .dev-name { font-size: 19px; font-weight: 700; line-height: 1.35; word-break: break-all; }
+        .dev-code {
+            margin-top: 3px;
+            font-size: 12.5px;
+            color: var(--text-secondary);
+        }
+        .dev-code b { font-family: Consolas, Monaco, monospace; font-weight: 600; color: #334155; }
+        .dev-pills { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+
+        /* ---------- 字段网格 ---------- */
+        .kv-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(268px, 1fr));
+            gap: 0 20px;
+            padding: 12px 16px 14px;
+        }
+        .kv-item { display: flex; gap: 8px; font-size: 13px; line-height: 2.05; min-width: 0; }
+        .kv-item .k { flex: none; width: 84px; color: #94a3b8; }
+        .kv-item .v {
+            flex: 1; min-width: 0;
+            overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+            color: #334155;
+        }
+        .kv-item .v.mono { font-family: Consolas, Monaco, monospace; font-size: 12.5px; }
+
+        .catalog-wrap { max-height: 460px; overflow: auto; }
+        @media (max-width: 640px) {
+            .kv-grid { grid-template-columns: 1fr; }
+        }
+    </style>
+</head>
+<body>
+
+<div class="toolbar">
+    <span class="pill" id="pOnline">未知</span>
+    <div class="grow"></div>
+    <button class="btn btn-plain" id="btnPlay">进入实时预览</button>
+    <button class="btn btn-primary" id="btnRefresh">刷新</button>
+    <button class="btn btn-plain" id="btnBack">← 返回设备列表</button>
+</div>
+
+<!-- ============================== 设备信息 ============================== -->
+<div class="card">
+    <div class="dev-head">
+        <div class="dev-avatar">📹</div>
+        <div style="min-width:0;">
+            <div class="dev-name" id="devName">加载中…</div>
+            <div class="dev-code">设备编码 <b id="devCode">—</b></div>
+            <div class="dev-pills">
+                <span class="pill" id="pForm">普通设备</span>
+                <span class="pill" id="pLoc">未分类</span>
+            </div>
+        </div>
+    </div>
+    <div class="kv-grid">
+        <div class="kv-item"><span class="k">设备名称</span><span class="v" id="vName">—</span></div>
+        <div class="kv-item"><span class="k">设备编码</span><span class="v mono" id="vCode">—</span></div>
+        <div class="kv-item"><span class="k">分类目录</span><span class="v" id="vLoc">—</span></div>
+        <div class="kv-item"><span class="k">设备形态</span><span class="v" id="vForm">—</span></div>
+        <div class="kv-item"><span class="k">新增时间</span><span class="v" id="vAdded">—</span></div>
+        <div class="kv-item"><span class="k">厂商</span><span class="v" id="vMaker">—</span></div>
+        <div class="kv-item"><span class="k">型号</span><span class="v" id="vModel">—</span></div>
+        <div class="kv-item"><span class="k">国标版本</span><span class="v" id="vVersion">—</span></div>
+        <div class="kv-item"><span class="k">设备地址</span><span class="v mono" id="vAddr">—</span></div>
+        <div class="kv-item"><span class="k">通道数量</span><span class="v" id="vChan">—</span></div>
+        <div class="kv-item"><span class="k">最近注册</span><span class="v" id="vReg">—</span></div>
+        <div class="kv-item"><span class="k">最近心跳</span><span class="v" id="vBeat">—</span></div>
+        <div class="kv-item"><span class="k">在线时长</span><span class="v" id="vSince">—</span></div>
+        <div class="kv-item"><span class="k">标签</span><span class="v" id="vTags">—</span></div>
+    </div>
+</div>
+
+<!-- ============================== 通道目录 ============================== -->
+<div class="card">
+    <div class="card-head">
+        <div class="card-title">通道目录</div>
+        <span class="pill brand" id="catalogHint">未查询</span>
+    </div>
+    <div class="card-body">
+        <div class="toolbar" style="margin-bottom:12px;">
+            <button class="btn btn-primary" id="btnCatalog">查询目录</button>
+            <button class="btn btn-plain" id="btnSubscribe">订阅目录</button>
+            <span class="text-secondary" style="font-size:12px;">目录由设备现场应答，超时 10 秒</span>
+        </div>
+        <div class="table-wrap catalog-wrap">
+            <table class="data">
+                <thead>
+                <tr>
+                    <th class="nowrap">序号</th>
+                    <th class="nowrap">通道编码</th>
+                    <th>名称</th>
+                    <th class="nowrap">厂商</th>
+                    <th class="nowrap">型号</th>
+                    <th class="nowrap">状态</th>
+                    <th class="nowrap">操作</th>
+                </tr>
+                </thead>
+                <tbody id="catalogBody">
+                <tr><td colspan="7" class="empty">尚未查询，请点击「查询目录」</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<script src="../assets/common/js/jquery-1.12.4.js"></script>
+<script src="../config/appsettings.js"></script>
+<script src="../assets/js/api.js"></script>
+<script src="../assets/js/page.js"></script>
+<script>
+    $(function () {
+        var cfg = window.APP_CONFIG || {};
+        var deviceId = GB.qs('deviceid') || cfg.defaultDeviceId || '';
+        var devInfo = null;
+        var chanName = '';      // 与设备同编码的主通道名称，用作设备名称兜底
+
+        function show(v, dash) {
+            return (v === null || v === undefined || v === '') ? (dash || '—') : v;
+        }
+
+        function deviceLabel() {
+            if (!devInfo) { return chanName || deviceId; }
+            return devInfo.alias || chanName || devInfo.deviceId || deviceId;
+        }
+
+        /* GB28181 目录 Status：0/ON/ONLINE 在线，1/OFF 离线；兼容数字与字符串 */
+        function statusText(status) {
+            if (status === null || status === undefined || status === '') {
+                return '<span class="pill">未知</span>';
+            }
+            var s = String(status).toLowerCase();
+            var online = (s === '0' || s === 'on' || s === 'online' || s === 'true');
+            return '<span class="pill ' + (online ? 'on' : 'off') + '">' +
+                (online ? '在线' : '离线') + '</span>';
+        }
+
+        /* ---------------- 设备信息 ---------------- */
+        function renderDevice() {
+            var d = devInfo || {};
+            var online = !!d.online;
+            var name = d.alias || chanName || d.deviceId || deviceId;
+            var loc = d.locationName || '未分类';
+            var form = d.deviceForm === 'virtual' ? '虚拟设备' : '普通设备';
+            var ver = d.effectiveVersion || d.reportedVersion || '';
+
+            document.title = name + ' - 设备详情';
+            $('#devName').text(name);
+            $('#devCode').text(deviceId || '—');
+            $('#vName').text(name);
+            $('#vCode').text(deviceId || '—');
+            $('#vLoc').text(loc);
+            $('#vForm').text(form);
+            $('#vAdded').text(show(d.firstRegister));
+            $('#vMaker').text(show(d.manufacturer));
+            $('#vModel').text(show(d.model));
+            $('#vVersion').text(show(ver));
+            $('#vAddr').text(show(d.remoteEp));
+            $('#vChan').text(d.channelCount === undefined ? '—' : d.channelCount);
+            $('#vReg').text(show(d.lastRegister));
+            $('#vBeat').text(show(d.lastKeepalive));
+            $('#vSince').text(show(d.onlineSince, '本次未上线'));
+            $('#vTags').text(show(d.tags));
+
+            $('#pOnline').text(online ? '在线' : '离线').removeClass('on off brand').addClass(online ? 'on' : 'off');
+            $('#pForm').text(form).removeClass('on off brand');
+            $('#pLoc').text(loc).removeClass('on off brand');
+        }
+
+        function loadDevice() {
+            GB.Api.adminGet('/devices').done(function (rep) {
+                var list = (rep && rep.devices) || [];
+                devInfo = null;
+                for (var i = 0; i < list.length; i++) {
+                    if (String(list[i].deviceId) === String(deviceId)) { devInfo = list[i]; break; }
+                }
+                renderDevice();
+            }).fail(function (xhr) {
+                GB.toast(GB.Api.errText(xhr, '读取设备信息失败'));
+            });
+        }
+
+        /* 通道厂商 / 型号 / 主通道名称：设备本身没有这些字段，取通道数据的首条 */
+        function loadChannelBrief() {
+            GB.Api.adminGet('/channels?includeVirtual=true').done(function (rep) {
+                var list = (rep && rep.channels) || [];
+                var maker = '', model = '';
+                for (var i = 0; i < list.length; i++) {
+                    var c = list[i];
+                    if (String(c.deviceId) !== String(deviceId)) { continue; }
+                    if (String(c.channelId) === String(deviceId)) { chanName = c.name || ''; }
+                    if (!maker && c.manufacturer) { maker = c.manufacturer; }
+                    if (!model && c.model) { model = c.model; }
+                }
+                if (devInfo) {
+                    devInfo.manufacturer = maker;
+                    devInfo.model = model;
+                    renderDevice();
+                }
+            });
+        }
+
+        /* ---------------- 通道目录 ---------------- */
+        function renderCatalog(rows) {
+            var $tb = $('#catalogBody');
+            if (!rows.length) {
+                $tb.html('<tr><td colspan="7" class="empty">该设备未返回任何通道</td></tr>');
+                $('#catalogHint').text('无通道');
+                return;
+            }
+            var html = '';
+            rows.forEach(function (it, i) {
+                var id = GB.Api.field(it, ['deviceID', 'DeviceID'], '');
+                var name = GB.Api.field(it, ['name', 'Name'], '');
+                var maker = GB.Api.field(it, ['manufacturer', 'Manufacturer'], '');
+                var model = GB.Api.field(it, ['model', 'Model'], '');
+                var status = GB.Api.field(it, ['status', 'Status'], null);
+                html += '<tr>' +
+                    '<td class="nowrap">' + (i + 1) + '</td>' +
+                    '<td class="mono nowrap">' + GB.esc(id) + '</td>' +
+                    '<td>' + GB.esc(name) + '</td>' +
+                    '<td class="nowrap">' + GB.esc(maker) + '</td>' +
+                    '<td class="nowrap">' + GB.esc(model) + '</td>' +
+                    '<td class="nowrap">' + statusText(status) + '</td>' +
+                    '<td class="actions"><button class="btn btn-plain" data-preview="' + GB.esc(id) + '">预览</button></td>' +
+                    '</tr>';
+            });
+            $tb.html(html);
+            $('#catalogHint').text('共 ' + rows.length + ' 个通道');
+        }
+
+        /** 数据库通道 → 目录行 */
+        function dbChannelRows(reply) {
+            var list = GB.Api.field(reply, ['channels', 'Channels'], []) || [];
+            return list.map(function (c) {
+                return {
+                    DeviceID: GB.Api.field(c, ['channelId', 'ChannelId'], ''),
+                    Name: GB.Api.field(c, ['name', 'Name'], ''),
+                    Manufacturer: GB.Api.field(c, ['manufacturer', 'Manufacturer'], ''),
+                    Model: GB.Api.field(c, ['model', 'Model'], ''),
+                    Status: GB.Api.field(c, ['status', 'Status'], '')
+                };
+            });
+        }
+
+        function loadCatalogFromDb() {
+            if (!deviceId) { return; }
+            GB.Api.getChannels(deviceId).done(function (reply) {
+                var rows = dbChannelRows(reply);
+                if (rows.length) { renderCatalog(rows); }
+                else { loadCatalog(); }        // 库里没有（新设备/首次接入）再实时查询一次
+            }).fail(function () {
+                $('#catalogBody').html('<tr><td colspan="7" class="empty">读取通道失败</td></tr>');
+            });
+        }
+
+        function loadCatalog() {
+            if (!deviceId) { return; }
+            var $btn = $('#btnCatalog').prop('disabled', true).text('查询中…');
+            GB.Api.catalogQuery(deviceId).done(function (reply) {
+                var rows = GB.Api.catalogItems(reply);
+                renderCatalog(rows);
+                if (!rows.length) { GB.toast('目录为空：设备可能未上报或查询超时'); }
+            }).fail(function (xhr) {
+                GB.fail(xhr, '目录查询失败');
+            }).always(function () {
+                $btn.prop('disabled', false).text('查询目录');
+            });
+        }
+
+        /* ---------------- 事件 ---------------- */
+        $('#btnBack').on('click', function () { GB.nav('/pages/device.html'); });
+        $('#btnPlay').on('click', function () {
+            if (!deviceId) { GB.toast('缺少设备编码'); return; }
+            GB.nav('/pages/channel-detail.html?deviceid=' + encodeURIComponent(deviceId));
+        });
+        $('#btnRefresh').on('click', function () {
+            loadDevice();
+            loadChannelBrief();
+            loadCatalogFromDb();
+        });
+        $('#btnCatalog').on('click', loadCatalog);
+        $('#btnSubscribe').on('click', function () {
+            if (!deviceId) { return; }
+            GB.Api.catalogSubscribe(deviceId).done(function (reply) {
+                var msg = GB.Api.field(reply, ['message', 'Message'], 'OK');
+                GB.toast('目录订阅已发起：' + msg);
+            }).fail(function (xhr) { GB.fail(xhr, '订阅失败'); });
+        });
+
+        $('#catalogBody').on('click', 'button[data-preview]', function () {
+            var cid = $(this).data('preview');
+            GB.nav('/pages/channel-detail.html?deviceid=' + encodeURIComponent(deviceId) +
+                '&channel=' + encodeURIComponent(cid));
+        });
+
+        /* ---------------- 初始化 ---------------- */
+        loadDevice();
+        loadChannelBrief();
+        loadCatalogFromDb();
+    });
+</script>
+</body>
+</html>

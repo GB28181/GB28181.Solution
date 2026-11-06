@@ -792,6 +792,8 @@ namespace GB28181.Server.OpenApi.Core
             public string Remark { get; set; }
             /// <summary>内置流媒体 WebRTC 对外通告端口（本地绑定 = 端口-1）；第三方忽略</summary>
             public int WebRtcPort { get; set; }
+            /// <summary>内置流媒体录像根目录（相对路径解析到应用目录下）；第三方忽略</summary>
+            public string RecordDir { get; set; }
         }
 
         private class Store
@@ -885,6 +887,7 @@ namespace GB28181.Server.OpenApi.Core
                             ApiBase = "http://127.0.0.1:8038", Secret = "",
                             MediaIp = "127.0.0.1", RtpPort = 9010, WebRtcPort = 23046,
                             PlayBase = "http://127.0.0.1:8038", App = "rtp", Active = true,
+                            RecordDir = "file",
                             Remark = "平台内置：独立端口 HTTP 8038 + RTP 9010 + WebRTC 23046，可与 ZLM 同时运行"
                         },
                         new ServerConfig

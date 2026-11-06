@@ -25,4 +25,7 @@ public sealed class SecurityController : ControllerBase
 
     [HttpGet("/pages/sys-logs.html")]
     public IActionResult SysLogs() => _pages.Get("pages/sys-logs.html");
+
+    [HttpGet("/pages/model-manage.html")]
+    public IActionResult ModelManage() => _pages.Get("pages/model-manage.html");
 }

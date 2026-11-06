@@ -16,8 +16,11 @@ public sealed class DeviceController : ControllerBase
     [HttpGet("/pages/device.html")]
     public IActionResult List() => _pages.Get("pages/device.html");
 
-    [HttpGet("/pages/device-detail.html")]
-    public IActionResult Detail() => _pages.Get("pages/device-detail.html");
+    [HttpGet("/pages/device-info.html")]
+    public IActionResult Info() => _pages.Get("pages/device-info.html");
+
+    [HttpGet("/pages/channel-detail.html")]
+    public IActionResult ChannelDetail() => _pages.Get("pages/channel-detail.html");
 
     [HttpGet("/pages/device-log.html")]
     public IActionResult Log() => _pages.Get("pages/device-log.html");

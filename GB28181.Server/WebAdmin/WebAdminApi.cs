@@ -136,7 +136,9 @@ namespace GB28181.Server.WebAdmin
                     status = c.Status ?? "",
                     longitude = c.Longitude,
                     latitude = c.Latitude,
-                    updatedAt = c.UpdatedAt ?? ""
+                    updatedAt = c.UpdatedAt ?? "",
+                    hasCover = !string.IsNullOrEmpty(c.CoverUpdatedAt),
+                    coverUpdatedAt = c.CoverUpdatedAt ?? ""
                 }).ToList();
 
                 return Results.Json(new { channels = result, total = result.Count, updatedAt });
@@ -152,6 +154,128 @@ namespace GB28181.Server.WebAdmin
                 if (denied != null) { return denied; }
                 ChannelRefreshOutcome result = await refreshService.RefreshAsync(cancellationToken);
                 return Results.Json(result);
+            });
+
+            // ---------------- 通道：控制台编辑名称 / 封面图 ----------------
+            // 名称写 gb_channel.alias，设备重新上报目录时只更新 name，所以自定义名称不会被覆盖
+            endpoints.MapPost("/admin/api/channels/{channelId}/profile", (HttpContext context, string channelId, ChannelProfileRequest req) =>
+            {
+                IResult denied = RequirePagePermission(context, "/pages/device.html");
+                if (denied != null) { return denied; }
+                try
+                {
+                    bool updated = DeviceRepository.UpdateChannelAlias(channelId, req == null ? "" : req.Name);
+                    if (!updated)
+                    {
+                        return Results.Json(new { success = false, message = "通道不存在: " + channelId });
+                    }
+                    return Results.Json(new { success = true, message = "已保存" });
+                }
+                catch (Exception ex)
+                {
+                    return Results.Json(new { success = false, message = ex.Message });
+                }
+            });
+
+            // 通道封面：详情页「截图封面」把截图的 base64 传上来，按通道存一行
+            endpoints.MapPost("/admin/api/channels/{channelId}/cover", (HttpContext context, string channelId, ChannelCoverRequest req) =>
+            {
+                IResult denied = RequirePagePermission(context, "/pages/device.html");
+                if (denied != null) { return denied; }
+                try
+                {
+                    if (req == null || string.IsNullOrWhiteSpace(req.Image))
+                    {
+                        return Results.Json(new { success = false, message = "缺少封面图内容" });
+                    }
+
+                    string format = (req.Format ?? "jpg").Trim().ToLowerInvariant();
+                    string contentType = format == "png" ? "image/png" : "image/jpeg";
+                    byte[] data = Convert.FromBase64String(StripDataUrl(req.Image));
+                    if (data.Length == 0)
+                    {
+                        return Results.Json(new { success = false, message = "封面图内容为空" });
+                    }
+                    if (data.Length > MaxCoverBytes)
+                    {
+                        return Results.Json(new { success = false, message = "封面图过大（上限 2MB）" });
+                    }
+
+                    DeviceRepository.SaveChannelCover(channelId, contentType, data);
+                    // 同时按 file/{设备码}/{通道码}/{日期}/image 存一份，便于集中查看
+                    string imageFile = "";
+                    try { imageFile = SaveChannelImageFile(channelId, format, data); }
+                    catch { imageFile = ""; }
+                    return Results.Json(new
+                    {
+                        success = true,
+                        message = "封面已更新",
+                        file = imageFile,
+                        updatedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss")
+                    });
+                }
+                catch (FormatException)
+                {
+                    return Results.Json(new { success = false, message = "封面图不是合法的 base64 数据" });
+                }
+                catch (Exception ex)
+                {
+                    return Results.Json(new { success = false, message = ex.Message });
+                }
+            });
+
+            // 截图下载：页面上点「截图下载」时把同一张图按 file/{设备码}/{通道码}/{日期}/image 落盘一份
+            endpoints.MapPost("/admin/api/channels/{channelId}/snapshot", (HttpContext context, string channelId, ChannelCoverRequest req) =>
+            {
+                IResult denied = RequirePagePermission(context, "/pages/device.html");
+                if (denied != null) { return denied; }
+                try
+                {
+                    if (req == null || string.IsNullOrWhiteSpace(req.Image))
+                    {
+                        return Results.Json(new { success = false, message = "缺少截图内容" });
+                    }
+
+                    string format = (req.Format ?? "jpg").Trim().ToLowerInvariant();
+                    byte[] data = Convert.FromBase64String(StripDataUrl(req.Image));
+                    if (data.Length == 0)
+                    {
+                        return Results.Json(new { success = false, message = "截图内容为空" });
+                    }
+                    if (data.Length > MaxCoverBytes)
+                    {
+                        return Results.Json(new { success = false, message = "截图过大（上限 2MB）" });
+                    }
+
+                    string file = SaveChannelImageFile(channelId, format, data);
+                    return Results.Json(new { success = true, message = "截图已保存", file });
+                }
+                catch (FormatException)
+                {
+                    return Results.Json(new { success = false, message = "截图不是合法的 base64 数据" });
+                }
+                catch (Exception ex)
+                {
+                    return Results.Json(new { success = false, message = ex.Message });
+                }
+            });
+
+            // 通道卡片直接 <img src> 拉封面；同源请求会自动带上登录 Cookie
+            endpoints.MapGet("/admin/api/channels/{channelId}/cover", (HttpContext context, string channelId) =>
+            {
+                // 设备管理页和视频广场都会展示封面，任一页面权限即可读取
+                IResult denied = RequirePagePermission(context, "/pages/device.html", "/pages/video-square.html");
+                if (denied != null) { return denied; }
+
+                string contentType;
+                byte[] data = DeviceRepository.LoadChannelCover(channelId, out contentType);
+                if (data == null || data.Length == 0)
+                {
+                    return Results.NotFound();
+                }
+
+                context.Response.Headers["Cache-Control"] = "private, max-age=300";
+                return Results.File(data, string.IsNullOrEmpty(contentType) ? "image/jpeg" : contentType);
             });
 
             // 通讯记录：设备 SIP 通讯（全部设备合并）+ 流媒体服务器响应，供页面实时轮询
@@ -692,7 +816,7 @@ namespace GB28181.Server.WebAdmin
         /// 写接口的页面权限校验：超级管理员直接放行；其它角色须具备对应菜单权限（如设备管理页）。
         /// 未登录返回 401，无权限返回 403；通过返回 null。
         /// </summary>
-        private static IResult RequirePagePermission(HttpContext context, string pagePath)
+        private static IResult RequirePagePermission(HttpContext context, string pagePath, params string[] altPagePaths)
         {
             UserRecord user = null;
             if (context.Request.Cookies.TryGetValue(UserStore.CookieName, out string token))
@@ -707,10 +831,16 @@ namespace GB28181.Server.WebAdmin
             if (UserStore.IsAdmin(user)) { return null; }
 
             RoleRecord role = UserStore.GetRole(user.RoleCode);
-            return UserStore.HasPermission(role, pagePath)
-                ? null
-                : Results.Json(new { success = false, message = "没有操作权限" },
-                    statusCode: StatusCodes.Status403Forbidden);
+            if (UserStore.HasPermission(role, pagePath)) { return null; }
+            if (altPagePaths != null)
+            {
+                foreach (string alt in altPagePaths)
+                {
+                    if (!string.IsNullOrEmpty(alt) && UserStore.HasPermission(role, alt)) { return null; }
+                }
+            }
+            return Results.Json(new { success = false, message = "没有操作权限" },
+                statusCode: StatusCodes.Status403Forbidden);
         }
 
         /// <summary>
@@ -803,6 +933,25 @@ namespace GB28181.Server.WebAdmin
             }
             return defaultValue;
         }
+
+        /// <summary>通道封面图大小上限：2MB（720p 的 JPEG 快照约 100~300KB）</summary>
+        private const int MaxCoverBytes = 2 * 1024 * 1024;
+
+        /// <summary>把截图按 file/{设备码}/{通道码}/{日期}/image 存一份，返回相对路径</summary>
+        private static string SaveChannelImageFile(string channelId, string format, byte[] data)
+        {
+            string deviceId = DeviceRepository.GetChannelDeviceId(channelId);
+            string path = FileStorage.SaveChannelImage(deviceId, channelId, format, data);
+            return FileStorage.ToRelative(path);
+        }
+
+        /// <summary>兼容前端直接传 dataURL（data:image/jpeg;base64,xxx），只取逗号后面的内容</summary>
+        private static string StripDataUrl(string image)
+        {
+            if (string.IsNullOrEmpty(image)) { return ""; }
+            int index = image.IndexOf("base64,", StringComparison.OrdinalIgnoreCase);
+            return index >= 0 ? image.Substring(index + 7) : image;
+        }
     }
 
     /// <summary>数据保留期配置请求体；只提交有值的字段</summary>
@@ -813,6 +962,12 @@ namespace GB28181.Server.WebAdmin
 
     /// <summary>设备扩展信息请求体：名称 / 所属位置 / 标签 / 设备形态</summary>
     public sealed record DeviceProfileRequest(string Alias, long? LocationId, string Tags, string DeviceForm);
+
+    /// <summary>通道名称编辑请求体；name 传空表示恢复成设备目录上报的名称</summary>
+    public sealed record ChannelProfileRequest(string Name);
+
+    /// <summary>通道封面保存请求体：image 为 base64（允许带 dataURL 前缀），format 为 jpg / png</summary>
+    public sealed record ChannelCoverRequest(string Image, string Format);
 
     /// <summary>云录像计划请求体：slots 为 7×48 的 0/1 串</summary>
     public sealed record RecordPlanRequest(string ChannelId, string DeviceId, string Name,
