@@ -428,7 +428,7 @@ namespace GB28181.WinTool
             // comboResolution
             // 
             this.comboResolution.DropDownStyle = System.Windows.Forms.ComboBoxStyle.DropDownList;
-            this.comboResolution.Items.AddRange(new object[] { "320x240", "640x480", "960x540", "1280x720" });
+            this.comboResolution.Items.AddRange(new object[] { "320x240", "640x480", "960x540", "1280x720", "原始分辨率（不缩放）" });
             this.comboResolution.Location = new System.Drawing.Point(498, 28);
             this.comboResolution.Name = "comboResolution";
             this.comboResolution.Size = new System.Drawing.Size(120, 25);

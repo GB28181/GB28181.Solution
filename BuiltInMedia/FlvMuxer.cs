@@ -66,6 +66,7 @@ namespace GB28181.BuiltInMedia
             }
 
             bool keyFrame = false;
+            bool configChanged = false;
             for (int i = 0; i < nals.Count; i++)
             {
                 int type = nals[i][0] & 0x1F;
@@ -75,12 +76,23 @@ namespace GB28181.BuiltInMedia
                     {
                         _sps = nals[i];
                     }
+                    else if (!NalEquals(_sps, nals[i]))
+                    {
+                        // 推流端热切换分辨率/编码参数会导致 SPS 变化，需要重发 sequence header
+                        _sps = nals[i];
+                        configChanged = true;
+                    }
                 }
                 else if (type == 8)
                 {
                     if (_pps == null)
                     {
                         _pps = nals[i];
+                    }
+                    else if (!NalEquals(_pps, nals[i]))
+                    {
+                        _pps = nals[i];
+                        configChanged = true;
                     }
                 }
                 else if (type == 5)
@@ -89,7 +101,7 @@ namespace GB28181.BuiltInMedia
                 }
             }
 
-            if (!_configSent)
+            if (!_configSent || configChanged)
             {
                 if (_sps == null || _pps == null)
                 {
@@ -473,6 +485,43 @@ namespace GB28181.BuiltInMedia
                 Buffer.BlockCopy(data, nalStart, tail, 0, tail.Length);
                 nals.Add(tail);
             }
+        }
+
+        /// <summary>比较两个 NAL（忽略起始码与尾部 0 填充），用于判断 SPS/PPS 是否变化。</summary>
+        private static bool NalEquals(byte[] a, byte[] b)
+        {
+            if (ReferenceEquals(a, b))
+            {
+                return true;
+            }
+            if (a == null || b == null)
+            {
+                return false;
+            }
+            var x = StripStartCode(a);
+            var y = StripStartCode(b);
+            int xl = x.Length;
+            while (xl > 0 && x[xl - 1] == 0)
+            {
+                xl--;
+            }
+            int yl = y.Length;
+            while (yl > 0 && y[yl - 1] == 0)
+            {
+                yl--;
+            }
+            if (xl != yl)
+            {
+                return false;
+            }
+            for (int i = 0; i < xl; i++)
+            {
+                if (x[i] != y[i])
+                {
+                    return false;
+                }
+            }
+            return true;
         }
 
         private static byte[] StripStartCode(byte[] nal)

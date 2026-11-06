@@ -278,14 +278,20 @@ namespace GB28181.WinTool
             // 麦克风下拉首项为"（不采集音频）"，选中项索引-1 才是实际设备序号
             int micIndex = comboMics.SelectedIndex > 0 ? comboMics.SelectedIndex - 1 : -1;
             var size = (comboResolution.SelectedItem as string) ?? "640x480";
-            var parts = size.Split('x');
-            if (parts.Length != 2
-                || !int.TryParse(parts[0], out int width)
-                || !int.TryParse(parts[1], out int height)
-                || width <= 0 || height <= 0)
+            int width = 0;
+            int height = 0;
+            // 0x0 表示按采集源原始分辨率输出（屏幕=主屏分辨率，摄像头=设备最大采集格式）
+            if (!size.StartsWith("原始"))
             {
-                AppendLog("[错误] 分辨率无效：" + size);
-                return false;
+                var parts = size.Split('x');
+                if (parts.Length != 2
+                    || !int.TryParse(parts[0], out width)
+                    || !int.TryParse(parts[1], out height)
+                    || width <= 0 || height <= 0)
+                {
+                    AppendLog("[错误] 分辨率无效：" + size);
+                    return false;
+                }
             }
 
             int fps = (int)numFps.Value;
@@ -302,7 +308,8 @@ namespace GB28181.WinTool
             bool ok = _push.StartCapture(screen, cameraIndex, micIndex, ffmpeg, width, height, fps, bitrate, Math.Max(fps * 2, 10));
             if (ok)
             {
-                lblCaptureState.Text = "采集状态：采集中（" + size + " @" + fps + "fps"
+                // 原始分辨率模式下 size 只是下拉文案，这里显示实际生效的分辨率
+                lblCaptureState.Text = "采集状态：采集中（" + _push.Width + "x" + _push.Height + " @" + fps + "fps"
                     + (_push.AudioCapturing ? " + 音频" : "）");
                 lblCaptureState.ForeColor = Color.Green;
             }

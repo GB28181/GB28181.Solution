@@ -1,5 +1,6 @@
 using System;
 using System.Net;
+using System.Windows.Forms;
 
 namespace GB28181.WinTool.Device
 {
@@ -46,16 +47,23 @@ namespace GB28181.WinTool.Device
         {
             lock (_gate)
             {
-                StopCaptureLocked();
+                // 正在推流时重启采集=热切换：只重建采集/编码链路，RTP 推流会话保持不变
+                bool hotSwitch = _pusher != null;
+                StopCaptureLocked(hotSwitch);
 
                 FfmpegPath = ffmpegPath;
-                Width = width;
-                Height = height;
 
                 try
                 {
                     if (screenSource)
                     {
+                        if (width <= 0 || height <= 0)
+                        {
+                            // 原始分辨率：直接按主屏分辨率输出，不缩放
+                            var bounds = Screen.PrimaryScreen.Bounds;
+                            width = bounds.Width;
+                            height = bounds.Height;
+                        }
                         _capturer = new ScreenCapturer(width, height, fps, FeedFrame);
                     }
                     else
@@ -64,16 +72,24 @@ namespace GB28181.WinTool.Device
                         if (names.Length == 0)
                         {
                             OnError?.Invoke("未检测到本机摄像头");
+                            StopPushLocked();
                             return false;
                         }
                         if (cameraIndex < 0 || cameraIndex >= names.Length)
                         {
                             OnError?.Invoke("摄像头序号无效：" + cameraIndex + "（共 " + names.Length + " 个）");
+                            StopPushLocked();
                             return false;
                         }
-                        _capturer = new CameraSource(cameraIndex, width, height, FeedFrame);
+                        // width/height <= 0 表示原始分辨率，由设备能力决定实际尺寸
+                        var camera = new CameraSource(cameraIndex, width, height, FeedFrame);
+                        width = camera.Width;
+                        height = camera.Height;
+                        _capturer = camera;
                     }
 
+                    Width = width;
+                    Height = height;
                     _encoder = new FfmpegVideoEncoder(ffmpegPath, width, height, fps, bitrateKbps, gop);
                     _encoder.OnData += OnEncoded;
                     _encoder.OnError += msg => OnError?.Invoke(msg);
@@ -83,6 +99,7 @@ namespace GB28181.WinTool.Device
                         _capturer.Dispose();
                         _capturer = null;
                         _encoder = null;
+                        StopPushLocked();
                         return false;
                     }
 
@@ -111,8 +128,13 @@ namespace GB28181.WinTool.Device
                         }
                     }
 
-                    _clock.Restart();
-                    OnLog?.Invoke("采集已启动：" + (screenSource ? "屏幕" : "摄像头") + " "
+                    if (!hotSwitch)
+                    {
+                        // 热切换时保持计时连续，避免 RTP 时间戳回跳
+                        _clock.Restart();
+                    }
+                    OnLog?.Invoke((hotSwitch ? "已热切换（推流不中断）：" : "采集已启动：")
+                        + (screenSource ? "屏幕" : "摄像头") + " "
                         + width + "x" + height + " @" + fps + "fps " + bitrateKbps + "kbps"
                         + (_mic != null ? " + 麦克风(G.711)" : "（无音频）"));
                     return true;
@@ -135,9 +157,12 @@ namespace GB28181.WinTool.Device
             }
         }
 
-        private void StopCaptureLocked()
+        private void StopCaptureLocked(bool keepPusher = false)
         {
-            StopPushLocked();
+            if (!keepPusher)
+            {
+                StopPushLocked();
+            }
             try
             {
                 _capturer?.Stop();
@@ -148,7 +173,12 @@ namespace GB28181.WinTool.Device
             }
             try
             {
-                _encoder?.Stop();
+                if (_encoder != null)
+                {
+                    // 先摘回调，避免旧编码器的残留数据继续写入推流会话
+                    _encoder.OnData -= OnEncoded;
+                    _encoder.Stop();
+                }
             }
             catch
             {
