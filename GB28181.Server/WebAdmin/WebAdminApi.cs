@@ -547,6 +547,24 @@ namespace GB28181.Server.WebAdmin
                 return Results.File(path, "video/mp2t", fileName);
             });
 
+            // 在线播放：浏览器播不了 MPEG-TS，先用 ffmpeg 转封装成 MP4（结果缓存），再带 Range 输出，可拖动进度
+            endpoints.MapGet("/admin/api/recordings/{fileName}/play",
+                async (HttpContext context, string fileName, CancellationToken ct) =>
+            {
+                IResult denied = RequirePagePermission(context, "/pages/device.html");
+                if (denied != null) { return denied; }
+
+                CloudPlayback playback = await CloudRecordService.PreparePlaybackAsync(fileName, ct);
+                if (string.IsNullOrEmpty(playback.Path))
+                {
+                    return Results.Json(new { success = false, message = playback.Error ?? "无法播放" },
+                        statusCode: playback.NotFound
+                            ? StatusCodes.Status404NotFound
+                            : StatusCodes.Status500InternalServerError);
+                }
+                return Results.File(playback.Path, "video/mp4", enableRangeProcessing: true);
+            });
+
             // ---------------- 系统管理：设备级联（SIP 上级绑定） ----------------
             // 本平台以「本平台 ID」向配置的上级平台发起 REGISTER，注册状态回写数据库
             endpoints.MapGet("/admin/api/cascade/platforms", (HttpContext context) =>

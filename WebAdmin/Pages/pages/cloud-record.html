@@ -263,6 +263,23 @@
     </div>
 </div>
 
+<!-- 录像回放 -->
+<div class="modal-mask" id="playModal">
+    <div class="modal-card" style="max-width:980px;">
+        <div class="modal-head" id="playModalTitle">录像回放</div>
+        <div class="modal-body" style="padding:0;background:#000;">
+            <video id="playVideo" controls autoplay playsinline preload="auto"
+                   style="display:block;width:100%;max-height:72vh;background:#000;"></video>
+        </div>
+        <div class="modal-foot">
+            <span class="text-secondary" id="playHint" style="font-size:12px;float:left;line-height:28px;">
+                首次播放需服务端转封装，可能需要几秒…
+            </span>
+            <button type="button" class="btn btn-plain" id="btnPlayClose">关闭</button>
+        </div>
+    </div>
+</div>
+
 <script src="../assets/common/js/jquery-1.12.4.js"></script>
 <script src="../config/appsettings.js"></script>
 <script src="../assets/js/api.js"></script>
@@ -572,7 +589,11 @@
                     '<td class="mono nowrap">' + GB.esc(r.fileName) + '</td>' +
                     '<td class="nowrap">' + formatSize(r.size) + '</td>' +
                     '<td class="nowrap"><span class="node-tag">' + GB.esc(r.node || '—') + '</span></td>' +
-                    '<td class="actions nowrap"><a href="/admin/api/recordings/' +
+                    '<td class="actions nowrap">' +
+                    '<a href="javascript:;" class="rec-play" data-file="' + GB.esc(r.fileName) +
+                    '" data-title="' + GB.esc((r.startTime || '') + ' · ' + (r.channelName || r.channelId || '')) +
+                    '">播放</a>' +
+                    '<a href="/admin/api/recordings/' +
                     encodeURIComponent(r.fileName) + '/download">下载</a></td>' +
                     '</tr>';
             });
@@ -607,7 +628,44 @@
             return pad(h) + ':' + pad(m) + ':' + pad(s);
         }
 
+        /* ---------------- 回放 ---------------- */
+        function openPlay(fileName, title) {
+            $('#playModalTitle').text('录像回放' + (title ? ' · ' + title : ''));
+            $('#playHint').text('首次播放需服务端转封装，可能需要几秒…');
+            $('#playModal').addClass('show');
+
+            var video = document.getElementById('playVideo');
+            video.src = '/admin/api/recordings/' + encodeURIComponent(fileName) + '/play';
+            var p = video.play();
+            if (p && p.catch) { p.catch(function () { /* 等用户手动点播放 */ }); }
+        }
+
+        function closePlay() {
+            $('#playModal').removeClass('show');
+            var video = document.getElementById('playVideo');
+            video.pause();
+            video.removeAttribute('src');
+            try { video.load(); } catch (e) { /* 忽略 */ }
+        }
+
         /* ---------------- 事件 ---------------- */
+        $('#recBody').on('click', '.rec-play', function () {
+            openPlay($(this).attr('data-file'), $(this).attr('data-title'));
+        });
+
+        $('#btnPlayClose').on('click', closePlay);
+        $('#playModal').on('click', function (e) {
+            if (e.target === this) { closePlay(); }
+        });
+        $('#playVideo').on('playing', function () {
+            $('#playHint').text('');
+        }).on('error', function () {
+            // 关闭时清空 src 也会触发 error，弹窗已隐藏时忽略
+            if ($('#playModal').hasClass('show')) {
+                $('#playHint').text('播放失败：文件不可用或服务端转封装失败');
+            }
+        });
+
         $('#channelSel').on('change', function () {
             state.channelId = $(this).val();
             onChannelChanged();

@@ -1,9 +1,14 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.ComponentModel;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
 using GB28181.Server.Data;
 using Microsoft.Data.Sqlite;
 using Newtonsoft.Json.Linq;
@@ -338,6 +343,229 @@ WHERE ssrc IS NOT NULL AND ssrc <> 0 ORDER BY started_at DESC;";
                 }
             }
             return map;
+        }
+
+        // ---------------- 在线播放：TS 转封装 ----------------
+        // 浏览器既不能直接播 MPEG-TS，也不支持 G.711 音频，所以播放前先用 ffmpeg 转封装成 MP4
+        // （H.264 视频直接 copy，其它编码转 H.264；音频统一转 AAC），再带 Range 输出以支持拖动。
+
+        private static readonly ConcurrentDictionary<string, SemaphoreSlim> PlayLocks =
+            new ConcurrentDictionary<string, SemaphoreSlim>(StringComparer.OrdinalIgnoreCase);
+
+        private static readonly TimeSpan PlayCacheRetention = TimeSpan.FromDays(7);
+
+        private static string PlaybackCacheDir =>
+            Path.Combine(AppContext.BaseDirectory, "cache", "record-play");
+
+        /// <summary>
+        /// 准备一条录像的播放文件。成功返回 MP4 路径；失败时 Error 说明原因，NotFound 表示文件已不存在。
+        /// 转换结果按「源文件 + 修改时间 + 大小」缓存，同一份录像只转一次。
+        /// </summary>
+        internal static async Task<CloudPlayback> PreparePlaybackAsync(string fileName, CancellationToken ct)
+        {
+            string src = ResolveFile(fileName);
+            if (src == null) { return CloudPlayback.NotFoundOf("录像文件不存在"); }
+
+            FileInfo fi;
+            try { fi = new FileInfo(src); } catch { return CloudPlayback.NotFoundOf("录像文件不存在"); }
+            if (!fi.Exists) { return CloudPlayback.NotFoundOf("录像文件不存在"); }
+
+            string cacheDir = PlaybackCacheDir;
+            Directory.CreateDirectory(cacheDir);
+            CleanupCache(cacheDir);
+
+            string key = fi.Name + "." + fi.LastWriteTimeUtc.Ticks + "." + fi.Length;
+            string dst = Path.Combine(cacheDir, key + ".mp4");
+            if (File.Exists(dst) && new FileInfo(dst).Length > 0) { return new CloudPlayback { Path = dst }; }
+
+            string ffmpeg = FindTool("ffmpeg");
+
+            SemaphoreSlim gate = PlayLocks.GetOrAdd(dst, _ => new SemaphoreSlim(1, 1));
+            await gate.WaitAsync(ct).ConfigureAwait(false);
+            string tmp = dst + ".part";
+            try
+            {
+                // 等锁期间可能已被另一次请求转好
+                if (File.Exists(dst) && new FileInfo(dst).Length > 0) { return new CloudPlayback { Path = dst }; }
+
+                try { if (File.Exists(tmp)) { File.Delete(tmp); } } catch { /* 旧残留删不掉就覆盖 */ }
+
+                var args = new List<string>
+                {
+                    "-y", "-hide_banner", "-loglevel", "error",
+                    "-i", src,
+                    "-map", "0:v:0",
+                    "-map", "0:a:0?"
+                };
+                // H.264 可以原样 copy，转封装几秒完成；其它编码（如 H.265）转 H.264 才能被浏览器解码
+                if (IsH264(FindTool("ffprobe"), src))
+                {
+                    args.AddRange(new[] { "-c:v", "copy" });
+                }
+                else
+                {
+                    args.AddRange(new[] { "-c:v", "libx264", "-preset", "veryfast", "-crf", "25" });
+                }
+                args.AddRange(new[]
+                {
+                    "-c:a", "aac", "-b:a", "96k",
+                    "-movflags", "+faststart",
+                    "-f", "mp4", tmp
+                });
+
+                string stderr;
+                using (var process = new Process())
+                {
+                    process.StartInfo = new ProcessStartInfo(ffmpeg)
+                    {
+                        UseShellExecute = false,
+                        RedirectStandardError = true,
+                        RedirectStandardOutput = true,
+                        CreateNoWindow = true
+                    };
+                    foreach (string a in args) { process.StartInfo.ArgumentList.Add(a); }
+
+                    try { process.Start(); }
+                    catch (Win32Exception) { return CloudPlayback.FailOf("服务端未安装 ffmpeg，无法在线播放，请先下载"); }
+
+                    Task<string> errTask = process.StandardError.ReadToEndAsync();
+                    _ = process.StandardOutput.ReadToEndAsync();   // 丢弃 stdout，避免管道写满把进程卡住
+
+                    using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct))
+                    {
+                        timeout.CancelAfter(TimeSpan.FromMinutes(5));
+                        try { await process.WaitForExitAsync(timeout.Token).ConfigureAwait(false); }
+                        catch (OperationCanceledException)
+                        {
+                            try { process.Kill(true); } catch { /* 已退出 */ }
+                            DeleteQuietly(tmp);
+                            return CloudPlayback.FailOf("转封装超时或已取消：录像过大 / 仍在写入，可稍后重试或直接下载");
+                        }
+                    }
+                    stderr = await errTask.ConfigureAwait(false);
+                    if (process.ExitCode != 0)
+                    {
+                        DeleteQuietly(tmp);
+                        return CloudPlayback.FailOf("转封装失败：" + LastLine(stderr));
+                    }
+                }
+
+                try { File.Move(tmp, dst, true); }
+                catch (Exception ex)
+                {
+                    DeleteQuietly(tmp);
+                    return CloudPlayback.FailOf("转封装结果不可用：" + ex.Message);
+                }
+                if (!File.Exists(dst) || new FileInfo(dst).Length <= 0)
+                {
+                    DeleteQuietly(dst);
+                    return CloudPlayback.FailOf("转封装结果为空：" + LastLine(stderr));
+                }
+                return new CloudPlayback { Path = dst };
+            }
+            finally
+            {
+                gate.Release();
+            }
+        }
+
+        /// <summary>取 ffmpeg / ffprobe 的可执行路径；容器内装在 /usr/bin，找不到时交给 PATH 解析</summary>
+        private static string FindTool(string name)
+        {
+            string linux = "/usr/bin/" + name;
+            if (File.Exists(linux)) { return linux; }
+            return name;
+        }
+
+        /// <summary>用 ffprobe 看首个视频流编码；探不出来时按 H.264 处理（直接 copy）</summary>
+        private static bool IsH264(string ffprobe, string src)
+        {
+            try
+            {
+                using (var process = new Process())
+                {
+                    process.StartInfo = new ProcessStartInfo(ffprobe)
+                    {
+                        UseShellExecute = false,
+                        RedirectStandardOutput = true,
+                        RedirectStandardError = true,
+                        CreateNoWindow = true
+                    };
+                    foreach (string a in new[]
+                    {
+                        "-v", "error", "-select_streams", "v:0",
+                        "-show_entries", "stream=codec_name",
+                        "-of", "default=nw=1:nk=1", src
+                    })
+                    {
+                        process.StartInfo.ArgumentList.Add(a);
+                    }
+
+                    process.Start();
+                    string output = process.StandardOutput.ReadToEnd();
+                    process.WaitForExit(5000);
+                    return string.Equals(output.Trim(), "h264", StringComparison.OrdinalIgnoreCase);
+                }
+            }
+            catch
+            {
+                return true;
+            }
+        }
+
+        private static void DeleteQuietly(string path)
+        {
+            try { if (File.Exists(path)) { File.Delete(path); } } catch { /* 忽略 */ }
+        }
+
+        private static string LastLine(string text)
+        {
+            if (string.IsNullOrEmpty(text)) { return "ffmpeg 未输出信息"; }
+            string line = text.Trim()
+                .Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
+                .LastOrDefault();
+            if (string.IsNullOrEmpty(line)) { return "ffmpeg 未输出信息"; }
+            return line.Length > 200 ? line.Substring(0, 200) : line;
+        }
+
+        /// <summary>清理过期播放缓存，避免转出来的 MP4 越积越多（失败不影响播放）</summary>
+        private static void CleanupCache(string cacheDir)
+        {
+            try
+            {
+                DateTime limit = DateTime.Now - PlayCacheRetention;
+                foreach (string path in Directory.EnumerateFiles(cacheDir))
+                {
+                    try
+                    {
+                        if (string.Equals(Path.GetExtension(path), ".part", StringComparison.OrdinalIgnoreCase))
+                        {
+                            if (File.GetLastWriteTime(path) < DateTime.Now - TimeSpan.FromHours(1)) { File.Delete(path); }
+                        }
+                        else if (File.GetLastWriteTime(path) < limit)
+                        {
+                            File.Delete(path);
+                        }
+                    }
+                    catch { /* 单个文件删不掉不影响其它 */ }
+                }
+            }
+            catch { /* 目录不存在 / 无权限 */ }
+        }
+    }
+
+    /// <summary>一次播放准备的结果</summary>
+    internal sealed class CloudPlayback
+    {
+        public string Path { get; set; }
+        public string Error { get; set; }
+        public bool NotFound { get; set; }
+
+        public static CloudPlayback FailOf(string message) { return new CloudPlayback { Error = message }; }
+
+        public static CloudPlayback NotFoundOf(string message)
+        {
+            return new CloudPlayback { Error = message, NotFound = true };
         }
     }
 }
