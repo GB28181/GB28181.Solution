@@ -69,6 +69,7 @@ namespace GB28181.Server.WebAdmin.Security
             new PermissionItem { Group = "监控中心", Path = "/pages/device-map.html", Name = "设备位置" },
             new PermissionItem { Group = "监控中心", Path = "/pages/live-wall.html", Name = "多屏直播" },
             new PermissionItem { Group = "监控中心", Path = "/pages/video-square.html", Name = "视频广场" },
+            new PermissionItem { Group = "监控中心", Path = "/pages/cloud-record.html", Name = "云录像记录" },
             new PermissionItem { Group = "监控中心", Path = "/pages/work-order.html", Name = "客服工单" },
             new PermissionItem { Group = "监控中心", Path = "/pages/device-log.html", Name = "设备日志" },
             new PermissionItem { Group = "停车场管理", Path = "/pages/plate-record.html", Name = "车牌识别记录" },

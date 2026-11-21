@@ -139,14 +139,80 @@
         .pager .btn + .btn { margin-left: 0; }
         .empty-row { padding: 34px 16px; text-align: center; color: var(--text-secondary); font-size: 13px; }
         .empty-row .dir { display: block; margin-top: 6px; font-family: Consolas, Monaco, monospace; font-size: 11.5px; color: #94a3b8; }
+
+        /* ---------- 左侧设备栏 ---------- */
+        .rec-layout { display: flex; align-items: flex-start; gap: 10px; }
+        .dev-pane {
+            width: 240px;
+            flex: none;
+            position: sticky;
+            top: 0;
+            max-height: calc(100vh - 26px);
+            display: flex;
+            flex-direction: column;
+            margin-bottom: 0;
+        }
+        .dev-pane .card-head { padding: 10px 12px; }
+        .dev-search { padding: 8px 10px 0; }
+        .dev-search input { width: 100%; height: 30px; }
+        .dev-list { flex: 1; min-height: 120px; overflow: auto; padding: 8px; }
+        .dev-item {
+            display: flex;
+            align-items: center;
+            gap: 7px;
+            padding: 7px 8px;
+            border-radius: 8px;
+            cursor: pointer;
+            font-size: 13px;
+            color: var(--text);
+        }
+        .dev-item:hover { background: #f1f5f9; }
+        .dev-item.active { background: #eff6ff; color: #1d4ed8; }
+        .dev-item .dot { width: 7px; height: 7px; border-radius: 50%; background: #cbd5e1; flex: none; }
+        .dev-item .dot.on { background: #22c55e; }
+        .dev-item .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .dev-item .sub { flex: none; font-size: 11px; color: #94a3b8; }
+        .dev-item.active .sub { color: #60a5fa; }
+        .rec-main { flex: 1; min-width: 0; }
+        .cell-time { font-size: 11.5px; color: #64748b; }
+        .cell-time .live-dot { margin-left: 2px; }
+
+        /* 右侧内容区偏窄时收掉次要列，保证「操作」列始终可见 */
+        .rec-table td.cell-entity .cell-name,
+        .rec-table td.cell-entity .cell-id {
+            display: block;
+            max-width: 150px;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+        @media (max-width: 1120px) {
+            .rec-table .col-file, .rec-table .col-node { display: none; }
+            .rec-table td.cell-entity .cell-name,
+            .rec-table td.cell-entity .cell-id { max-width: 112px; }
+        }
     </style>
 </head>
 <body>
 
+<div class="rec-layout">
+    <aside class="card dev-pane">
+        <div class="card-head">
+            <div class="card-title">设备 <span class="sub" id="devCount">—</span></div>
+        </div>
+        <div class="dev-search">
+            <input type="text" id="devSearch" placeholder="搜索设备名称 / 编码" />
+        </div>
+        <div class="dev-list" id="devList">
+            <div class="empty-row">加载中…</div>
+        </div>
+    </aside>
+
+    <div class="rec-main">
 <div class="toolbar">
-    <button class="btn btn-plain" id="btnBack">← 返回设备详情</button>
+    <button class="btn btn-plain" id="btnBack" style="display:none;">← 返回设备详情</button>
     <div class="form-item">
-        <label>设备编码</label>
+        <label>当前设备</label>
         <input type="text" id="deviceId" class="w-220" readonly />
     </div>
     <div class="form-item">
@@ -159,7 +225,7 @@
 </div>
 
 <!-- ====================== 录像计划 ====================== -->
-<div class="card">
+<div class="card" id="planCard">
     <div class="card-head">
         <div class="card-title">录像计划 <span class="sub" id="planSub">按通道配置，30 分钟粒度</span></div>
         <button class="btn btn-primary" id="btnNewPlan">新建计划</button>
@@ -237,16 +303,16 @@
     <div class="rec-sum" id="recSum"></div>
 
     <div class="table-wrap" style="margin-top:8px;">
-        <table class="data">
+        <table class="data rec-table">
             <thead>
             <tr>
                 <th class="nowrap">录像时间</th>
                 <th class="nowrap">时长</th>
-                <th>设备</th>
-                <th>通道</th>
-                <th>文件</th>
+                <th class="cell-entity">设备</th>
+                <th class="cell-entity">通道</th>
+                <th class="col-file">文件</th>
                 <th class="nowrap">大小</th>
-                <th class="nowrap">节点</th>
+                <th class="nowrap col-node">节点</th>
                 <th class="nowrap">操作</th>
             </tr>
             </thead>
@@ -262,6 +328,8 @@
         <button class="btn btn-plain" id="btnNext">下一页</button>
     </div>
 </div>
+    </div><!-- rec-main -->
+</div><!-- rec-layout -->
 
 <!-- 录像回放 -->
 <div class="modal-mask" id="playModal">
@@ -296,6 +364,8 @@
             deviceId: '',
             channelId: '',
             channels: [],
+            devices: [],
+            devFilter: '',
             plan: null,
             slots: blankSlots(),
             drag: null,      // null / 'on' / 'off'
@@ -317,25 +387,32 @@
             GB.Api.adminGet('/channels?includeVirtual=true').done(function (rep) {
                 state.channels = rep.channels || [];
 
-                // URL 上的 deviceid 既可能是通道编码，也可能是设备编码
-                var hit = null;
-                for (var i = 0; i < state.channels.length; i++) {
-                    if (state.channels[i].channelId === state.param) { hit = state.channels[i]; break; }
-                }
-                if (hit) {
-                    state.deviceId = hit.deviceId || '';
-                    state.channelId = hit.channelId;
+                if (!state.param) {
+                    // 从左侧菜单进入：不选设备，默认查看全部设备的录像
+                    state.deviceId = '';
+                    state.channelId = '';
                 } else {
-                    state.deviceId = state.param;
-                    var first = null;
-                    for (var j = 0; j < state.channels.length; j++) {
-                        if (state.channels[j].deviceId === state.deviceId) { first = state.channels[j]; break; }
+                    // URL 上的 deviceid 既可能是通道编码，也可能是设备编码
+                    var hit = null;
+                    for (var i = 0; i < state.channels.length; i++) {
+                        if (state.channels[i].channelId === state.param) { hit = state.channels[i]; break; }
                     }
-                    state.channelId = first ? first.channelId : '';
+                    if (hit) {
+                        state.deviceId = hit.deviceId || '';
+                        state.channelId = hit.channelId;
+                    } else {
+                        state.deviceId = state.param;
+                        var first = null;
+                        for (var j = 0; j < state.channels.length; j++) {
+                            if (state.channels[j].deviceId === state.deviceId) { first = state.channels[j]; break; }
+                        }
+                        state.channelId = first ? first.channelId : '';
+                    }
                 }
 
-                $('#deviceId').val(state.deviceId);
+                renderDevices();
                 renderChannelOptions();
+                applyMode();
                 onChannelChanged();
             }).fail(function (xhr) {
                 GB.toast(GB.Api.errText(xhr, '读取通道目录失败'));
@@ -343,11 +420,20 @@
         }
 
         function renderChannelOptions() {
+            if (!state.deviceId) {
+                $('#channelSel').html('<option value="">全部通道</option>').prop('disabled', true);
+                state.channelId = '';
+                return;
+            }
+            $('#channelSel').prop('disabled', false);
+
             var list = state.channels.filter(function (c) { return c.deviceId === state.deviceId; });
-            if (!list.length) { list = state.channels; }
 
             var html = '';
-            if (!list.length) { html = '<option value="">暂无通道</option>'; }
+            if (!list.length) {
+                html = '<option value="">暂无通道</option>';
+                state.channelId = '';
+            }
             list.forEach(function (c) {
                 html += '<option value="' + GB.esc(c.channelId) + '"' +
                     (c.channelId === state.channelId ? ' selected' : '') + '>' +
@@ -367,8 +453,84 @@
         function onChannelChanged() {
             var ch = currentChannel();
             $('#planSub').text(ch ? (ch.name || ch.channelId) : '按通道配置，30 分钟粒度');
-            loadPlan();
+            if (state.channelId) {
+                loadPlan();
+            } else {
+                state.plan = null;
+                renderPlanSummary();
+            }
             loadRecords(1);
+        }
+
+        /* ---------------- 左侧设备选择 ---------------- */
+        function loadDevices() {
+            GB.Api.adminGet('/devices').done(function (rep) {
+                state.devices = rep.devices || [];
+                renderDevices();
+                applyMode();
+            }).fail(function (xhr) {
+                $('#devList').html('<div class="empty-row">读取设备失败</div>');
+                GB.toast(GB.Api.errText(xhr, '读取设备列表失败'));
+            });
+        }
+
+        function deviceName(id) {
+            for (var i = 0; i < state.devices.length; i++) {
+                if (state.devices[i].deviceId === id) {
+                    return state.devices[i].alias || state.devices[i].deviceId;
+                }
+            }
+            return id;
+        }
+
+        function devItem(id, name, sub, online) {
+            return '<div class="dev-item' + (state.deviceId === id ? ' active' : '') +
+                '" data-id="' + GB.esc(id) + '" title="' +
+                GB.esc(id ? (name + ' · ' + id) : '显示全部设备的录像记录') + '">' +
+                '<span class="dot' + (id && online ? ' on' : '') + '"></span>' +
+                '<span class="name">' + GB.esc(name) + '</span>' +
+                (sub ? '<span class="sub">' + GB.esc(sub) + '</span>' : '') +
+                '</div>';
+        }
+
+        function renderDevices() {
+            var kw = state.devFilter.toLowerCase();
+            var online = 0;
+            var items = '';
+            state.devices.forEach(function (d) {
+                if (d.online) { online++; }
+                var name = d.alias || d.deviceId || '';
+                var id = d.deviceId || '';
+                if (kw && name.toLowerCase().indexOf(kw) < 0 && id.toLowerCase().indexOf(kw) < 0) { return; }
+                items += devItem(id, name || id, (d.channelCount || 0) + ' 路', !!d.online);
+            });
+
+            $('#devCount').text('在线 ' + online + ' / ' + state.devices.length);
+            $('#devList').html(
+                devItem('', '全部设备', state.devices.length + ' 台', false) +
+                (items || '<div class="empty-row">没有匹配的设备</div>'));
+        }
+
+        function applyMode() {
+            var hasDevice = !!state.deviceId;
+            $('#planCard').toggle(hasDevice);
+            $('#allChannels').closest('label').toggle(hasDevice);
+            $('#btnBack').toggle(!!state.param);
+            if (!hasDevice) { $('#allChannels').prop('checked', false); }
+            $('#deviceId').val(hasDevice ? deviceName(state.deviceId) : '全部设备');
+        }
+
+        function selectDevice(deviceId) {
+            if (deviceId === state.deviceId) { return; }
+            state.deviceId = deviceId;
+            state.channelId = '';
+            state.plan = null;
+            state.page = 1;
+            $('#allChannels').prop('checked', false);
+            renderDevices();
+            renderChannelOptions();
+            applyMode();
+            onChannelChanged();
         }
 
         /* ---------------- 录像计划 ---------------- */
@@ -555,7 +717,8 @@
                 state.totalPages = Math.max(1, Math.ceil(state.total / PAGE_SIZE));
 
                 $('#nodeHint').text('录像节点：' + (rep.node || '—'));
-                $('#recSub').text((rep.node || '') + ' · 共 ' + state.total + ' 条');
+                $('#recSub').text((state.deviceId ? deviceName(state.deviceId) : '全部设备') +
+                    ' · 共 ' + state.total + ' 条');
                 $('#recSum').html('合计 <b>' + state.total + '</b> 条，<b>' +
                     formatSize(rep.totalBytes || 0) + '</b>，时长 <b>' +
                     formatDuration(rep.totalDuration || 0) + '</b>' +
@@ -581,14 +744,15 @@
             var html = '';
             records.forEach(function (r) {
                 html += '<tr>' +
-                    '<td class="nowrap">' + GB.esc(r.startTime) +
-                    (r.recording ? ' <span class="live-dot"></span><span style="font-size:11.5px;color:#ef4444;">录制中</span>' : '') + '</td>' +
+                    '<td class="nowrap"><div>' + GB.esc((r.startTime || '').split(' ')[0] || '—') + '</div>' +
+                    '<div class="cell-time">' + GB.esc((r.startTime || '').split(' ')[1] || '') +
+                    (r.recording ? ' <span class="live-dot"></span>录制中' : '') + '</div></td>' +
                     '<td class="nowrap">' + formatDuration(r.duration) + '</td>' +
-                    '<td>' + entityCell(r.deviceName, r.deviceId) + '</td>' +
-                    '<td>' + entityCell(r.channelName, r.channelId) + '</td>' +
-                    '<td class="mono nowrap">' + GB.esc(r.fileName) + '</td>' +
+                    '<td class="cell-entity">' + entityCell(r.deviceName, r.deviceId) + '</td>' +
+                    '<td class="cell-entity">' + entityCell(r.channelName, r.channelId) + '</td>' +
+                    '<td class="mono nowrap col-file">' + GB.esc(r.fileName) + '</td>' +
                     '<td class="nowrap">' + formatSize(r.size) + '</td>' +
-                    '<td class="nowrap"><span class="node-tag">' + GB.esc(r.node || '—') + '</span></td>' +
+                    '<td class="nowrap col-node"><span class="node-tag">' + GB.esc(r.node || '—') + '</span></td>' +
                     '<td class="actions nowrap">' +
                     '<a href="javascript:;" class="rec-play" data-file="' + GB.esc(r.fileName) +
                     '" data-title="' + GB.esc((r.startTime || '') + ' · ' + (r.channelName || r.channelId || '')) +
@@ -649,6 +813,14 @@
         }
 
         /* ---------------- 事件 ---------------- */
+        $('#devList').on('click', '.dev-item', function () {
+            selectDevice($(this).attr('data-id') || '');
+        });
+        $('#devSearch').on('input', function () {
+            state.devFilter = $.trim($(this).val());
+            renderDevices();
+        });
+
         $('#recBody').on('click', '.rec-play', function () {
             openPlay($(this).attr('data-file'), $(this).attr('data-title'));
         });
@@ -718,13 +890,14 @@
         $('#btnPrev').on('click', function () { if (state.page > 1) { loadRecords(state.page - 1); } });
         $('#btnNext').on('click', function () { if (state.page < state.totalPages) { loadRecords(state.page + 1); } });
 
-        $('#btnRefresh').on('click', function () { loadPlan(); loadRecords(state.page); });
+        $('#btnRefresh').on('click', function () { loadDevices(); loadPlan(); loadRecords(state.page); });
         $('#btnBack').on('click', function () {
             GB.nav('/pages/channel-detail.html?deviceid=' + encodeURIComponent(state.deviceId || state.param));
         });
 
         /* ---------------- 启动 ---------------- */
         renderGrid();
+        loadDevices();
         loadChannels();
     });
 </script>
