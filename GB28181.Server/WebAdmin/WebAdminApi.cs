@@ -437,7 +437,7 @@ namespace GB28181.Server.WebAdmin
             // 一个通道一条计划；slots 为 7×48 的 0/1 串（周一至周日 × 30 分钟）
             endpoints.MapGet("/admin/api/record-plans", (HttpContext context, string channelId) =>
             {
-                IResult denied = RequirePagePermission(context, "/pages/device.html");
+                IResult denied = RequirePagePermission(context, "/pages/device.html", "/pages/cloud-record.html");
                 if (denied != null) { return denied; }
                 if (!string.IsNullOrWhiteSpace(channelId))
                 {
@@ -450,7 +450,7 @@ namespace GB28181.Server.WebAdmin
 
             endpoints.MapPost("/admin/api/record-plans", (HttpContext context, RecordPlanRequest req) =>
             {
-                IResult denied = RequirePagePermission(context, "/pages/device.html");
+                IResult denied = RequirePagePermission(context, "/pages/device.html", "/pages/cloud-record.html");
                 if (denied != null) { return denied; }
                 if (req == null || string.IsNullOrWhiteSpace(req.ChannelId))
                 {
@@ -481,7 +481,7 @@ namespace GB28181.Server.WebAdmin
 
             endpoints.MapDelete("/admin/api/record-plans/{channelId}", (HttpContext context, string channelId) =>
             {
-                IResult denied = RequirePagePermission(context, "/pages/device.html");
+                IResult denied = RequirePagePermission(context, "/pages/device.html", "/pages/cloud-record.html");
                 if (denied != null) { return denied; }
                 int removed = RecordPlanRepository.Delete(channelId);
                 return Results.Json(new
@@ -497,7 +497,7 @@ namespace GB28181.Server.WebAdmin
             endpoints.MapGet("/admin/api/recordings", (HttpContext context, string channelId, string deviceId,
                 string keyword, string date, int? page, int? pageSize) =>
             {
-                IResult denied = RequirePagePermission(context, "/pages/device.html");
+                IResult denied = RequirePagePermission(context, "/pages/device.html", "/pages/cloud-record.html");
                 if (denied != null) { return denied; }
 
                 int pageNo = page.GetValueOrDefault(1);
@@ -536,7 +536,7 @@ namespace GB28181.Server.WebAdmin
 
             endpoints.MapGet("/admin/api/recordings/{fileName}/download", (HttpContext context, string fileName) =>
             {
-                IResult denied = RequirePagePermission(context, "/pages/device.html");
+                IResult denied = RequirePagePermission(context, "/pages/device.html", "/pages/cloud-record.html");
                 if (denied != null) { return denied; }
                 string path = CloudRecordService.ResolveFile(fileName);
                 if (path == null)
@@ -551,7 +551,7 @@ namespace GB28181.Server.WebAdmin
             endpoints.MapGet("/admin/api/recordings/{fileName}/play",
                 async (HttpContext context, string fileName, CancellationToken ct) =>
             {
-                IResult denied = RequirePagePermission(context, "/pages/device.html");
+                IResult denied = RequirePagePermission(context, "/pages/device.html", "/pages/cloud-record.html");
                 if (denied != null) { return denied; }
 
                 CloudPlayback playback = await CloudRecordService.PreparePlaybackAsync(fileName, ct);

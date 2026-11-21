@@ -176,6 +176,8 @@
         .rec-main { flex: 1; min-width: 0; }
         .cell-time { font-size: 11.5px; color: #64748b; }
         .cell-time .live-dot { margin-left: 2px; }
+        /* 操作列「播放」「下载」之间留间距，避免两个链接挤在一起 */
+        .rec-table td.actions a + a { margin-left: 14px; }
 
         /* 右侧内容区偏窄时收掉次要列，保证「操作」列始终可见 */
         .rec-table td.cell-entity .cell-name,
