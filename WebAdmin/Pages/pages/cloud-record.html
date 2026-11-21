@@ -173,6 +173,22 @@
         .dev-item .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         .dev-item .sub { flex: none; font-size: 11px; color: #94a3b8; }
         .dev-item.active .sub { color: #60a5fa; }
+        /* 设备目录树：设备节点可点开展开通道 */
+        .dev-parent { padding-left: 3px; }
+        .dev-parent .caret {
+            flex: none;
+            width: 12px;
+            text-align: center;
+            font-size: 10px;
+            color: #94a3b8;
+            transition: transform .15s;
+        }
+        .dev-parent.expanded .caret { transform: rotate(90deg); color: #64748b; }
+        .dev-children { padding-left: 14px; }
+        .dev-children .dev-item { padding-top: 5px; padding-bottom: 5px; font-size: 12.5px; }
+        .dev-allch .name { color: #64748b; }
+        .dev-allch.active .name { color: #1d4ed8; }
+        .dev-ch-empty { padding: 4px 8px; font-size: 11.5px; color: #94a3b8; }
         .rec-main { flex: 1; min-width: 0; }
         .cell-time { font-size: 11.5px; color: #64748b; }
         .cell-time .live-dot { margin-left: 2px; }
@@ -368,6 +384,7 @@
             channels: [],
             devices: [],
             devFilter: '',
+            expanded: {},    // 目录树：已展开的设备 deviceId -> true
             plan: null,
             slots: blankSlots(),
             drag: null,      // null / 'on' / 'off'
@@ -412,6 +429,10 @@
                     }
                 }
 
+                // URL 定位到设备/通道时，自动展开该设备目录
+                if (state.deviceId) { state.expanded[state.deviceId] = true; }
+                $('#allChannels').prop('checked', !!state.deviceId && !state.channelId);
+
                 renderDevices();
                 renderChannelOptions();
                 applyMode();
@@ -435,6 +456,8 @@
             if (!list.length) {
                 html = '<option value="">暂无通道</option>';
                 state.channelId = '';
+            } else if (!state.channelId) {
+                html = '<option value="">本设备全部通道</option>';
             }
             list.forEach(function (c) {
                 html += '<option value="' + GB.esc(c.channelId) + '"' +
@@ -442,7 +465,6 @@
                     GB.esc(c.name || c.channelId) + '（' + GB.esc(c.channelId) + '）</option>';
             });
             $('#channelSel').html(html);
-            if (!state.channelId && list.length) { state.channelId = list[0].channelId; }
         }
 
         function currentChannel() {
@@ -486,7 +508,7 @@
         }
 
         function devItem(id, name, sub, online) {
-            return '<div class="dev-item' + (state.deviceId === id ? ' active' : '') +
+            return '<div class="dev-item' + (id ? '' : ' all') + (state.deviceId === id ? ' active' : '') +
                 '" data-id="' + GB.esc(id) + '" title="' +
                 GB.esc(id ? (name + ' · ' + id) : '显示全部设备的录像记录') + '">' +
                 '<span class="dot' + (id && online ? ' on' : '') + '"></span>' +
@@ -495,16 +517,60 @@
                 '</div>';
         }
 
+        function deviceChannels(deviceId) {
+            return state.channels.filter(function (c) { return c.deviceId === deviceId; });
+        }
+
+        /* 设备目录树：设备 →（全部通道 / 各通道） */
         function renderDevices() {
             var kw = state.devFilter.toLowerCase();
             var online = 0;
             var items = '';
             state.devices.forEach(function (d) {
                 if (d.online) { online++; }
-                var name = d.alias || d.deviceId || '';
                 var id = d.deviceId || '';
-                if (kw && name.toLowerCase().indexOf(kw) < 0 && id.toLowerCase().indexOf(kw) < 0) { return; }
-                items += devItem(id, name || id, (d.channelCount || 0) + ' 路', !!d.online);
+                var name = d.alias || id;
+                var chans = deviceChannels(id);
+                var nameHit = !kw || name.toLowerCase().indexOf(kw) >= 0 || id.toLowerCase().indexOf(kw) >= 0;
+
+                var shown = chans;
+                if (kw && !nameHit) {
+                    shown = chans.filter(function (c) {
+                        return (c.name || '').toLowerCase().indexOf(kw) >= 0
+                            || (c.channelId || '').toLowerCase().indexOf(kw) >= 0;
+                    });
+                    if (!shown.length) { return; }
+                }
+
+                var open = !!state.expanded[id];
+                if (kw && shown.length) { open = true; }
+
+                var children = '';
+                if (open) {
+                    children += '<div class="dev-item dev-allch' +
+                        (state.deviceId === id && !state.channelId ? ' active' : '') +
+                        '" data-id="' + GB.esc(id) + '" data-all="1" title="本设备全部通道的录像">' +
+                        '<span class="name">全部通道（' + shown.length + ' 路）</span></div>';
+                    shown.forEach(function (c) {
+                        children += '<div class="dev-item dev-channel' +
+                            (state.deviceId === id && state.channelId === c.channelId ? ' active' : '') +
+                            '" data-id="' + GB.esc(id) + '" data-channel="' + GB.esc(c.channelId) + '" title="' +
+                            GB.esc(c.channelId) + '"><span class="name">' +
+                            GB.esc(c.name || c.channelId) + '</span></div>';
+                    });
+                    if (!shown.length) { children += '<div class="dev-ch-empty">暂无通道</div>'; }
+                }
+
+                items += '<div class="dev-node">' +
+                    '<div class="dev-item dev-parent' + (open ? ' expanded' : '') +
+                    (state.deviceId === id ? ' active' : '') + '" data-id="' + GB.esc(id) +
+                    '" title="' + GB.esc(id) + '">' +
+                    '<span class="caret">▸</span>' +
+                    '<span class="dot' + (d.online ? ' on' : '') + '"></span>' +
+                    '<span class="name">' + GB.esc(name || id) + '</span>' +
+                    '<span class="sub">' + chans.length + ' 路</span></div>' +
+                    (open ? '<div class="dev-children">' + children + '</div>' : '') +
+                    '</div>';
             });
 
             $('#devCount').text('在线 ' + online + ' / ' + state.devices.length);
@@ -522,10 +588,58 @@
             $('#deviceId').val(hasDevice ? deviceName(state.deviceId) : '全部设备');
         }
 
+        /* 点设备：选中该设备并展开通道目录；再点一次只收起 / 展开 */
         function selectDevice(deviceId) {
-            if (deviceId === state.deviceId) { return; }
+            if (!deviceId) {
+                if (!state.deviceId) { return; }
+                state.deviceId = '';
+                state.channelId = '';
+                state.plan = null;
+                state.page = 1;
+                state.expanded = {};
+                $('#allChannels').prop('checked', false);
+                renderDevices();
+                renderChannelOptions();
+                applyMode();
+                onChannelChanged();
+                return;
+            }
+
+            if (deviceId === state.deviceId) {
+                state.expanded[deviceId] = !state.expanded[deviceId];
+                renderDevices();
+                return;
+            }
+
             state.deviceId = deviceId;
             state.channelId = '';
+            state.expanded[deviceId] = true;
+            state.plan = null;
+            state.page = 1;
+            $('#allChannels').prop('checked', true);
+            renderDevices();
+            renderChannelOptions();
+            applyMode();
+            onChannelChanged();
+        }
+
+        function selectAllChannels(deviceId) {
+            state.deviceId = deviceId;
+            state.channelId = '';
+            state.expanded[deviceId] = true;
+            state.plan = null;
+            state.page = 1;
+            $('#allChannels').prop('checked', true);
+            renderDevices();
+            renderChannelOptions();
+            applyMode();
+            onChannelChanged();
+        }
+
+        function selectChannel(deviceId, channelId) {
+            state.deviceId = deviceId;
+            state.channelId = channelId;
+            state.expanded[deviceId] = true;
             state.plan = null;
             state.page = 1;
             $('#allChannels').prop('checked', false);
@@ -815,8 +929,14 @@
         }
 
         /* ---------------- 事件 ---------------- */
-        $('#devList').on('click', '.dev-item', function () {
+        $('#devList').on('click', '.dev-parent', function () {
             selectDevice($(this).attr('data-id') || '');
+        }).on('click', '.dev-item.all', function () {
+            selectDevice('');
+        }).on('click', '.dev-allch', function () {
+            selectAllChannels($(this).attr('data-id') || '');
+        }).on('click', '.dev-channel', function () {
+            selectChannel($(this).attr('data-id') || '', $(this).attr('data-channel') || '');
         });
         $('#devSearch').on('input', function () {
             state.devFilter = $.trim($(this).val());
@@ -842,6 +962,8 @@
 
         $('#channelSel').on('change', function () {
             state.channelId = $(this).val();
+            if (state.channelId) { $('#allChannels').prop('checked', false); }
+            renderDevices();
             onChannelChanged();
         });
 
@@ -885,10 +1007,29 @@
         $('#btnReset').on('click', function () {
             $('#recDate').val('');
             $('#recKeyword').val('');
-            $('#allChannels').prop('checked', false);
             loadRecords(1);
         });
-        $('#allChannels').on('change', function () { loadRecords(1); });
+        $('#allChannels').on('change', function () {
+            if (this.checked) {
+                state.channelId = '';
+                state.plan = null;
+                renderChannelOptions();
+                renderPlanSummary();
+                renderDevices();
+                loadRecords(1);
+                return;
+            }
+            var list = deviceChannels(state.deviceId);
+            if (!list.length) {
+                $(this).prop('checked', true);
+                GB.toast('该设备暂无通道');
+                return;
+            }
+            state.channelId = list[0].channelId;
+            renderChannelOptions();
+            renderDevices();
+            onChannelChanged();
+        });
         $('#btnPrev').on('click', function () { if (state.page > 1) { loadRecords(state.page - 1); } });
         $('#btnNext').on('click', function () { if (state.page < state.totalPages) { loadRecords(state.page + 1); } });
 
