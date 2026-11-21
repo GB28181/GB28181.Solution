@@ -33,7 +33,86 @@ $(function () {
     }
 
     /* ---------------- 工作台骨架 ---------------- */
-    $('#sceneRoot').html(
+    var isFace = sceneKey === 'face';
+    /* 车牌页同样使用 tab 版式（参考人脸页）：识别调试 / 配置 / 停车场管理各页面 */
+    var hasTabs = isFace || sceneKey === 'plate';
+
+    /* tab 定义：debug 为识别工作台；config 为识别参数；其余为嵌入的独立页面 */
+    var TAB_DEFS = {
+        face: [
+            { key: 'debug', label: '识别调试' },
+            { key: 'config', label: '配置' },
+            { key: 'library', label: '人脸库' },
+            { key: 'record', label: '识别记录' }
+        ],
+        plate: [
+            { key: 'debug', label: '识别调试' },
+            { key: 'config', label: '配置' },
+            { key: 'record', label: '识别记录' },
+            { key: 'monthly', label: '月保车辆' },
+            { key: 'temp', label: '临保车辆' },
+            { key: 'access', label: '进出记录' }
+        ]
+    };
+    var tabs = TAB_DEFS[sceneKey] || [];
+    var tabNames = tabs.map(function (t) { return t.key; });
+    var framePages = {
+        face: {
+            library: ['face-library.html', '人脸库'],
+            record: ['face-record.html', '人脸识别记录']
+        },
+        plate: {
+            record: ['plate-record.html', '车牌识别记录'],
+            monthly: ['parking-monthly.html', '月保车辆'],
+            temp: ['parking-temp.html', '临保车辆'],
+            access: ['parking-access.html', '进出记录']
+        }
+    }[sceneKey] || {};
+
+    /* 识别参数面板：无 tab 的场景嵌在右列；有 tab 的场景放进「配置」tab */
+    var paramsHtml =
+        '<div class="scene-side">' +
+            '<div class="scene-side-title">识别参数</div>' +
+            '<div class="form-item">' +
+                '<label>识别引擎</label>' +
+                '<select id="sceneEngine">' +
+                    '<option value="auto">本地优先（OpenCV/OCR，未命中回退大模型）</option>' +
+                    '<option value="opencv">仅本地（不调用大模型，零费用）</option>' +
+                    '<option value="llm">仅大模型</option>' +
+                '</select>' +
+            '</div>' +
+            '<div class="form-item" style="margin-top:10px;">' +
+                '<label>识别模型</label>' +
+                '<select id="sceneModelSel"><option value="">加载中…</option></select>' +
+            '</div>' +
+            '<div class="form-item" style="margin-top:10px;">' +
+                '<label>送模宽度</label>' +
+                '<select id="sceneWidth">' +
+                    '<option value="0">场景默认</option>' +
+                    '<option value="1280">1280</option>' +
+                    '<option value="1600">1600</option>' +
+                    '<option value="1920">1920</option>' +
+                '</select>' +
+            '</div>' +
+            '<div class="form-item" style="margin-top:10px;">' +
+                '<label>定时识别</label>' +
+                '<select id="sceneInterval">' +
+                    '<option value="0">关闭</option><option value="5">5秒</option>' +
+                    '<option value="10">10秒</option><option value="30">30秒</option>' +
+                '</select>' +
+            '</div>' +
+        '</div>';
+
+    var tabsHtml = tabs.length ? (
+        '<div class="page-tabs" id="sceneTabs">' +
+            tabs.map(function (t, i) {
+                return '<button class="page-tab' + (i === 0 ? ' active' : '') + '" data-tab="' + t.key + '">' +
+                    t.label + '</button>';
+            }).join('') +
+        '</div>') : '';
+
+    var debugPane =
+        '<div class="tab-pane" data-pane="debug">' +
         '<div class="card">' +
             '<div class="card-head">' +
                 '<div class="card-title">' + meta.name + ' <span class="sub">' + meta.tip + '</span></div>' +
@@ -41,56 +120,46 @@ $(function () {
             '</div>' +
             '<div class="card-body">' +
                 '<div class="scene-work">' +
-                    '<div>' +
-                        '<div class="scene-view" id="sceneView">' +
+                    '<div class="scene-left">' +
+                        '<div class="scene-side">' +
+                            '<div class="scene-side-title">实时画面</div>' +
+                            '<div class="ai-player">' +
+                                '<video id="pvVideo" controls playsinline muted style="display:none;"></video>' +
+                                '<div class="ai-player-empty" id="pvEmpty">' +
+                                    '<span class="ic">📺</span><span>正在准备摄像头画面…</span>' +
+                                '</div>' +
+                            '</div>' +
+                            '<div class="controls" style="margin-top:10px;">' +
+                                '<button class="btn btn-primary" id="btnPvStart">播放</button>' +
+                                '<button class="btn btn-plain" id="btnPvStop" disabled>停止</button>' +
+                                '<div class="grow"></div>' +
+                                '<span class="pill off" id="pvPill">未播放</span>' +
+                            '</div>' +
+                            '<div class="scene-meta" id="pvMeta"></div>' +
+                        '</div>' +
+                    '</div>' +
+                    '<div class="scene-right">' +
+                    '<div class="scene-side">' +
+                        '<div class="scene-side-title">待识别画面</div>' +
+                        '<div class="scene-view compact" id="sceneView">' +
                             '<div class="scene-frame" id="sceneFrame">' +
                                 '<img id="sceneImg" alt="识别画面" style="display:none;" />' +
                                 '<div class="scene-overlay" id="sceneOverlay"></div>' +
                             '</div>' +
-                            '<div class="scene-view-empty" id="sceneImgEmpty">点「开始识别」抓取当前画面，或「上传图片」离线测试</div>' +
+                            '<div class="scene-view-empty" id="sceneImgEmpty">点「截图」截取左侧画面，或「上传图片」离线测试</div>' +
                         '</div>' +
                         '<div class="controls scene-actions">' +
                             '<button class="btn btn-primary" id="btnSceneRun">开始识别</button>' +
+                            '<button class="btn btn-plain" id="btnSceneSnap">截图</button>' +
                             '<button class="btn btn-plain" id="btnSceneUpload">上传图片</button>' +
                             '<input type="file" id="sceneFile" accept="image/*" style="display:none;" />' +
-                            '<button class="btn btn-plain" id="btnSceneClear">清除图片</button>' +
+                            '<button class="btn btn-plain" id="btnSceneClear">清除</button>' +
+                            '<div class="grow"></div>' +
                             '<button class="btn btn-plain" id="btnSceneRaw">原始输出</button>' +
-                            (sceneKey === 'face' ? '<button class="btn btn-plain" id="btnFaceLib">人脸库</button>' : '') +
                         '</div>' +
                         '<div class="scene-meta" id="sceneMeta"></div>' +
                     '</div>' +
-                    '<div class="scene-right">' +
-                    '<div class="scene-side">' +
-                        '<div class="scene-side-title">识别参数</div>' +
-                        '<div class="form-item">' +
-                            '<label>识别引擎</label>' +
-                            '<select id="sceneEngine">' +
-                                '<option value="auto">本地优先（OpenCV/OCR，未命中回退大模型）</option>' +
-                                '<option value="opencv">仅本地（不调用大模型，零费用）</option>' +
-                                '<option value="llm">仅大模型</option>' +
-                            '</select>' +
-                        '</div>' +
-                        '<div class="form-item" style="margin-top:10px;">' +
-                            '<label>识别模型</label>' +
-                            '<select id="sceneModelSel"><option value="">加载中…</option></select>' +
-                        '</div>' +
-                        '<div class="form-item" style="margin-top:10px;">' +
-                            '<label>送模宽度</label>' +
-                            '<select id="sceneWidth">' +
-                                '<option value="0">场景默认</option>' +
-                                '<option value="1280">1280</option>' +
-                                '<option value="1600">1600</option>' +
-                                '<option value="1920">1920</option>' +
-                            '</select>' +
-                        '</div>' +
-                        '<div class="form-item" style="margin-top:10px;">' +
-                            '<label>定时识别</label>' +
-                            '<select id="sceneInterval">' +
-                                '<option value="0">关闭</option><option value="5">5秒</option>' +
-                                '<option value="10">10秒</option><option value="30">30秒</option>' +
-                            '</select>' +
-                        '</div>' +
-                    '</div>' +
+                    (hasTabs ? '' : paramsHtml) +
                     '<div class="scene-result-wrap">' +
                         '<div class="scene-result-title">识别结果</div>' +
                         '<div class="scene-result" id="sceneResult"><div class="empty">尚无识别结果</div></div>' +
@@ -99,14 +168,11 @@ $(function () {
                     '</div>' +
                 '</div>' +
             '</div>' +
-        '</div>');
-
-    /* ---------------- 人脸场景：识别记录 + 人脸库入口 ---------------- */
-    if (sceneKey === 'face') {
-        $('#sceneRoot').append(
+        '</div>' +
+        (isFace ? (
             '<div class="card" style="margin-top:12px;">' +
                 '<div class="card-head">' +
-                    '<div class="card-title">识别记录 <span class="sub">最近 8 条</span></div>' +
+                    '<div class="card-title">最近识别记录 <span class="sub">最近 8 条，完整记录见「识别记录」tab</span></div>' +
                     '<span class="pill" id="faceRecPill">0 条</span>' +
                 '</div>' +
                 '<div class="card-body" style="max-height:30vh; overflow:auto;">' +
@@ -115,9 +181,31 @@ $(function () {
                         '<tbody id="faceRecBody"><tr><td colspan="4" class="empty">暂无识别记录</td></tr></tbody>' +
                     '</table>' +
                 '</div>' +
-            '</div>');
-        $('#btnFaceLib').on('click', function () { GB.nav('/pages/face-library.html'); });
-    }
+            '</div>') : '') +
+        '</div>';
+
+    var extraPanes = tabs.map(function (t) {
+        if (t.key === 'debug') { return ''; }
+        if (t.key === 'config') {
+            return '<div class="tab-pane" data-pane="config" style="display:none;">' +
+                '<div class="card">' +
+                    '<div class="card-head">' +
+                        '<div class="card-title">识别配置 <span class="sub">作用于「识别调试」中的识别请求</span></div>' +
+                    '</div>' +
+                    '<div class="card-body">' +
+                        '<div class="config-pane">' + paramsHtml + '</div>' +
+                    '</div>' +
+                '</div>' +
+            '</div>';
+        }
+        var fp = framePages[t.key];
+        if (!fp) { return ''; }
+        return '<div class="tab-pane" data-pane="' + t.key + '" style="display:none;">' +
+            '<iframe class="tab-frame" data-src="' + fp[0] + '" title="' + fp[1] + '"></iframe>' +
+        '</div>';
+    }).join('');
+
+    $('#sceneRoot').html(tabsHtml + debugPane + extraPanes);
 
     /* ---------------- 预览框自适应 ----------------
      * 预览框高度固定，宽度按图片实际比例收缩，保证图片不被横向压扁、
@@ -172,9 +260,66 @@ $(function () {
         if (sceneKey !== 'face') { $sel.val(enabled[0].id); }
     }
 
+    /* ---------------- 实时画面：进入页面自动播放 ---------------- */
+    var preview = GB.LivePreview({
+        video: '#pvVideo',
+        empty: '#pvEmpty',
+        pill: '#pvPill',
+        meta: '#pvMeta',
+        startBtn: '#btnPvStart',
+        stopBtn: '#btnPvStop',
+        channel: function () { return channelId; },
+        // 有 tab 的场景由 tab 逻辑负责启停（离开「识别调试」暂停，回来再播放）；其它场景进页即播
+        autoStart: hasTabs ? false : !!channelId
+    });
+
+    /* ---------------- 顶部 tab（人脸 / 车牌） ---------------- */
+    /* 人脸：识别调试 / 配置 / 人脸库 / 识别记录；车牌：识别调试 / 配置 / 识别记录 / 月保 / 临保 / 进出 */
+    /* 切换时同步到地址栏，便于直达与复制链接 */
+    function tabPageUrl(tab) {
+        var arr = ['deviceid=' + encodeURIComponent(deviceId)];
+        if (channelId && channelId !== deviceId) { arr.push('channel=' + encodeURIComponent(channelId)); }
+        arr.push('tab=' + tab);
+        return '/pages/vision-' + sceneKey + '.html?' + arr.join('&');
+    }
+
+    function syncTabUrl(tab) {
+        try {
+            var url = tabPageUrl(tab);
+            if (window.parent && window.parent !== window && window.parent.history &&
+                window.parent.history.replaceState) {
+                // 主壳内：直接改父页 hash，不触发壳页重新加载 iframe
+                window.parent.history.replaceState(null, '', '#' + url);
+            } else if (window.history && window.history.replaceState) {
+                window.history.replaceState(null, '', 'vision-' + sceneKey + '.html?' + url.split('?')[1]);
+            }
+        } catch (e) { /* 跨域时忽略 */ }
+    }
+
+    function activateTab(tab) {
+        if (tabNames.indexOf(tab) < 0) { tab = 'debug'; }
+        $('#sceneTabs .page-tab').removeClass('active').filter('[data-tab="' + tab + '"]').addClass('active');
+        $('#sceneRoot .tab-pane').hide().filter('[data-pane="' + tab + '"]').show();
+        // 嵌入页首次打开时才加载，避免进页面就多拉几份数据
+        var $f = $('#sceneRoot .tab-pane[data-pane="' + tab + '"] iframe');
+        if ($f.length && !$f.attr('src')) { $f.attr('src', $f.attr('data-src')); }
+        // 只有「识别调试」需要实时画面，切到其它 tab 暂停拉流，回来再播
+        if (tab === 'debug') {
+            if (!preview.currentStream()) { preview.start(); }
+        } else {
+            preview.stop();
+        }
+        syncTabUrl(tab);
+    }
+
+    if (hasTabs) {
+        $('#sceneTabs').on('click', '.page-tab', function () {
+            activateTab($(this).attr('data-tab'));
+        });
+        activateTab(GB.qs('tab') || 'debug');
+    }
+
     /* ---------------- 识别 ---------------- */
-    /* 该场景此前识别过则直接显示上次画面 */
-    if (channelId) { loadLastSnapshot(); }
     /* 人脸场景：进页面先加载本通道的历史识别记录 */
     if (sceneKey === 'face' && channelId) { loadFaceRecords(); }
 
@@ -185,21 +330,41 @@ $(function () {
     /* 有上传图片时，识别直接送这张图，不再抓设备画面（便于离线验证效果） */
     var uploadImage = '';      // dataURL
     var uploadName = '';
+    var uploadFrom = '';       // 图片来源文案：截图 / 本地图片
 
-    function showUploadImage(dataUrl) {
+    function showUploadImage(dataUrl, from) {
         uploadImage = dataUrl || '';
+        uploadFrom = from || '';
         $('#sceneOverlay').empty();
         if (!uploadImage) {
             $('#sceneImg').hide().attr('src', '');
             $('#sceneImgEmpty').show();
             $('#sceneMeta').empty();
+            fitSceneFrame();
             return;
         }
         $('#sceneImg').attr('src', uploadImage).show();
         $('#sceneImgEmpty').hide();
-        $('#sceneMeta').html('已选择本地图片' + (uploadName ? '：' + GB.esc(uploadName) : '') +
-            '，点「开始识别」按这张图识别');
+        var src = uploadFrom || '已选择本地图片';
+        if (uploadFrom === '截图') {
+            $('#sceneMeta').html('已截取当前画面，点「开始识别」按这张图识别');
+        } else {
+            $('#sceneMeta').html(src + (uploadName ? '：' + GB.esc(uploadName) : '') +
+                '，点「开始识别」按这张图识别');
+        }
     }
+
+    /* 截图：只截取左侧播放器画面放到「待识别画面」，不触发识别 */
+    $('#btnSceneSnap').on('click', function () {
+        if (!channelId) { GB.toast('缺少通道编码，无法截图'); return; }
+        var $btn = $(this).prop('disabled', true);
+        preview.snapshot(function (dataUrl) {
+            $btn.prop('disabled', false);
+            if (!dataUrl) { GB.toast('截图失败，请确认左侧画面已播放'); return; }
+            uploadName = '';
+            showUploadImage(dataUrl, '截图');
+        });
+    });
 
     $('#btnSceneUpload').on('click', function () { $('#sceneFile').val('').trigger('click'); });
     $('#sceneFile').on('change', function () {
@@ -210,7 +375,7 @@ $(function () {
         var reader = new FileReader();
         reader.onload = function () {
             uploadName = f.name || '';
-            showUploadImage(reader.result);
+            showUploadImage(reader.result, '已选择本地图片');
         };
         reader.onerror = function () { GB.toast('图片读取失败'); };
         reader.readAsDataURL(f);
@@ -219,17 +384,7 @@ $(function () {
         uploadName = '';
         $('#sceneFile').val('');
         showUploadImage('');
-        if (channelId) { loadLastSnapshot(); }
     });
-
-    function loadLastSnapshot() {
-        var img = new Image();
-        img.onload = function () {
-            $('#sceneImg').attr('src', img.src).show();
-            $('#sceneImgEmpty').hide();
-        };
-        img.src = GB.Api.visionSceneSnapshotUrl(channelId, sceneKey, 'preview');
-    }
 
     function sceneRunOnce() {
         var usingUpload = !!uploadImage;
@@ -257,10 +412,12 @@ $(function () {
                 return;
             }
             renderSceneResult(d);
-            // 走设备抓帧时显示服务端送模图（与叠加框一致）；纯图片测试则保留用户上传的图片
-            if (!usingUpload || channelId) {
+            // 走设备抓帧时显示服务端送模图（与叠加框一致）；截图/上传图片则保留用户提供的图片
+            if (!usingUpload) {
                 $('#sceneImg').attr('src', GB.Api.visionSceneSnapshotUrl(channelId, sceneKey, 'preview')).show();
                 $('#sceneImgEmpty').hide();
+            } else {
+                fitSceneFrame();
             }
         }).fail(function (xhr) {
             GB.fail(xhr, '识别失败');

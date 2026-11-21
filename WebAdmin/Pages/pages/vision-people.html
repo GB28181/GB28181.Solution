@@ -27,9 +27,29 @@
 </div>
 
 <div class="vision-split">
+    <div class="vision-left">
     <div class="card">
         <div class="card-head">
-            <div class="card-title">实时画面 <span class="sub" id="liveSub">开始识别后显示检测画面</span></div>
+            <div class="card-title">实时画面 <span class="sub">进入页面自动播放</span></div>
+            <span class="pill off" id="pvPill">未播放</span>
+        </div>
+        <div class="card-body">
+            <div class="ai-player">
+                <video id="pvVideo" controls playsinline muted style="display:none;"></video>
+                <div class="ai-player-empty" id="pvEmpty">
+                    <span class="ic">📺</span><span>正在准备摄像头画面…</span>
+                </div>
+            </div>
+            <div class="controls" style="margin-top:10px;">
+                <button class="btn btn-primary" id="btnPvStart">播放</button>
+                <button class="btn btn-plain" id="btnPvStop" disabled>停止</button>
+            </div>
+            <div class="scene-meta" id="pvMeta"></div>
+        </div>
+    </div>
+    <div class="card">
+        <div class="card-head">
+            <div class="card-title">检测画面 <span class="sub" id="liveSub">开始识别后显示检测画面</span></div>
             <span class="pill" id="livePill">未开始</span>
         </div>
         <div class="card-body">
@@ -48,6 +68,7 @@
                 <div class="placeholder" id="cvPlaceholder">尚未开始识别<br/>勾选「虚拟线 / 划定区域」后可在画面上点击绘制</div>
             </div>
         </div>
+    </div>
     </div>
     <div class="vision-right">
     <div class="card">
@@ -113,6 +134,8 @@
 <script src="../config/appsettings.js"></script>
 <script src="../assets/js/api.js"></script>
 <script src="../assets/js/page.js"></script>
+<script src="../assets/js/flv.min.js"></script>
+<script src="../assets/js/live-preview.js"></script>
 <script>
 $(function () {
     var deviceId = GB.qs('deviceid') || '';
@@ -132,6 +155,14 @@ $(function () {
         var arr = ['deviceid=' + encodeURIComponent(deviceId)];
         if (channelId && channelId !== deviceId) { arr.push('channel=' + encodeURIComponent(channelId)); }
         GB.nav('/pages/videovision.html?' + arr.join('&'));
+    });
+
+    /* 实时画面：进入页面自动播放，与识别任务互不影响 */
+    GB.LivePreview({
+        video: '#pvVideo', empty: '#pvEmpty', pill: '#pvPill', meta: '#pvMeta',
+        startBtn: '#btnPvStart', stopBtn: '#btnPvStop',
+        channel: function () { return channelId; },
+        autoStart: !!channelId
     });
 
     /* 页面打开时同步已有识别任务：任务若已在运行（从其它页面或接口启动、或页面被刷新），

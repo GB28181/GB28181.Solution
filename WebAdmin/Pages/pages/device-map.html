@@ -97,7 +97,7 @@
         <div id="map"></div>
         <div id="mapEmpty">
             <div class="big">暂无已配置位置的设备</div>
-            <div>请在「设备管理 → 编辑设备」中填写省市区、安装位置和经纬度，设备就会显示在这里。</div>
+            <div>「省市区 + 安装位置」或「经纬度」填任意一项即可显示在这里，两种都填时以经纬度为准。</div>
         </div>
     </div>
 
@@ -126,16 +126,22 @@
             var overlays = [];
             var infoWindow = null;
 
-            /* ---------- 摄像头标识：在线蓝色 / 离线灰色 ---------- */
+            /* ---------- 摄像头标识：在线蓝色 / 离线灰色（摄像机外形：机身 + 镜头 + 支架） ---------- */
             function cameraIcon(color, ring) {
                 var svg =
                     '<svg xmlns="http://www.w3.org/2000/svg" width="36" height="46" viewBox="0 0 36 46">' +
                     '<path d="M18 1.5C9.4 1.5 2.5 8.4 2.5 17c0 11.2 15.5 27.5 15.5 27.5S33.5 28.2 33.5 17C33.5 8.4 26.6 1.5 18 1.5z" ' +
                     'fill="' + color + '" stroke="#ffffff" stroke-width="2.5"/>' +
-                    '<rect x="8.5" y="12.5" width="19" height="12.5" rx="2.4" fill="#ffffff"/>' +
-                    '<circle cx="18" cy="18.7" r="4" fill="' + ring + '"/>' +
-                    '<circle cx="18" cy="18.7" r="1.8" fill="#ffffff"/>' +
-                    '<path d="M12 12.5l1.6-2.6h8.8l1.6 2.6z" fill="#ffffff"/>' +
+                    /* 机身 */
+                    '<rect x="7.5" y="11.5" width="14.5" height="8.2" rx="2.2" fill="#ffffff"/>' +
+                    /* 前伸的镜头（三角） */
+                    '<path d="M22 15.2l5.2-3v7.8l-5.2-3z" fill="#ffffff"/>' +
+                    /* 镜头圈 */
+                    '<circle cx="14.6" cy="15.6" r="2.6" fill="' + ring + '"/>' +
+                    '<circle cx="14.6" cy="15.6" r="1.1" fill="#ffffff"/>' +
+                    /* 支架 + 底座 */
+                    '<rect x="13.2" y="19.5" width="3" height="4.2" rx="1" fill="#ffffff"/>' +
+                    '<rect x="9" y="22.6" width="11.4" height="2.2" rx="1" fill="#ffffff"/>' +
                     '</svg>';
                 return new B.Icon('data:image/svg+xml;charset=UTF-8,' + encodeURIComponent(svg),
                     new B.Size(36, 46), { anchor: new B.Size(18, 44) });
@@ -163,18 +169,150 @@
                 return channelsByDevice[d.deviceId] || [];
             }
 
-            /* 定位优先用设备资料里的坐标；没有则取该设备任一通道上报的坐标（国标目录 Longitude/Latitude） */
+            function compact(s) {
+                return String(s || '').replace(/\s+/g, '');
+            }
+
+            /* 省/市中心点：未填经纬度时先按地址近似落点（WGS84），地理编码成功后自动换成精确位置 */
+            var REGION_POINTS = {
+                北京: [116.41, 39.90], 天津: [117.20, 39.13], 上海: [121.47, 31.23], 重庆: [106.55, 29.56],
+                河北: [114.50, 38.05], 山西: [112.55, 37.87], 内蒙古: [111.75, 40.84], 辽宁: [123.43, 41.80],
+                吉林: [125.32, 43.90], 黑龙江: [126.64, 45.76], 江苏: [118.78, 32.06], 浙江: [120.15, 30.27],
+                安徽: [117.28, 31.86], 福建: [119.30, 26.08], 江西: [115.89, 28.68], 山东: [117.00, 36.65],
+                河南: [113.65, 34.76], 湖北: [114.31, 30.59], 湖南: [112.98, 28.19], 广东: [113.26, 23.13],
+                广西: [108.32, 22.82], 海南: [110.35, 20.02], 四川: [104.07, 30.66], 贵州: [106.71, 26.58],
+                云南: [102.71, 25.05], 西藏: [91.11, 29.97], 陕西: [108.95, 34.27], 甘肃: [103.82, 36.06],
+                青海: [101.78, 36.62], 宁夏: [106.23, 38.49], 新疆: [87.62, 43.82]
+            };
+            var CITY_POINTS = {
+                佛山: [113.12, 23.02], 深圳: [114.06, 22.55], 广州: [113.26, 23.13], 东莞: [113.75, 23.05],
+                珠海: [113.58, 22.27], 中山: [113.38, 22.52], 惠州: [114.41, 23.11], 汕头: [116.68, 23.35],
+                南京: [118.78, 32.06], 苏州: [120.62, 31.32], 无锡: [120.31, 31.57], 常州: [119.95, 31.79],
+                杭州: [120.16, 30.29], 宁波: [121.55, 29.88], 温州: [120.70, 28.00], 绍兴: [120.58, 30.03],
+                青岛: [120.38, 36.07], 济南: [117.00, 36.65], 烟台: [121.45, 37.46], 威海: [122.12, 37.51],
+                成都: [104.07, 30.67], 绵阳: [104.68, 31.47], 武汉: [114.31, 30.59], 宜昌: [111.29, 30.69],
+                长沙: [112.98, 28.19], 株洲: [113.15, 27.83], 郑州: [113.63, 34.75], 洛阳: [112.45, 34.62],
+                西安: [108.95, 34.27], 宝鸡: [107.14, 34.37], 沈阳: [123.43, 41.80], 大连: [121.62, 38.92],
+                哈尔滨: [126.64, 45.76], 长春: [125.32, 43.90], 昆明: [102.71, 25.05], 南宁: [108.32, 22.82],
+                福州: [119.30, 26.08], 厦门: [118.09, 24.48], 南昌: [115.89, 28.68], 合肥: [117.28, 31.86],
+                石家庄: [114.50, 38.05], 太原: [112.55, 37.87], 呼和浩特: [111.75, 40.84], 贵阳: [106.71, 26.58],
+                兰州: [103.82, 36.06], 西宁: [101.78, 36.62], 银川: [106.23, 38.49], 乌鲁木齐: [87.62, 43.82],
+                拉萨: [91.11, 29.97], 海口: [110.35, 20.02], 三亚: [109.51, 18.25]
+            };
+
+            /* 按 市 → 省 → 区 依次匹配中心点，并按设备编号做小偏移，避免同城设备完全重叠 */
+            function regionPoint(d) {
+                var keys = [compact(d.city), compact(d.province), compact(d.district)];
+                for (var t = 0; t < keys.length; t++) {
+                    var k = keys[t];
+                    if (!k) { continue; }
+                    var base = null;
+                    for (var cn in CITY_POINTS) {
+                        if (k.indexOf(cn) >= 0) { base = CITY_POINTS[cn]; break; }
+                    }
+                    if (!base) {
+                        for (var pn in REGION_POINTS) {
+                            if (k.indexOf(pn) >= 0) { base = REGION_POINTS[pn]; break; }
+                        }
+                    }
+                    if (base) {
+                        var h = 0, s = String(d.deviceId || '');
+                        for (var i = 0; i < s.length; i++) { h = (h * 31 + s.charCodeAt(i)) % 1000; }
+                        var dx = ((h % 10) - 5) / 100 * 0.5;
+                        var dy = ((Math.floor(h / 10) % 10) - 5) / 100 * 0.5;
+                        return { state: 'point', lng: base[0] + dx, lat: base[1] + dy, src: 'approx' };
+                    }
+                }
+                return null;
+            }
+
+            /* 省市区 + 安装位置拼成可解析的地址候选：先精确到门牌，失败再退到区县、城市 */
+            function addressCandidates(d) {
+                var cands = [];
+                var pcd = compact((d.province || '') +
+                    (d.city && d.city !== d.province ? d.city : '') + (d.district || ''));
+                var full = pcd + compact(d.address || '');
+                if (full) { cands.push(full); }
+                if (pcd && pcd !== full) { cands.push(pcd); }
+                var coarse = compact(d.city && d.city !== d.province ? d.city : (d.province || ''));
+                if (coarse && cands.indexOf(coarse) < 0) { cands.push(coarse); }
+                if (!cands.length) {
+                    var list = deviceChannels(d);
+                    for (var i = 0; i < list.length; i++) {
+                        if (list[i].address) { return [compact(list[i].address)]; }
+                    }
+                }
+                return cands;
+            }
+
+            /* 地址 → 百度坐标（BD09）。失败也缓存，避免同一地址反复请求 */
+            var geoCache = {};
+            var geoPending = {};
+
+            function geocode(key, city) {
+                if (geoPending[key]) { return; }
+                if (!B || !B.Geocoder) { geoCache[key] = null; return; }
+                geoPending[key] = true;
+                var done = false;
+                var guard = setTimeout(function () {
+                    if (done) { return; }
+                    done = true;
+                    delete geoPending[key];
+                    if (!geoCache.hasOwnProperty(key)) { geoCache[key] = null; }
+                    render();
+                }, 8000);
+                try {
+                    var geocoder = new B.Geocoder();
+                    geocoder.getPoint(key, function (point) {
+                        if (done) { return; }
+                        done = true;
+                        clearTimeout(guard);
+                        delete geoPending[key];
+                        geoCache[key] = point ? { lng: point.lng, lat: point.lat } : null;
+                        render();
+                    }, city || '全国');
+                } catch (e) {
+                    done = true;
+                    clearTimeout(guard);
+                    delete geoPending[key];
+                    geoCache[key] = null;
+                }
+            }
+
+            /* 定位优先级：设备经纬度 → 通道上报经纬度 → 省市区/安装位置地址解析（二填一即可显示） */
+            /* 返回 {state:'point'|'pending'|'none', lng, lat, src} */
             function resolvePosition(d) {
                 if (hasCoord(d.longitude, d.latitude)) {
-                    return { lng: Number(d.longitude), lat: Number(d.latitude), fromChannel: false };
+                    return { state: 'point', lng: Number(d.longitude), lat: Number(d.latitude), src: 'device' };
                 }
                 var list = deviceChannels(d);
                 for (var i = 0; i < list.length; i++) {
                     if (hasCoord(list[i].longitude, list[i].latitude)) {
-                        return { lng: Number(list[i].longitude), lat: Number(list[i].latitude), fromChannel: true };
+                        return {
+                            state: 'point',
+                            lng: Number(list[i].longitude),
+                            lat: Number(list[i].latitude),
+                            src: 'channel'
+                        };
                     }
                 }
-                return null;
+                var cands = addressCandidates(d);
+                var approx = regionPoint(d);
+                for (var k = 0; k < cands.length; k++) {
+                    var key = cands[k];
+                    if (geoCache.hasOwnProperty(key)) {
+                        if (geoCache[key]) {
+                            return { state: 'point', lng: geoCache[key].lng, lat: geoCache[key].lat, src: 'geocode' };
+                        }
+                        continue; /* 这级地址没解析出来，试更粗略的一级 */
+                    }
+                    /* 同时发起地理编码：有省市中心点就先落近似点，精确结果回来后会移到准确位置 */
+                    if (!geoPending[key]) { geocode(key, d.city || d.province); }
+                    if (approx) { return approx; }
+                    return { state: 'pending' };
+                }
+                if (approx) { return approx; }
+                return { state: 'none' };
             }
 
             /* GB28181 / GPS 坐标为 WGS84，百度地图使用 BD09，渲染前转换（与 GpsMap 一致） */
@@ -235,7 +373,10 @@
             /* ---------- 信息窗：设备信息 + 通道列表 ---------- */
             function popupHtml(d, pos) {
                 var list = deviceChannels(d);
-                var src = pos && pos.fromChannel ? '<span class="dv-pop-src">通道上报</span>' : '';
+                var src = '';
+                if (pos && pos.src === 'channel') { src = '<span class="dv-pop-src">通道上报</span>'; }
+                else if (pos && pos.src === 'geocode') { src = '<span class="dv-pop-src">按地址定位</span>'; }
+                else if (pos && pos.src === 'approx') { src = '<span class="dv-pop-src">按省/市近似</span>'; }
                 var html = '<div class="dv-pop">' +
                     '<div class="dv-pop-head">' +
                     '<span class="dv-pop-name" title="' + esc(deviceName(d)) + '">' + esc(deviceName(d)) + '</span>' +
@@ -289,11 +430,14 @@
                 var keyword = currentKeyword();
                 var points = [];
                 var located = 0;
+                var pending = 0;
+                var unresolved = 0;
 
                 for (var i = 0; i < devices.length; i++) {
                     var d = devices[i];
                     var pos = resolvePosition(d);
-                    if (!pos) { continue; }
+                    if (pos.state === 'pending') { pending++; continue; }
+                    if (pos.state !== 'point') { unresolved++; continue; }
                     located++;
 
                     var hay = [deviceName(d), d.deviceId, d.province, d.city, d.district, d.address];
@@ -305,7 +449,10 @@
                     if (keyword && hay.indexOf(keyword) < 0) { continue; }
 
                     (function (device, position) {
-                        var bd = wgs84ToBd09(position.lng, position.lat);
+                        /* 地址解析得到的就是百度坐标（BD09），只有国标经纬度才需要 WGS84 → BD09 */
+                        var bd = position.src === 'geocode'
+                            ? { lng: position.lng, lat: position.lat }
+                            : wgs84ToBd09(position.lng, position.lat);
                         var point = new B.Point(bd.lng, bd.lat);
                         var marker = new B.Marker(point, { icon: device.online ? ICON_ONLINE : ICON_OFFLINE });
                         marker.setTitle(deviceName(device));
@@ -328,9 +475,11 @@
                 var total = devices.length;
                 var shown = points.length;
                 var text = '共 ' + total + ' 台设备，' + located + ' 台已定位';
+                if (pending) { text += '，' + pending + ' 台地址解析中'; }
+                if (unresolved) { text += '，' + unresolved + ' 台无位置'; }
                 if (keyword) { text += '，匹配 ' + shown + ' 台'; }
                 $('#mapStat').text(text);
-                $('#mapEmpty').toggleClass('show', total === 0 || located === 0);
+                $('#mapEmpty').toggleClass('show', total === 0 || (located === 0 && pending === 0));
 
                 if (shown === 1) {
                     map.centerAndZoom(points[0], 16);

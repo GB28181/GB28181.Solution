@@ -35,14 +35,35 @@
 </div>
 
 <div class="vision-split">
+    <div class="vision-left">
     <div class="card">
         <div class="card-head">
-            <div class="card-title">实时画面 <span class="sub" id="liveSub">先在画面上划定区域，再开始识别</span></div>
+            <div class="card-title">实时画面 <span class="sub">进入页面自动播放</span></div>
+            <span class="pill off" id="pvPill">未播放</span>
+        </div>
+        <div class="card-body">
+            <div class="ai-player">
+                <video id="pvVideo" controls playsinline muted style="display:none;"></video>
+                <div class="ai-player-empty" id="pvEmpty">
+                    <span class="ic">📺</span><span>正在准备摄像头画面…</span>
+                </div>
+            </div>
+            <div class="controls" style="margin-top:10px;">
+                <button class="btn btn-primary" id="btnPvStart">播放</button>
+                <button class="btn btn-plain" id="btnPvStop" disabled>停止</button>
+            </div>
+            <div class="scene-meta" id="pvMeta"></div>
+        </div>
+    </div>
+    <div class="card">
+        <div class="card-head">
+            <div class="card-title">检测画面 <span class="sub" id="liveSub">先在画面上划定区域，再开始识别</span></div>
             <span class="pill" id="livePill">未开始</span>
         </div>
         <div class="card-body">
             <div class="controls">
                 <button class="btn btn-plain" id="btnRegion">划定区域</button>
+                <button class="btn btn-primary" id="btnRegionOk" style="display:none;" disabled>确定选区</button>
                 <button class="btn btn-plain" id="btnClearZone">清除区域</button>
                 <span class="draw-tip" id="drawTip">区域内有人或物体进入时触发提醒</span>
                 <div class="grow"></div>
@@ -58,6 +79,7 @@
                 <span class="time" id="alertTime"></span>
             </div>
         </div>
+    </div>
     </div>
     <div class="vision-right">
     <div class="card">
@@ -128,6 +150,8 @@
 <script src="../config/appsettings.js"></script>
 <script src="../assets/js/api.js"></script>
 <script src="../assets/js/page.js"></script>
+<script src="../assets/js/flv.min.js"></script>
+<script src="../assets/js/live-preview.js"></script>
 <script>
 $(function () {
     var deviceId = GB.qs('deviceid') || '';
@@ -146,6 +170,14 @@ $(function () {
         var arr = ['deviceid=' + encodeURIComponent(deviceId)];
         if (channelId && channelId !== deviceId) { arr.push('channel=' + encodeURIComponent(channelId)); }
         GB.nav('/pages/videovision.html?' + arr.join('&'));
+    });
+
+    /* 实时画面：进入页面即自动播放，不需要先划定区域 */
+    GB.LivePreview({
+        video: '#pvVideo', empty: '#pvEmpty', pill: '#pvPill', meta: '#pvMeta',
+        startBtn: '#btnPvStart', stopBtn: '#btnPvStop',
+        channel: function () { return channelId; },
+        autoStart: !!channelId
     });
 
     function data(rep) { return rep && rep.respCode === '200' ? rep.data : null; }
@@ -168,28 +200,34 @@ $(function () {
         if (baseImg) { ctx.drawImage(baseImg, 0, 0, cv.width, cv.height); }
         else { ctx.fillStyle = '#111'; ctx.fillRect(0, 0, cv.width, cv.height); }
 
-        if (zone && zone.enableRegion && zone.region && zone.region.length >= 3) {
-            drawRegion(zone.region, 'rgba(220,38,38,0.18)', '#ef4444');
+        // 重划过程中不显示旧区域，避免和新顶点混淆
+        if (!drawMode && zone && zone.enableRegion && zone.region && zone.region.length >= 3) {
+            drawRegion(zone.region, 'rgba(220,38,38,0.18)', '#ef4444', true);
         }
+        // 绘制中只连线不合围，点「确定选区」后才闭合
         if (drawMode && regionPts.length) {
-            drawRegion(regionPts, 'rgba(220,38,38,0.18)', '#ef4444');
-            var last = regionPts[regionPts.length - 1];
-            ctx.fillStyle = '#f0f0f0';
-            ctx.beginPath();
-            ctx.arc(last.x * cv.width, last.y * cv.height, 5, 0, Math.PI * 2);
-            ctx.fill();
+            drawRegion(regionPts, null, '#ef4444', false);
+            for (var i = 0; i < regionPts.length; i++) {
+                var p = regionPts[i];
+                ctx.beginPath();
+                ctx.arc(p.x * cv.width, p.y * cv.height, i === regionPts.length - 1 ? 6 : 4, 0, Math.PI * 2);
+                ctx.fillStyle = i === regionPts.length - 1 ? '#f0f0f0' : '#ef4444';
+                ctx.fill();
+            }
         }
     }
 
-    function drawRegion(pts, fill, stroke) {
+    function drawRegion(pts, fill, stroke, closed) {
         ctx.beginPath();
         ctx.moveTo(pts[0].x * cv.width, pts[0].y * cv.height);
         for (var i = 1; i < pts.length; i++) {
             ctx.lineTo(pts[i].x * cv.width, pts[i].y * cv.height);
         }
-        ctx.closePath();
-        ctx.fillStyle = fill;
-        ctx.fill();
+        if (closed) {
+            ctx.closePath();
+            ctx.fillStyle = fill;
+            ctx.fill();
+        }
         ctx.strokeStyle = stroke;
         ctx.lineWidth = 2;
         ctx.stroke();
@@ -201,33 +239,36 @@ $(function () {
         var nx = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
         var ny = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
         regionPts.push({ x: nx, y: ny });
-        if (regionPts.length >= 3) {
-            var first = regionPts[0];
-            if (Math.abs(nx - first.x) < 0.05 && Math.abs(ny - first.y) < 0.05) {
-                regionPts.pop();
-            }
-            if (regionPts.length >= 3) {
-                zone = { enableRegion: true, region: regionPts.slice() };
-                regionPts = [];
-                drawMode = false;
-                $('#btnRegion').removeClass('btn-primary').addClass('btn-plain').text('重划区域');
-                GB.toast('区域已设置，区域内有人或物体进入会提醒');
-            }
-        }
+        $('#btnRegionOk').prop('disabled', regionPts.length < 3);
         redrawCanvas();
+    });
+
+    /** 点「确定选区」才合围，顶点数量不设上限 */
+    $('#btnRegionOk').on('click', function () {
+        if (!drawMode) { return; }
+        if (regionPts.length < 3) { GB.toast('至少需要 3 个点才能围成区域'); return; }
+        zone = { enableRegion: true, region: regionPts.slice() };
+        regionPts = [];
+        drawMode = false;
+        $('#btnRegionOk').hide();
+        $('#btnRegion').removeClass('btn-primary').addClass('btn-plain').text('重划区域');
+        redrawCanvas();
+        GB.toast('区域已设置，区域内有人或物体进入会提醒');
     });
 
     $('#btnRegion').on('click', function () {
         if (running) { GB.toast('请先「停止」识别，再重新划定区域'); return; }
         drawMode = true;
         regionPts = [];
-        GB.toast('在画面上依次点击围成区域，最后点击起点附近闭合');
+        $('#btnRegionOk').show().prop('disabled', true);
+        GB.toast('在画面上连续点击添加顶点（数量不限），点「确定选区」后合围');
         redrawCanvas();
     });
 
     $('#btnClearZone').on('click', function () {
         if (running) { GB.toast('请先「停止」识别，再清除区域'); return; }
         zone = null; regionPts = []; drawMode = false;
+        $('#btnRegionOk').hide();
         $('#btnRegion').removeClass('btn-primary').addClass('btn-plain').text('划定区域');
         redrawCanvas();
         GB.toast('已清除区域');

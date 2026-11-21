@@ -9,11 +9,42 @@
         /* ---------- AI 图片内容识别：预览区固定高度 + 左右分栏 ---------- */
         .ai-work {
             display: grid;
-            grid-template-columns: minmax(0, 1fr) 420px;
+            grid-template-columns: minmax(0, 1fr) 520px;
             gap: 14px;
             align-items: start;
         }
-        @media (max-width: 1080px) { .ai-work { grid-template-columns: 1fr; } }
+        @media (max-width: 1180px) { .ai-work { grid-template-columns: 1fr; } }
+
+        /* 左列：实时画面播放器（16:9） */
+        .ai-player {
+            position: relative;
+            aspect-ratio: 16 / 9;
+            background: #0b1220;
+            border-radius: 8px;
+            overflow: hidden;
+        }
+        .ai-player video {
+            display: block;
+            width: 100%;
+            height: 100%;
+            background: #0b1220;
+        }
+        .ai-player-empty {
+            position: absolute;
+            inset: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+            padding: 0 18px;
+            text-align: center;
+            font-size: 13px;
+            line-height: 1.9;
+            color: #64748b;
+            pointer-events: none;
+        }
+        .ai-player-empty .ic { font-size: 26px; color: #334155; }
 
         /* 预览框（图片/截图）：固定高度，图片等比缩放进框内，不再按原始尺寸把页面撑长 */
         .ai-preview {
@@ -21,7 +52,7 @@
             display: flex;
             align-items: center;
             justify-content: center;
-            height: min(60vh, 520px);
+            height: min(34vh, 320px);
             background: #0b1220;
             border-radius: 8px;
             overflow: hidden;
@@ -208,31 +239,47 @@
 <div class="card">
     <div class="card-head">
         <div class="card-title">AI 图片内容识别
-            <span class="sub">上传图片或截取当前通道画面，按提示词识别画面内容</span>
+            <span class="sub">左侧为通道实时画面；右侧上传或截取画面后，点「开始识别」才会识别</span>
         </div>
         <span class="pill off" id="aiPill">未识别</span>
     </div>
     <div class="card-body">
         <div class="ai-work">
-            <!-- 左：图片预览与操作 -->
+            <!-- 左：摄像头实时画面 -->
             <div class="ai-left">
-                <div class="ai-preview" id="aiView">
-                    <img id="aiImg" alt="待识别图片" style="display:none;" />
-                    <div class="ai-preview-empty" id="aiEmpty">
-                        <span class="ic">🖼</span>
-                        上传图片，或点「截图识别」抓取当前通道画面
+                <div class="ai-player">
+                    <video id="pvVideo" controls playsinline muted style="display:none;"></video>
+                    <div class="ai-player-empty" id="pvEmpty">
+                        <span class="ic">📺</span>
+                        <span>点「播放」查看当前通道画面</span>
                     </div>
                 </div>
                 <div class="ai-actions top">
-                    <button class="btn btn-plain" id="btnAiUpload">上传图片</button>
-                    <input type="file" id="aiFile" accept="image/*" style="display:none;" />
-                    <button class="btn btn-plain" id="btnAiSnap">截图识别</button>
-                    <button class="btn btn-plain" id="btnAiClear">清除</button>
+                    <button class="btn btn-primary" id="btnPvStart">播放</button>
+                    <button class="btn btn-plain" id="btnPvStop" disabled>停止</button>
+                    <span class="pill off" id="pvPill">未播放</span>
                 </div>
-                <div class="ai-meta" id="aiMeta"></div>
+                <div class="ai-meta" id="pvMeta"></div>
             </div>
-            <!-- 右：识别设置 + 识别结果 -->
+            <!-- 右：待识别图片 + 识别设置 + 识别结果 -->
             <div class="ai-right">
+                <div class="ai-panel">
+                    <div class="ai-panel-title">待识别图片</div>
+                    <div class="ai-preview" id="aiView">
+                        <img id="aiImg" alt="待识别图片" style="display:none;" />
+                        <div class="ai-preview-empty" id="aiEmpty">
+                            <span class="ic">🖼</span>
+                            上传图片，或点「截图」截取左侧画面
+                        </div>
+                    </div>
+                    <div class="ai-actions">
+                        <button class="btn btn-plain" id="btnAiUpload">上传图片</button>
+                        <input type="file" id="aiFile" accept="image/*" style="display:none;" />
+                        <button class="btn btn-plain" id="btnAiSnap">截图</button>
+                        <button class="btn btn-plain" id="btnAiClear">清除</button>
+                    </div>
+                    <div class="ai-meta" id="aiMeta"></div>
+                </div>
                 <div class="ai-panel">
                     <div class="ai-panel-title">识别设置</div>
                     <div class="ai-field">
@@ -261,6 +308,7 @@
 
 <script src="../assets/common/js/jquery-1.12.4.js"></script>
 <script src="../config/appsettings.js"></script>
+<script src="../assets/js/flv.min.js"></script>
 <script src="../assets/js/api.js"></script>
 <script src="../assets/js/page.js"></script>
 <script>
@@ -323,6 +371,14 @@ $(function () {
         if (!def || !$('#channelSel option[value="' + def + '"]').length) { def = deviceId; }
         if (def && $('#channelSel option[value="' + def + '"]').length) { $('#channelSel').val(def); }
         aiChannelText();
+
+        // 通道就绪后自动播放一次，进来就能在左侧看到摄像头画面
+        if (!pvAutoStarted) {
+            pvAutoStarted = true;
+            setTimeout(function () {
+                if (currentChannel()) { pvStart(); }
+            }, 500);
+        }
         return true;
     }
 
@@ -355,14 +411,434 @@ $(function () {
 
     /* ============================================================
      * AI 图片内容识别
-     * 上传本地图片，或截取当前通道画面，按提示词交给视觉大模型识别。
+     * 左侧播放当前通道实时画面；右侧上传图片或截取画面后先放在图片区，
+     * 只有点「开始识别」才把图片交给视觉大模型识别。
      * 复用「场景识别」接口（/scene-run）：scene 用已有的 ocr 场景位，
      * engine 固定 llm + 自定义 prompt，返回的 content 即模型原文。
-     * 上传图片时后端跳过抓帧；截图时后端自动抓当前通道画面并缓存原图。
      * ============================================================ */
     var AI_SCENE = 'ocr';
     var AI_DEFAULT_PROMPT = '识别出所有内容';
-    var aiImage = '';      // 已上传图片的 dataURL（空表示按当前通道截图识别）
+    var aiImage = '';      // 待识别图片 dataURL
+    var aiFrom = '';       // 图片来源：上传图片 / 截图
+
+    /* ============================================================
+     * 左侧实时画面：点播（StartLive）→ 查媒体流 → WebRTC 播放（失败回退 FLV）
+     * ============================================================ */
+    var ACTIVE_MS = null;
+    var pvToken = 0;
+    var pvAutoStarted = false;
+    var pvSession = null;
+    var pvKeepTimer = null;
+    var pvFlv = null;
+    var pvPc = null;
+    var pvStream = '';
+    var pvStartedAt = 0;
+    var pvStreamsBefore = {};
+
+    GB.Api.getActiveMediaServer().done(function (ms) { ACTIVE_MS = ms || null; });
+
+    /** 收流地址：优先用当前流媒体服务器清单配置，同机部署时跟随访问地址 */
+    function mediaEndpoint() {
+        var ms = ACTIVE_MS || {};
+        var type = String(GB.Api.field(ms, ['type'], '')).toLowerCase();
+        var ip = GB.Api.field(ms, ['mediaIp'], '') || (cfg.media && cfg.media.ipaddr) || '';
+        var port = parseInt(GB.Api.field(ms, ['rtpPort'], 0), 10)
+            || parseInt((cfg.media && cfg.media.port) || 0, 10) || 0;
+        if (type === 'zlm' || type === 'builtin') {
+            if (!(cfg.media && cfg.media.followConsoleHost === false)) { ip = GB.host(); }
+        }
+        return { ip: ip, port: port, type: type };
+    }
+
+    /** WebRTC 信令地址：按当前流媒体服务器类型拼（与通道详情页一致） */
+    function msParts() {
+        var ms = ACTIVE_MS || {};
+        var type = String(GB.Api.field(ms, ['type'], 'zlm')).toLowerCase();
+        var app = GB.Api.field(ms, ['app'], '') || (type === 'zlm' ? 'rtp' : 'live');
+        var follow = !(cfg.zlm && cfg.zlm.followConsoleHost === false);
+        var rawApi = String(GB.Api.field(ms, ['apiBase'], (cfg.zlm && cfg.zlm.base) || '')).replace(/\/+$/, '');
+        var apiBase = follow ? GB.followHostPort(rawApi, GB.wanPortsFor(GB.Api.field(ms, ['id'], '')).zlm) : rawApi;
+        return { type: type, app: app, apiBase: apiBase };
+    }
+
+    function rtcTarget(p, name) {
+        var base = p.apiBase;
+        if (!base) { return null; }
+        var app = encodeURIComponent(p.app || 'rtp');
+        var nameQ = encodeURIComponent(name);
+        if (p.type === 'srs') {
+            return { url: base + '/rtc/open/v1/whep/?app=' + app + '&stream=' + nameQ, retry: false };
+        }
+        if (p.type === 'm7s') {
+            return { url: base + '/webrtc/play?app=' + app + '&stream=' + nameQ, retry: false };
+        }
+        if (p.type === 'zlm' || p.type === 'builtin') {
+            return {
+                url: base + '/index/api/webrtc?app=' + app + '&stream=' + nameQ + '&type=play',
+                retry: true
+            };
+        }
+        return null;
+    }
+
+    function readRtcAnswer(res) {
+        return res.text().then(function (text) {
+            if (!text) { return {}; }
+            var s = text.replace(/^\s+/, '');
+            if (s.charAt(0) === '{') {
+                try { return JSON.parse(s); } catch (e) { }
+            }
+            if (!res.ok) { return { code: -500, msg: s.slice(0, 200) }; }
+            return { sdp: s };
+        });
+    }
+
+    function pvPill(text, on) {
+        $('#pvPill').removeClass('on off').addClass(on ? 'on' : 'off').text(text);
+    }
+
+    function pvShowVideo(show) {
+        $('#pvVideo').toggle(!!show);
+        $('#pvEmpty').toggle(!show);
+    }
+
+    /** 停止播放：作废未完成的回调、销毁播放器、停掉设备会话 */
+    function pvStop(cb) {
+        pvToken++;
+        if (pvKeepTimer) { clearInterval(pvKeepTimer); pvKeepTimer = null; }
+        if (pvFlv) {
+            try { pvFlv.destroy(); } catch (e) { }
+            pvFlv = null;
+        }
+        if (pvPc) {
+            try { pvPc.close(); } catch (e) { }
+            pvPc = null;
+        }
+        var v = $('#pvVideo')[0];
+        if (v) {
+            try {
+                v.pause();
+                v.srcObject = null;
+                v.removeAttribute('src');
+                v.load();
+            } catch (e) { }
+        }
+        pvShowVideo(false);
+        pvStream = '';
+        $('#btnPvStop').prop('disabled', true);
+        var s = pvSession;
+        pvSession = null;
+        if (s) {
+            GB.Api.stop({ gbid: s.gbid, sessionid: s.sessionid, sequence: s.sequence, businessType: 0 })
+                .always(function () { if (cb) { cb(); } });
+        } else if (cb) { cb(); }
+    }
+
+    function pvStart(msRetried) {
+        var gbid = currentChannel();
+        if (!gbid) { GB.toast('缺少通道编码，请从通道详情页进入'); return; }
+        // 媒体服务器信息是异步拉的：没拿到就等它回来再点播，否则会用默认端口点播后一直等不到流
+        if (!ACTIVE_MS && !msRetried) {
+            $('#btnPvStart').prop('disabled', true);
+            pvPill('请求中', false);
+            $('#pvMeta').text('正在获取流媒体服务器信息…');
+            GB.Api.getActiveMediaServer().done(function (ms) { ACTIVE_MS = ms || null; })
+                .always(function () { pvStart(true); });
+            return;
+        }
+        var ep = mediaEndpoint();
+        if (!ep.ip || !ep.port) {
+            pvPill('未配置', false);
+            $('#btnPvStart').prop('disabled', false);
+            $('#pvMeta').text('流媒体服务器未配置收流地址');
+            GB.toast('流媒体服务器未配置收流地址');
+            return;
+        }
+
+        $('#btnPvStart').prop('disabled', true);
+        pvPill('请求中', false);
+        $('#pvMeta').text('正在请求设备推流…');
+
+        pvStop(function () {
+            var token = ++pvToken;
+            pvStartedAt = Math.floor(Date.now() / 1000);
+            // 记下点播前的流名：固定 SSRC 重复点播时流名不变，只靠创建时间会认错
+            GB.Api.listStreams().done(function (reply) {
+                var list = GB.Api.field(reply, ['streams'], []) || [];
+                pvStreamsBefore = {};
+                list.forEach(function (s) {
+                    var n = GB.Api.field(s, ['stream'], '');
+                    if (n) { pvStreamsBefore[n] = true; }
+                });
+            }).always(function () {
+                if (token === pvToken) { pvInvite(gbid, ep, token); }
+            });
+        });
+    }
+
+    function pvInvite(gbid, ep, token) {
+        GB.Api.startLive(gbid, ep.ip, ep.port).done(function (reply) {
+            if (token !== pvToken) { return; }
+            var st = GB.Api.statusOf(reply);
+            var hdr = GB.Api.field(reply, ['hdr', 'Hdr'], {}) || {};
+            var sid = GB.Api.field(hdr, ['sessionid', 'Sessionid'], '');
+            var seq = GB.Api.field(hdr, ['sequence', 'Sequence'], '');
+            if (st.code !== 200) {
+                pvPill('点播失败', false);
+                $('#btnPvStart').prop('disabled', false);
+                $('#pvMeta').text('点播失败：' + (st.msg || ('code=' + st.code)));
+                return;
+            }
+            pvSession = { gbid: gbid, sessionid: sid, sequence: seq };
+            pvPill('已点播', true);
+            pvKeepTimer = setInterval(function () {
+                if (!pvSession) { return; }
+                GB.Api.keepAlive({
+                    gbid: pvSession.gbid, sessionid: pvSession.sessionid, sequence: pvSession.sequence
+                });
+            }, 30000);
+
+            // 优先用设备 200 OK 回传的 SSRC 直接算流名，没有时再查媒体服务器
+            var ssrc = Number(GB.Api.field(reply, ['ssrc'], 0));
+            if (ssrc > 0) {
+                var hex = (ssrc >>> 0).toString(16).toUpperCase();
+                while (hex.length < 8) { hex = '0' + hex; }
+                pvWaitStream(hex, 1, token);
+            } else {
+                pvFindStream(1, gbid, token);
+            }
+        }).fail(function (xhr) {
+            if (token !== pvToken) { return; }
+            pvPill('点播失败', false);
+            $('#btnPvStart').prop('disabled', false);
+            $('#pvMeta').text(GB.Api.errText(xhr, '点播请求失败'));
+        });
+    }
+
+    /** 已知流名：等媒体服务器收到推流后播放 */
+    function pvWaitStream(name, attempt, token) {
+        GB.Api.listStreams().done(function (reply) {
+            if (token !== pvToken) { return; }
+            var streams = GB.Api.field(reply, ['streams'], []) || [];
+            for (var i = 0; i < streams.length; i++) {
+                if (GB.Api.field(streams[i], ['stream'], '') === name) { pvPlay(name, token); return; }
+            }
+            if (attempt < 20) {
+                $('#pvMeta').text('等待媒体服务器收流…');
+                setTimeout(function () { pvWaitStream(name, attempt + 1, token); }, 1500);
+            } else {
+                pvPill('等待媒体流', false);
+                $('#btnPvStart').prop('disabled', false);
+                $('#pvMeta').text('媒体服务器未收到流 ' + name + '，可点「播放」重试');
+            }
+        }).fail(function () {
+            if (attempt < 20 && token === pvToken) {
+                setTimeout(function () { pvWaitStream(name, attempt + 1, token); }, 1500);
+            }
+        });
+    }
+
+    /** 未知流名：按「点播前不存在的流 / 创建时间接近」反查流名 */
+    function pvFindStream(attempt, gbid, token) {
+        GB.Api.listStreams().done(function (reply) {
+            if (token !== pvToken) { return; }
+            var streams = GB.Api.field(reply, ['streams'], []) || [];
+            var hit = '';
+            for (var i = 0; i < streams.length; i++) {
+                var n = GB.Api.field(streams[i], ['stream'], '');
+                if (n && !pvStreamsBefore[n]) { hit = n; break; }
+            }
+            if (!hit) {
+                for (var k = 0; k < streams.length; k++) {
+                    var ts = Number(GB.Api.field(streams[k], ['createStamp'], 0));
+                    if (ts >= pvStartedAt - 5) {
+                        hit = GB.Api.field(streams[k], ['stream'], '');
+                        if (hit) { break; }
+                    }
+                }
+            }
+            if (hit) { pvPlay(hit, token); return; }
+            if (attempt < 20) {
+                $('#pvMeta').text('等待设备推流…');
+                setTimeout(function () { pvFindStream(attempt + 1, gbid, token); }, 1500);
+            } else {
+                pvPill('等待媒体流', false);
+                $('#btnPvStart').prop('disabled', false);
+                $('#pvMeta').text('设备未在预期时间内推流，可点「播放」重试');
+            }
+        }).fail(function () {
+            if (attempt < 20 && token === pvToken) {
+                setTimeout(function () { pvFindStream(attempt + 1, gbid, token); }, 1500);
+            }
+        });
+    }
+
+    /** 播放：WebRTC 优先（延迟最低），不支持或失败时回退 FLV */
+    function pvPlay(stream, token) {
+        pvStream = stream;
+        if (window.RTCPeerConnection) {
+            pvPlayRtc(stream, token, 1);
+        } else {
+            pvPlayFlv(stream, token);
+        }
+    }
+
+    function pvPlayRtc(stream, token, attempt) {
+        var target = rtcTarget(msParts(), stream);
+        if (!target) { pvPlayFlv(stream, token); return; }
+        if (pvPc) { try { pvPc.close(); } catch (e) { } pvPc = null; }
+        var pc;
+        try {
+            pc = new RTCPeerConnection({ iceServers: [] });
+        } catch (e) { pvPlayFlv(stream, token); return; }
+        pvPc = pc;
+        try {
+            pc.addTransceiver('video', { direction: 'recvonly' });
+            pc.addTransceiver('audio', { direction: 'recvonly' });
+        } catch (e) { }
+        var shown = false;
+        var fellBack = false;
+        // 信令成功但 ICE 迟迟不通（媒体端口未映射等）时也要回退，否则页面会一直转圈
+        var fallbackTimer = setTimeout(function () { rtcFallback('连接超时'); }, 8000);
+
+        function rtcFallback(reason) {
+            if (fellBack || token !== pvToken) { return; }
+            fellBack = true;
+            clearTimeout(fallbackTimer);
+            if (pvPc === pc) {
+                try { pc.close(); } catch (e) { }
+                pvPc = null;
+            }
+            $('#pvMeta').text('WebRTC 不可用（' + (reason || '连接失败') + '），回退 FLV…');
+            pvPlayFlv(stream, token);
+        }
+
+        pc.oniceconnectionstatechange = function () {
+            if (pc.iceConnectionState === 'failed') { rtcFallback('ICE 连接失败'); }
+        };
+        pc.ontrack = function (ev) {
+            if (token !== pvToken || pvPc !== pc) { return; }
+            clearTimeout(fallbackTimer);
+            var v = $('#pvVideo')[0];
+            if (!v) { return; }
+            if (ev.streams && ev.streams.length) {
+                v.srcObject = ev.streams[0];
+            } else if (ev.track) {
+                if (!v.srcObject || !v.srcObject.getTracks) {
+                    try { v.srcObject = new MediaStream([ev.track]); } catch (e) { }
+                } else {
+                    try { v.srcObject.addTrack(ev.track); } catch (e) { }
+                }
+            }
+            if (shown) { return; }
+            shown = true;
+            pvShowVideo(true);
+            var pr = v.play();
+            if (pr && pr.catch) { pr.catch(function () { }); }
+            $('#btnPvStart').prop('disabled', false);
+            $('#btnPvStop').prop('disabled', false);
+            pvPill('播放中', true);
+            $('#pvMeta').text('WebRTC · 流 ' + stream);
+        };
+        $('#pvMeta').text('正在建立 WebRTC 连接…');
+        pc.createOffer().then(function (offer) {
+            return pc.setLocalDescription(offer);
+        }).then(function () {
+            return fetch(target.url, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/sdp' },
+                body: pc.localDescription.sdp
+            });
+        }).then(readRtcAnswer).then(function (j) {
+            var sdp = (j && (j.sdp || j.answer)) ? String(j.sdp || j.answer) : '';
+            if (!sdp) {
+                var msg = (j && (j.msg || j.message || j.error))
+                    ? String(j.msg || j.message || j.error) : '媒体服务器未返回可用 SDP';
+                // 流刚注册时接口可能短暂返回 not found，重试几次
+                if (target.retry && attempt < 6 &&
+                    /not ?found|不存在|not ?ready|-400|404/i.test(msg + ' ' + ((j && j.code) || ''))) {
+                    clearTimeout(fallbackTimer);
+                    try { pc.close(); } catch (e) { }
+                    if (pvPc === pc) { pvPc = null; }
+                    setTimeout(function () {
+                        if (token !== pvToken) { return; }
+                        pvPlayRtc(stream, token, attempt + 1);
+                    }, 1500);
+                    return;
+                }
+                throw new Error(msg);
+            }
+            return pc.setRemoteDescription({ type: 'answer', sdp: sdp });
+        }).catch(function (err) {
+            if (token !== pvToken || pvPc !== pc) { return; }
+            rtcFallback((err && err.message) || '连接失败');
+        });
+    }
+
+    /** FLV（HTTP-FLV + flv.js）：WebRTC 不可用时的回退方案 */
+    function pvPlayFlv(stream, token) {
+        var v = $('#pvVideo')[0];
+        if (v) { try { v.srcObject = null; } catch (e) { } }
+        GB.Api.getPlayUrl(stream).done(function (res) {
+            if (token !== pvToken) { return; }
+            if (!res || res.success !== true) {
+                pvPill('播放失败', false);
+                $('#btnPvStart').prop('disabled', false);
+                $('#pvMeta').text('获取播放地址失败：' + ((res && res.message) || '未知原因'));
+                return;
+            }
+            var flv = res.flvUrl || res.flv_url || '';
+            if (!flv) {
+                pvPill('播放失败', false);
+                $('#btnPvStart').prop('disabled', false);
+                $('#pvMeta').text('当前流媒体服务器未提供 FLV 播放地址');
+                return;
+            }
+            if (!(cfg.zlm && cfg.zlm.followConsoleHost === false)) {
+                flv = GB.followHostPort(flv, GB.wanPortsFor(GB.Api.field(ACTIVE_MS, ['id'], '')).zlm);
+            }
+            if (!window.flvjs) {
+                pvPill('播放失败', false);
+                $('#btnPvStart').prop('disabled', false);
+                $('#pvMeta').text('flv.js 未加载，无法播放');
+                return;
+            }
+            var v = $('#pvVideo')[0];
+            var player = flvjs.createPlayer(
+                // 不写 hasAudio：无音轨通道强制 hasAudio:true 会导致 MSE 不初始化
+                { type: 'flv', isLive: true, url: flv },
+                { enableStashBuffer: false, stashInitialSize: 128, autoCleanupSourceBuffer: true }
+            );
+            pvFlv = player;
+            player.on(flvjs.Events.ERROR, function (type, detail) {
+                if (pvFlv !== player) { return; }
+                pvFlv = null;
+                try { player.destroy(); } catch (e) { }
+                pvShowVideo(false);
+                pvPill('播放失败', false);
+                $('#btnPvStart').prop('disabled', false);
+                $('#pvMeta').text('FLV 拉流失败：' + (detail || type || '未知原因'));
+            });
+            player.attachMediaElement(v);
+            player.load();
+            pvShowVideo(true);
+            var pr = player.play();
+            if (pr && pr.catch) { pr.catch(function () { }); }
+            $('#btnPvStart').prop('disabled', false);
+            $('#btnPvStop').prop('disabled', false);
+            pvPill('播放中', true);
+            $('#pvMeta').text('流 ' + stream + ' · ' + flv);
+        }).fail(function (xhr) {
+            if (token !== pvToken) { return; }
+            pvPill('播放失败', false);
+            $('#btnPvStart').prop('disabled', false);
+            $('#pvMeta').text(GB.Api.errText(xhr, '获取播放地址失败'));
+        });
+    }
+
+    function pvSourceText() {
+        $('#aiMeta').html(aiImage ? '图片来源：' + GB.esc(aiFrom) : '');
+    }
 
     function aiPad(n) { return (n < 10 ? '0' : '') + n; }
 
@@ -443,50 +919,91 @@ $(function () {
             var raw = String(reader.result || '');
             aiNormalize(raw, function (dataUrl) {
                 aiImage = dataUrl;
+                aiFrom = '上传图片';
                 aiShowImage(aiImage);
                 aiReset('待识别');
+                pvSourceText();
             });
         };
         reader.readAsDataURL(f);
     });
 
+    /** 浏览器解不出画面时，改由流媒体服务器截一张 JPEG */
+    function aiSnapFromServer() {
+        GB.Api.getSnap(pvStream, 5000).done(function (res) {
+            var b64 = (res && res.success === true) ? (res.image || '') : '';
+            if (!b64) {
+                GB.toast('截图失败：' + ((res && res.message) || '未知原因'));
+                return;
+            }
+            var fmt = String(res.image_format || 'jpg').toLowerCase();
+            aiImage = 'data:image/' + (fmt === 'png' ? 'png' : 'jpeg') + ';base64,' + b64;
+            aiFrom = '截图（流媒体）';
+            aiShowImage(aiImage);
+            aiReset('待识别');
+            pvSourceText();
+            GB.toast('已截取当前画面，点「开始识别」开始识别');
+        }).fail(function (xhr) {
+            GB.toast(GB.Api.errText(xhr, '截图失败'));
+        });
+    }
+
+    /* 截图只把当前画面放进图片区，不触发识别 */
+    $('#btnAiSnap').on('click', function () {
+        var v = $('#pvVideo')[0];
+        if (!v || !v.videoWidth || v.readyState < 2) {
+            if (pvStream) { aiSnapFromServer(); return; }
+            GB.toast('左侧画面尚未播放，请先点「播放」');
+            return;
+        }
+        var cv = document.createElement('canvas');
+        cv.width = v.videoWidth;
+        cv.height = v.videoHeight;
+        cv.getContext('2d').drawImage(v, 0, 0, cv.width, cv.height);
+        var dataUrl;
+        try { dataUrl = cv.toDataURL('image/jpeg', 0.92); }
+        catch (e) { GB.toast('截图失败，请重试'); return; }
+        aiImage = dataUrl;
+        aiFrom = '截图 ' + cv.width + '×' + cv.height;
+        aiShowImage(aiImage);
+        aiReset('待识别');
+        pvSourceText();
+        GB.toast('已截取当前画面，点「开始识别」开始识别');
+    });
+
     $('#btnAiClear').on('click', function () {
         aiImage = '';
+        aiFrom = '';
         aiShowImage('');
         aiReset('未识别');
     });
 
     $('#btnAiRaw').on('click', function () { $('#aiRaw').toggle(); });
 
-    /* ---------------- 识别 ---------------- */
-    /* useImage=true：识别上传的图片；false：抓当前通道画面识别 */
-    function aiRun(useImage) {
+    /* ---------------- 识别（只识别图片区里的图片） ---------------- */
+    function aiRun() {
         var ch = currentChannel();
         var configId = $('#aiModel').val() || '';
         if (!configId) {
             GB.toast('请先在「系统管理 → 模型管理」中添加并启用大模型');
             return;
         }
-        if (useImage && !aiImage) {
-            GB.toast('请先上传图片');
-            return;
-        }
-        if (!useImage && !ch) {
-            GB.toast('缺少通道编码，请从通道详情页进入');
+        if (!aiImage) {
+            GB.toast('请先上传图片，或点「截图」截取左侧画面');
             return;
         }
 
         var body = {
-            deviceId: useImage ? '' : ch,
+            deviceId: ch || '',
             scene: AI_SCENE,
             engine: 'llm',
             configId: configId,
             prompt: aiPromptText(),
-            targetWidth: 0
+            targetWidth: 0,
+            imageBase64: aiImage
         };
-        if (useImage) { body.imageBase64 = aiImage; }
 
-        $('#btnAiRun, #btnAiSnap').prop('disabled', true);
+        $('#btnAiRun').prop('disabled', true);
         $('#aiPill').removeClass('on').addClass('off').text('识别中…');
         $('#aiResult').html('<div class="empty">模型识别中，请稍候…</div>');
 
@@ -494,35 +1011,26 @@ $(function () {
             var d = rep && rep.respCode === '200' ? rep.data : null;
             if (!d) {
                 aiReset('识别失败');
+                pvSourceText();
                 $('#aiResult').html('<div class="empty">' +
                     GB.esc((rep && rep.respMsg) || '识别失败') + '</div>');
                 return;
             }
-            aiRender(d, useImage);
+            aiRender(d);
         }).fail(function (xhr) {
             GB.fail(xhr, '识别失败');
             aiReset('识别失败');
+            pvSourceText();
             $('#aiResult').html('<div class="empty">' +
                 GB.esc(GB.Api.errText(xhr, '识别失败')) + '</div>');
         }).always(function () {
-            $('#btnAiRun, #btnAiSnap').prop('disabled', false);
+            $('#btnAiRun').prop('disabled', false);
         });
     }
 
-    function aiRender(d, useImage) {
+    function aiRender(d) {
         var ok = d.success !== false;
         $('#aiPill').removeClass('off').addClass(ok ? 'on' : 'off').text(ok ? '识别完成' : '识别失败');
-
-        // 截图识别时展示后端抓到的原图；上传图片时保留上传预览
-        if (!useImage) {
-            var ch = currentChannel();
-            var img = new Image();
-            img.onload = function () {
-                $('#aiImg').attr('src', img.src).show();
-                $('#aiEmpty').hide();
-            };
-            img.src = GB.Api.visionSceneSnapshotUrl(ch, AI_SCENE, 'original');
-        }
 
         $('#aiMeta').html(
             '引擎 视觉大模型 · 耗时 ' + (d.costMs || 0) + 'ms' +
@@ -530,7 +1038,8 @@ $(function () {
             (d.timestampMs ? ' · ' + aiTime(d.timestampMs) : '') +
             '<br/>提示词：' + GB.esc(aiPromptText()) +
             (d.note ? '<br/>' + GB.esc(d.note) : '') +
-            (d.error ? '<br/>提示：' + GB.esc(d.error) : '')
+            (d.error ? '<br/>提示：' + GB.esc(d.error) : '') +
+            (aiFrom ? '<br/>图片来源：' + GB.esc(aiFrom) : '')
         );
 
         var text = d.content || '';
@@ -540,15 +1049,28 @@ $(function () {
             : '<div class="empty">未返回识别内容，可点「原始输出」查看</div>');
     }
 
-    $('#btnAiRun').on('click', function () { aiRun(!!aiImage); });
-    $('#btnAiSnap').on('click', function () {
-        aiImage = '';          // 截图识别以当前通道画面为准
-        aiShowImage('');
-        aiRun(false);
+    $('#btnAiRun').on('click', aiRun);
+
+    /* 左侧实时画面 */
+    $('#btnPvStart').on('click', function () { pvStart(); });
+    $('#btnPvStop').on('click', function () {
+        pvStop(function () {
+            pvPill('未播放', false);
+            $('#btnPvStart').prop('disabled', false);
+            $('#pvMeta').empty();
+        });
     });
+    $(window).on('pagehide', function () { pvStop(); });
 
     aiChannelText();
-    $('#channelSel').on('change', aiChannelText);
+    $('#channelSel').on('change', function () {
+        aiChannelText();
+        // 切通道后旧画面作废，需重新点「播放」
+        pvStop();
+        pvPill('未播放', false);
+        $('#btnPvStart').prop('disabled', false);
+        $('#pvMeta').empty();
+    });
 });
 </script>
 </body>

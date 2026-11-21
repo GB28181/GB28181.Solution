@@ -27,13 +27,32 @@
 .scene-tag.tag-mix { background: #fef3c7; color: #b45309; }
 
 /* ---------- 场景识别工作台 ---------- */
-.scene-work { display: grid; grid-template-columns: minmax(0, 1fr) 420px; gap: 14px; align-items: start; }
-@media (max-width: 1080px) { .scene-work { grid-template-columns: 1fr; } }
+.scene-work { display: grid; grid-template-columns: minmax(0, 1fr) 520px; gap: 14px; align-items: start; }
+@media (max-width: 1180px) { .scene-work { grid-template-columns: 1fr; } }
+/* 左列：实时画面播放器 */
+.scene-left { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.scene-left > .scene-side { padding: 12px 14px; }
+.vision-left { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.ai-player {
+    position: relative; aspect-ratio: 16 / 9; background: #0b1220;
+    border-radius: 8px; overflow: hidden;
+}
+.ai-player video { display: block; width: 100%; height: 100%; background: #0b1220; }
+.ai-player-empty {
+    position: absolute; inset: 0; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 6px; padding: 0 18px;
+    text-align: center; font-size: 13px; line-height: 1.9; color: #64748b;
+    pointer-events: none;
+}
+.ai-player-empty .ic { font-size: 26px; color: #334155; }
 /* 预览区（原「播放器」）：固定高度，图片等比缩放居中，不再按原图尺寸把页面撑长 */
 .scene-view {
     position: relative; background: #111; border-radius: 6px; overflow: hidden;
     height: min(60vh, 520px); display: flex; align-items: center; justify-content: center;
 }
+/* 右列图片区：比左侧播放器矮一些，避免把右侧面板撑太高 */
+.scene-view.compact { height: min(30vh, 280px); }
+@media (max-width: 620px) { .scene-view.compact { height: auto; min-height: 160px; } }
 .scene-frame { position: relative; height: 100%; max-width: 100%; display: flex; align-items: center; justify-content: center; }
 /* 图片按原比例缩放：高度撑满预览框，宽度超出时由 object-fit 等比内缩，不再被横向压缩 */
 .scene-frame img { display: block; height: 100%; width: auto; max-width: 100%; object-fit: contain; }
@@ -77,6 +96,27 @@
     margin-top: 10px; padding: 12px; border-radius: 6px; background: #0f172a; color: #e2e8f0;
     font-size: 12px; line-height: 1.7; white-space: pre-wrap; word-break: break-all; max-height: 280px; overflow: auto;
 }
+
+/* ---------- 页面顶部 tab（人脸识别：识别调试 / 配置 / 人脸库 / 识别记录） ---------- */
+.page-tabs {
+    display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; padding: 5px;
+    background: var(--card, #fff); border: 1px solid var(--border); border-radius: 10px;
+}
+.page-tab {
+    padding: 7px 16px; border: 0; border-radius: 7px; background: transparent;
+    font-size: 13px; color: var(--text-secondary); cursor: pointer;
+    font-family: inherit; transition: background .15s, color .15s;
+}
+.page-tab:hover { background: #f1f5f9; color: var(--primary, #2563eb); }
+.page-tab.active { background: var(--primary, #2563eb); color: #fff; font-weight: 600; }
+.tab-pane { min-width: 0; }
+/* 人脸库 / 识别记录：直接嵌入原页面，内容本身可滚动 */
+.tab-frame {
+    display: block; width: 100%; height: calc(100vh - 200px); min-height: 480px;
+    border: 0; border-radius: 10px; background: #fff;
+}
+/* 配置 tab：参数面板限制宽度，避免表单被拉得过于松散 */
+.config-pane { max-width: 560px; }
 
 /* ---------- 人数识别（OpenCV 实时检测） ---------- */
 .vision-split { display: grid; grid-template-columns: minmax(0, 1fr) 420px; gap: 12px; align-items: start; }
