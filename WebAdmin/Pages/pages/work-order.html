@@ -1,0 +1,666 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8" />
+    <title>客服工单</title>
+    <link rel="stylesheet" href="../assets/css/admin.css" />
+    <style>
+        .pager { display: flex; align-items: center; gap: 8px; justify-content: flex-end; padding: 12px 16px; }
+        .pager .info { font-size: 13px; color: var(--text-secondary); margin-right: 6px; }
+        .card-head .stats { display: flex; gap: 6px; flex-wrap: wrap; }
+        .wo-title-cell { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .wo-device { font-size: 12px; color: var(--text-secondary); line-height: 1.4; }
+        .prio-high { color: #dc2626; font-weight: 600; }
+        .prio-mid { color: #d97706; }
+        .prio-low { color: #64748b; }
+
+        /* 待处理超时（创建超过 24 小时仍未处理） */
+        table.data tbody tr.wo-overdue { background: #fff7ed; }
+        table.data tbody tr.wo-overdue:hover { background: #ffedd5; }
+        .wo-late {
+            display: inline-block;
+            margin-left: 4px;
+            font-size: 11px;
+            color: #b45309;
+            background: #fef3c7;
+            border: 1px solid #fde68a;
+            border-radius: 3px;
+            padding: 0 3px;
+        }
+
+        /* 详情 / 处理弹窗 */
+        .wo-modal { max-width: 820px; }
+        .wo-head { display: flex; align-items: center; gap: 8px; }
+        .wo-head .no { color: var(--text-secondary); font-weight: 400; font-size: 13px; }
+        .wo-body { max-height: calc(100vh - 220px); overflow: auto; }
+        .wo-subject { font-size: 16px; font-weight: 600; margin-bottom: 10px; word-break: break-all; }
+        .wo-grid {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 6px 18px;
+            font-size: 13px;
+            padding: 12px;
+            background: #f8fafc;
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            margin-bottom: 14px;
+        }
+        .wo-grid .k { color: var(--text-secondary); }
+        .wo-grid .v { color: var(--text); word-break: break-all; }
+        .wo-block { margin-bottom: 14px; }
+        .wo-block > .k { font-size: 13px; color: var(--text-secondary); margin-bottom: 6px; }
+        .wo-text {
+            font-size: 13.5px;
+            line-height: 1.7;
+            white-space: pre-wrap;
+            word-break: break-word;
+            background: #fff;
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 10px 12px;
+            min-height: 44px;
+        }
+        .wo-shot img {
+            max-width: 100%;
+            max-height: 320px;
+            display: block;
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            cursor: zoom-in;
+            background: #0b0d11;
+        }
+        .wo-shot .none { font-size: 13px; color: var(--text-faint); }
+        .wo-handle {
+            border-top: 1px dashed var(--border);
+            padding-top: 14px;
+            margin-top: 4px;
+        }
+        .wo-handle .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+
+        /* 处理流水时间线 */
+        .wo-logs { margin-top: 6px; }
+        .wo-log {
+            position: relative;
+            padding: 0 0 12px 18px;
+            border-left: 1px dashed #cbd5e1;
+            margin-left: 4px;
+        }
+        .wo-log:last-child { border-left-color: transparent; padding-bottom: 0; }
+        .wo-log::before {
+            content: '';
+            position: absolute;
+            left: -4px;
+            top: 4px;
+            width: 7px;
+            height: 7px;
+            border-radius: 50%;
+            background: #93c5fd;
+        }
+        .wo-log .t { font-size: 12px; color: var(--text-secondary); }
+        .wo-log .n { font-size: 13px; margin: 2px 0; word-break: break-word; }
+        .wo-log .o { font-size: 12px; color: var(--text-secondary); }
+    </style>
+</head>
+<body>
+
+<div class="toolbar">
+    <div class="form-item">
+        <label>状态</label>
+        <select id="statusSel" class="w-160">
+            <option value="">全部</option>
+            <option value="pending">待处理</option>
+            <option value="processing">处理中</option>
+            <option value="done">已完成</option>
+            <option value="closed">已关闭</option>
+            <option value="rejected">已驳回</option>
+        </select>
+    </div>
+    <div class="form-item">
+        <label>处理人</label>
+        <input type="text" id="handler" class="w-120" placeholder="处理人" />
+    </div>
+    <div class="form-item">
+        <label>起</label>
+        <input type="date" id="startDate" class="w-160" />
+    </div>
+    <div class="form-item">
+        <label>止</label>
+        <input type="date" id="endDate" class="w-160" />
+    </div>
+    <div class="form-item">
+        <label>关键字</label>
+        <input type="text" id="keyword" class="w-220" placeholder="标题 / 设备 / 通道 / 提交人" />
+    </div>
+    <button class="btn btn-primary" id="btnSearch">查询</button>
+    <button class="btn btn-plain" id="btnReset">重置</button>
+    <button class="btn btn-plain" id="btnExport">导出 CSV</button>
+</div>
+
+<div class="alert info">
+    <div>
+        客服工单来自「多屏直播」画面下方的「下工单」按钮，提交时会自动带上当前画面截图（含设备/时间水印）；
+        设备离线、报警上报时也会由平台自动建单。在这里查看工单详情与处理流水，填写处理人、处理说明并更新状态，
+        已完成 / 已关闭 / 已驳回的工单可退回到「待处理」重新打开。
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-head">
+        <div class="card-title">工单列表 <span class="sub">待处理优先</span></div>
+        <div class="stats">
+            <span class="pill off" id="statPending">待处理 0</span>
+            <span class="pill brand" id="statProcessing">处理中 0</span>
+            <span class="pill on" id="statDone">已完成 0</span>
+        </div>
+    </div>
+    <div class="table-wrap">
+        <table class="data">
+            <thead>
+            <tr>
+                <th class="nowrap">工单号</th>
+                <th>标题</th>
+                <th class="nowrap">类型</th>
+                <th class="nowrap">优先级</th>
+                <th class="nowrap">设备 / 通道</th>
+                <th class="nowrap">状态</th>
+                <th class="nowrap">提交人</th>
+                <th class="nowrap">提交时间</th>
+                <th class="nowrap">处理人</th>
+                <th class="nowrap">操作</th>
+            </tr>
+            </thead>
+            <tbody id="tbody">
+            <tr><td colspan="10" class="empty">加载中…</td></tr>
+            </tbody>
+        </table>
+    </div>
+    <div class="pager">
+        <span class="info" id="pageInfo">—</span>
+        <select id="pageSize" class="w-120">
+            <option value="20" selected>每页 20 条</option>
+            <option value="50">每页 50 条</option>
+            <option value="100">每页 100 条</option>
+        </select>
+        <button class="btn btn-plain" id="btnPrev">上一页</button>
+        <button class="btn btn-plain" id="btnNext">下一页</button>
+    </div>
+</div>
+
+<!-- 工单详情 / 处理弹窗 -->
+<div class="modal-mask" id="woMask">
+    <div class="modal-card wo-modal">
+        <div class="modal-head wo-head">
+            <span>工单详情</span>
+            <span class="no" id="woNo"></span>
+            <span class="pill" id="woStatusPill" style="margin-left:auto;"></span>
+        </div>
+        <div class="modal-body wo-body">
+            <div class="wo-subject" id="woTitle"></div>
+            <div class="wo-grid" id="woGrid"></div>
+
+            <div class="wo-block">
+                <div class="k">问题描述</div>
+                <div class="wo-text" id="woContent"></div>
+            </div>
+
+            <div class="wo-block">
+                <div class="k">现场截图</div>
+                <div class="wo-shot" id="woShot"></div>
+            </div>
+
+            <div class="wo-block">
+                <div class="k">处理流水</div>
+                <div class="wo-logs" id="woLogs"></div>
+            </div>
+
+            <div class="wo-handle">
+                <div class="row2">
+                    <div class="field">
+                        <label>处理状态</label>
+                        <select id="woStatusSel">
+                            <option value="pending">待处理（退回重开）</option>
+                            <option value="processing">处理中</option>
+                            <option value="done">已完成</option>
+                            <option value="closed">已关闭</option>
+                            <option value="rejected">已驳回</option>
+                        </select>
+                    </div>
+                    <div class="field">
+                        <label>处理人</label>
+                        <input type="text" id="woHandler" placeholder="留空默认当前登录用户" />
+                    </div>
+                </div>
+                <div class="field">
+                    <label>处理说明</label>
+                    <textarea id="woNote" rows="3" placeholder="记录处理过程、原因或结果"></textarea>
+                </div>
+            </div>
+        </div>
+        <div class="modal-foot">
+            <button class="btn btn-plain" id="woPrint">打印工单</button>
+            <button class="btn btn-plain" id="woClose">关闭</button>
+            <button class="btn btn-primary" id="woSave">保存处理</button>
+        </div>
+    </div>
+</div>
+
+<script src="../assets/common/js/jquery-1.12.4.js"></script>
+<script src="../config/appsettings.js"></script>
+<script src="../assets/js/api.js"></script>
+<script src="../assets/js/page.js"></script>
+<script>
+    $(function () {
+        var STATUS_TEXT = {
+            pending: '待处理', processing: '处理中', done: '已完成',
+            closed: '已关闭', rejected: '已驳回'
+        };
+        var STATUS_PILL = { pending: 'off', processing: 'brand', done: 'on', closed: '', rejected: 'off' };
+        var ACTION_TEXT = { create: '创建工单', handle: '更新状态', reopen: '退回重开' };
+        /** 待处理超过该时长标记为超时（小时） */
+        var OVERDUE_HOURS = 24;
+
+        var state = {
+            page: 1,
+            pageSize: 20,
+            total: 0,
+            current: null,
+            me: ''
+        };
+
+        /* ---------------------------- 列表 ---------------------------- */
+
+        function statusPill(status) {
+            var st = status || 'pending';
+            return '<span class="pill ' + (STATUS_PILL[st] || '') + '">' +
+                GB.esc(STATUS_TEXT[st] || st) + '</span>';
+        }
+
+        function priorityHtml(p) {
+            var v = p || '中';
+            var cls = (v === '紧急' || v === '高') ? 'prio-high' : (v === '低' ? 'prio-low' : 'prio-mid');
+            return '<span class="' + cls + '">' + GB.esc(v) + '</span>';
+        }
+
+        /** 待处理超过 OVERDUE_HOURS 小时仍未处理 */
+        function isOverdue(r) {
+            if (!r || r.status !== 'pending' || !r.createdAt) { return false; }
+            var t = new Date(String(r.createdAt).replace(/-/g, '/')).getTime();
+            if (isNaN(t)) { return false; }
+            return (Date.now() - t) > OVERDUE_HOURS * 3600 * 1000;
+        }
+
+        function queryParams(withPaging) {
+            var params = [];
+            var status = $('#statusSel').val();
+            var kw = $.trim($('#keyword').val());
+            var handler = $.trim($('#handler').val());
+            var start = $('#startDate').val();
+            var end = $('#endDate').val();
+            if (status) { params.push('status=' + encodeURIComponent(status)); }
+            if (handler) { params.push('handler=' + encodeURIComponent(handler)); }
+            if (start) { params.push('startDate=' + encodeURIComponent(start)); }
+            if (end) { params.push('endDate=' + encodeURIComponent(end)); }
+            if (kw) { params.push('keyword=' + encodeURIComponent(kw)); }
+            if (withPaging) {
+                params.push('limit=' + state.pageSize);
+                params.push('offset=' + (state.page - 1) * state.pageSize);
+            }
+            return params;
+        }
+
+        function deviceHtml(r) {
+            var dev = r.deviceName || r.deviceId || '—';
+            var ch = r.channelName || r.channelId || '';
+            var html = '<div>' + GB.esc(dev) + '</div>';
+            if (ch) { html += '<div class="wo-device">' + GB.esc(ch) + '</div>'; }
+            return html;
+        }
+
+        function renderPager() {
+            var pages = Math.max(1, Math.ceil(state.total / state.pageSize));
+            $('#pageInfo').text('第 ' + state.page + ' / ' + pages + ' 页，共 ' + state.total + ' 条');
+            $('#btnPrev').prop('disabled', state.page <= 1);
+            $('#btnNext').prop('disabled', state.page >= pages);
+        }
+
+        function load() {
+            var params = queryParams(true);
+
+            $('#tbody').html('<tr><td colspan="10" class="empty">加载中…</td></tr>');
+            GB.Api.adminGet('/work-orders?' + params.join('&')).done(function (rep) {
+                var rows = (rep && rep.records) || [];
+                state.total = (rep && rep.total) || 0;
+                $('#statPending').text('待处理 ' + ((rep && rep.pending) || 0));
+                $('#statProcessing').text('处理中 ' + ((rep && rep.processing) || 0));
+                $('#statDone').text('已完成 ' + ((rep && rep.done) || 0));
+
+                if (!rows.length) {
+                    $('#tbody').html('<tr><td colspan="10" class="empty">暂无工单</td></tr>');
+                    renderPager();
+                    return;
+                }
+
+                var html = '';
+                rows.forEach(function (r) {
+                    var late = isOverdue(r);
+                    html += '<tr data-id="' + r.id + '"' + (late ? ' class="wo-overdue"' : '') + '>' +
+                        '<td class="nowrap mono">#' + r.id + '</td>' +
+                        '<td><div class="wo-title-cell" title="' + GB.esc(r.title) + '">' + GB.esc(r.title) + '</div></td>' +
+                        '<td class="nowrap">' + GB.esc(r.category || '—') + '</td>' +
+                        '<td class="nowrap">' + priorityHtml(r.priority) + '</td>' +
+                        '<td class="nowrap">' + deviceHtml(r) + '</td>' +
+                        '<td class="nowrap">' + statusPill(r.status) +
+                        (late ? '<span class="wo-late" title="待处理超过 ' + OVERDUE_HOURS + ' 小时">超时</span>' : '') +
+                        '</td>' +
+                        '<td class="nowrap">' + GB.esc(r.createdBy || '—') + '</td>' +
+                        '<td class="nowrap">' + GB.esc(r.createdAt || '') + '</td>' +
+                        '<td class="nowrap">' + GB.esc(r.handler || '—') + '</td>' +
+                        '<td class="actions nowrap">' +
+                        '<button class="btn btn-plain wo-view" data-id="' + r.id + '">查看</button>' +
+                        '<button class="btn btn-primary wo-process" data-id="' + r.id + '">处理</button>' +
+                        '</td>' +
+                        '</tr>';
+                });
+                $('#tbody').html(html);
+                renderPager();
+            }).fail(function (xhr) {
+                $('#tbody').html('<tr><td colspan="10" class="empty">' + GB.esc(GB.Api.errText(xhr, '读取工单失败')) + '</td></tr>');
+                renderPager();
+            });
+        }
+
+        /* ---------------------------- 详情 / 处理 ---------------------------- */
+
+        function openDetail(id, focusHandle) {
+            GB.Api.adminGet('/work-orders/' + id).done(function (r) {
+                if (!r || !r.id) {
+                    GB.toast('工单不存在');
+                    return;
+                }
+                state.current = r;
+                $('#woNo').text('#' + r.id);
+                $('#woStatusPill').attr('class', 'pill ' + (STATUS_PILL[r.status] || ''))
+                    .text(STATUS_TEXT[r.status] || r.status || '');
+                $('#woTitle').text(r.title || '（无标题）');
+
+                var info = [
+                    ['类型', r.category || '—'],
+                    ['优先级', r.priority || '—'],
+                    ['来源', r.source || '—'],
+                    ['设备', (r.deviceName || '—') + (r.deviceId ? '（' + r.deviceId + '）' : '')],
+                    ['通道', (r.channelName || '—') + (r.channelId ? '（' + r.channelId + '）' : '')],
+                    ['提交人', r.createdBy || '—'],
+                    ['提交时间', r.createdAt || '—'],
+                    ['处理人', r.handler || '—'],
+                    ['处理时间', r.handledAt || '—'],
+                    ['更新时间', r.updatedAt || '—']
+                ];
+                var grid = '';
+                info.forEach(function (it) {
+                    grid += '<div class="k">' + GB.esc(it[0]) + '</div><div class="v">' + GB.esc(it[1]) + '</div>';
+                });
+                $('#woGrid').html(grid);
+
+                $('#woContent').text(r.content || '（未填写）');
+
+                if (r.hasImage) {
+                    var src = '/admin/api/work-orders/' + r.id + '/image?t=' + Date.now();
+                    $('#woShot').html('<img id="woImg" src="' + src + '" alt="现场截图" title="点击查看原图" />');
+                } else {
+                    $('#woShot').html('<div class="none">该工单没有截图</div>');
+                }
+
+                /* 处理流水时间线 */
+                var logs = r.logs || [];
+                if (!logs.length) {
+                    $('#woLogs').html('<div class="text-secondary" style="font-size:12px;">暂无处理记录</div>');
+                } else {
+                    var lh = '';
+                    logs.forEach(function (l) {
+                        var act = ACTION_TEXT[l.action] || l.action || '';
+                        var st = STATUS_TEXT[l.status] || l.status || '';
+                        lh += '<div class="wo-log">' +
+                            '<div class="t">' + GB.esc(l.createdAt || '') + '</div>' +
+                            '<div class="n">' + GB.esc(act) + (st ? ' → ' + GB.esc(st) : '') +
+                            (l.note ? '：' + GB.esc(l.note) : '') + '</div>' +
+                            '<div class="o">' + GB.esc(l.operatorName || '—') + '</div>' +
+                            '</div>';
+                    });
+                    $('#woLogs').html(lh);
+                }
+
+                $('#woStatusSel').val(r.status || 'pending');
+                $('#woHandler').val(r.handler || state.me || '');
+                $('#woNote').val(r.handleNote || '');
+
+                $('#woMask').addClass('show');
+                if (focusHandle) { setTimeout(function () { $('#woStatusSel').focus(); }, 50); }
+            }).fail(function (xhr) {
+                GB.fail(xhr, '读取工单详情');
+            });
+        }
+
+        function closeDetail() {
+            $('#woMask').removeClass('show');
+            state.current = null;
+        }
+
+        function saveHandle() {
+            if (!state.current) { return; }
+            var id = state.current.id;
+            var body = {
+                status: $('#woStatusSel').val(),
+                handler: $.trim($('#woHandler').val()),
+                note: $.trim($('#woNote').val())
+            };
+            var $btn = $('#woSave').prop('disabled', true).text('保存中…');
+            GB.Api.adminPost('/work-orders/' + id + '/handle', body).done(function (rep) {
+                if (rep && rep.success === false) {
+                    GB.toast(rep.message || '保存失败');
+                    return;
+                }
+                GB.toast('工单已更新');
+                closeDetail();
+                load();
+            }).fail(function (xhr) {
+                GB.fail(xhr, '保存处理');
+            }).always(function () {
+                $btn.prop('disabled', false).text('保存处理');
+            });
+        }
+
+        /* ---------------------------- 导出 / 打印 ---------------------------- */
+
+        function csvCell(value) {
+            if (value === null || value === undefined) { value = ''; }
+            return '"' + String(value).replace(/"/g, '""') + '"';
+        }
+
+        function timeStamp() {
+            var t = new Date();
+            var p = function (n) { return (n < 10 ? '0' : '') + n; };
+            return t.getFullYear() + p(t.getMonth() + 1) + p(t.getDate()) + '_' +
+                p(t.getHours()) + p(t.getMinutes()) + p(t.getSeconds());
+        }
+
+        function downloadText(name, text) {
+            var blob = new Blob([text], { type: 'text/csv;charset=utf-8' });
+            var url = URL.createObjectURL(blob);
+            var a = document.createElement('a');
+            a.href = url;
+            a.download = name;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            setTimeout(function () { URL.revokeObjectURL(url); }, 3000);
+        }
+
+        function exportCsv() {
+            var params = queryParams(false);
+            params.push('limit=1000');
+            params.push('offset=0');
+            var $btn = $('#btnExport').prop('disabled', true).text('导出中…');
+            GB.Api.adminGet('/work-orders?' + params.join('&')).done(function (rep) {
+                var rows = (rep && rep.records) || [];
+                if (!rows.length) {
+                    GB.toast('没有可导出的工单');
+                    return;
+                }
+                var lines = [[
+                    '工单号', '标题', '类型', '优先级', '来源', '设备', '通道',
+                    '状态', '提交人', '提交时间', '处理人', '处理时间', '处理说明'
+                ].map(csvCell).join(',')];
+                rows.forEach(function (r) {
+                    lines.push([
+                        '#' + r.id, r.title, r.category, r.priority, r.source,
+                        r.deviceName || r.deviceId, r.channelName || r.channelId,
+                        STATUS_TEXT[r.status] || r.status, r.createdBy, r.createdAt,
+                        r.handler, r.handledAt, r.handleNote
+                    ].map(csvCell).join(','));
+                });
+                downloadText('work-orders-' + timeStamp() + '.csv', '\ufeff' + lines.join('\r\n'));
+                GB.toast('已导出 ' + rows.length + ' 条工单');
+            }).fail(function (xhr) {
+                GB.fail(xhr, '导出工单');
+            }).always(function () {
+                $btn.prop('disabled', false).text('导出 CSV');
+            });
+        }
+
+        /** 打印当前工单（新窗口渲染后自动唤起打印） */
+        function printOrder() {
+            var r = state.current;
+            if (!r) { return; }
+            var win = window.open('', '_blank');
+            if (!win) { GB.toast('浏览器阻止了打印窗口，请允许弹出窗口后重试'); return; }
+
+            var info = [
+                ['工单号', '#' + r.id], ['状态', STATUS_TEXT[r.status] || r.status || ''],
+                ['类型', r.category || '—'], ['优先级', r.priority || '—'],
+                ['来源', r.source || '—'],
+                ['设备', (r.deviceName || '—') + (r.deviceId ? '（' + r.deviceId + '）' : '')],
+                ['通道', (r.channelName || '—') + (r.channelId ? '（' + r.channelId + '）' : '')],
+                ['提交人', r.createdBy || '—'], ['提交时间', r.createdAt || '—'],
+                ['处理人', r.handler || '—'], ['处理时间', r.handledAt || '—']
+            ];
+            var rows = '';
+            info.forEach(function (it) {
+                rows += '<tr><th>' + GB.esc(it[0]) + '</th><td>' + GB.esc(it[1]) + '</td></tr>';
+            });
+
+            var logsHtml = '<div class="sec-title">处理流水</div>';
+            var logs = r.logs || [];
+            if (!logs.length) {
+                logsHtml += '<div class="muted">暂无处理记录</div>';
+            } else {
+                logs.forEach(function (l) {
+                    logsHtml += '<div class="log">' + GB.esc(l.createdAt || '') + ' · ' +
+                        GB.esc(ACTION_TEXT[l.action] || l.action || '') +
+                        (l.status ? ' → ' + GB.esc(STATUS_TEXT[l.status] || l.status) : '') +
+                        (l.note ? '：' + GB.esc(l.note) : '') +
+                        '<span class="muted">（' + GB.esc(l.operatorName || '—') + '）</span></div>';
+                });
+            }
+
+            var imgHtml = r.hasImage
+                ? '<div class="sec-title">现场截图</div><img src="/admin/api/work-orders/' + r.id + '/image" alt="现场截图" />'
+                : '';
+
+            var doc = '<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8" />' +
+                '<title>工单 #' + r.id + '</title><style>' +
+                'body{font-family:"Microsoft YaHei",Arial,sans-serif;color:#111;padding:24px;font-size:13px;}' +
+                'h1{font-size:20px;margin:0 0 6px;} .no{color:#666;margin-bottom:16px;}' +
+                'table.info{border-collapse:collapse;width:100%;margin-bottom:16px;}' +
+                'table.info th,table.info td{border:1px solid #ddd;padding:6px 8px;text-align:left;vertical-align:top;}' +
+                'table.info th{width:96px;background:#f7f7f7;font-weight:600;}' +
+                '.sec-title{font-weight:600;margin:16px 0 6px;}' +
+                '.text{border:1px solid #ddd;border-radius:4px;padding:10px;white-space:pre-wrap;line-height:1.7;}' +
+                'img{max-width:100%;max-height:420px;border:1px solid #ddd;}' +
+                '.muted{color:#888;} .log{padding:3px 0;border-bottom:1px dashed #eee;}' +
+                '</style></head><body>' +
+                '<h1>' + GB.esc(r.title || '（无标题）') + '</h1>' +
+                '<div class="no">客服工单 · 打印时间 ' + GB.esc(new Date().toLocaleString()) + '</div>' +
+                '<table class="info">' + rows + '</table>' +
+                '<div class="sec-title">问题描述</div>' +
+                '<div class="text">' + GB.esc(r.content || '（未填写）') + '</div>' +
+                imgHtml + logsHtml +
+                '<scr' + 'ipt>setTimeout(function(){window.print();},400);</scr' + 'ipt>' +
+                '</body></html>';
+            win.document.open();
+            win.document.write(doc);
+            win.document.close();
+        }
+
+
+        $('#btnSearch').on('click', function () {
+            state.page = 1;
+            load();
+        });
+        $('#btnReset').on('click', function () {
+            $('#statusSel').val('');
+            $('#keyword').val('');
+            $('#handler').val('');
+            $('#startDate').val('');
+            $('#endDate').val('');
+            state.page = 1;
+            load();
+        });
+        $('#btnExport').on('click', exportCsv);
+        $('#woPrint').on('click', printOrder);
+        $('#keyword').on('keydown', function (e) {
+            if (e.keyCode === 13) { $('#btnSearch').click(); }
+        });
+        $('#statusSel').on('change', function () {
+            state.page = 1;
+            load();
+        });
+        $('#pageSize').on('change', function () {
+            state.pageSize = parseInt($(this).val(), 10) || 20;
+            state.page = 1;
+            load();
+        });
+        $('#btnPrev').on('click', function () {
+            if (state.page > 1) { state.page--; load(); }
+        });
+        $('#btnNext').on('click', function () {
+            state.page++;
+            load();
+        });
+
+        $('#tbody').on('click', 'button.wo-view', function (e) {
+            e.stopPropagation();
+            openDetail($(this).data('id'), false);
+        });
+        $('#tbody').on('click', 'button.wo-process', function (e) {
+            e.stopPropagation();
+            openDetail($(this).data('id'), true);
+        });
+        $('#tbody').on('click', 'tr[data-id]', function (e) {
+            if ($(e.target).is('button')) { return; }
+            openDetail($(this).data('id'), false);
+        });
+
+        $('#woClose').on('click', closeDetail);
+        $('#woSave').on('click', saveHandle);
+        $('#woMask').on('click', function (e) {
+            if (e.target === this) { closeDetail(); }
+        });
+        $('#woShot').on('click', 'img', function () {
+            window.open(this.src, '_blank');
+        });
+        $(document).on('keydown', function (e) {
+            if (e.keyCode === 27 && $('#woMask').hasClass('show')) { closeDetail(); }
+        });
+
+        /* ---------------------------- 初始化 ---------------------------- */
+
+        GB.Api.authMe().done(function (rep) {
+            var u = rep && rep.user;
+            state.me = u ? (u.displayName || u.username || '') : '';
+        }).fail(function () { /* 未取到不影响列表 */ });
+
+        load();
+    });
+</script>
+</body>
+</html>

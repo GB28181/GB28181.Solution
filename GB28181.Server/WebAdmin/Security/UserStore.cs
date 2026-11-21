@@ -66,9 +66,17 @@ namespace GB28181.Server.WebAdmin.Security
         public static readonly IReadOnlyList<PermissionItem> PermissionItems = new List<PermissionItem>
         {
             new PermissionItem { Group = "监控中心", Path = "/pages/device.html", Name = "设备管理" },
+            new PermissionItem { Group = "监控中心", Path = "/pages/device-map.html", Name = "设备位置" },
             new PermissionItem { Group = "监控中心", Path = "/pages/live-wall.html", Name = "多屏直播" },
             new PermissionItem { Group = "监控中心", Path = "/pages/video-square.html", Name = "视频广场" },
+            new PermissionItem { Group = "监控中心", Path = "/pages/work-order.html", Name = "客服工单" },
             new PermissionItem { Group = "监控中心", Path = "/pages/device-log.html", Name = "设备日志" },
+            new PermissionItem { Group = "停车场管理", Path = "/pages/plate-record.html", Name = "车牌识别记录" },
+            new PermissionItem { Group = "停车场管理", Path = "/pages/parking-monthly.html", Name = "月保车辆" },
+            new PermissionItem { Group = "停车场管理", Path = "/pages/parking-temp.html", Name = "临保车辆" },
+            new PermissionItem { Group = "停车场管理", Path = "/pages/parking-access.html", Name = "进出记录" },
+            new PermissionItem { Group = "人脸管理", Path = "/pages/face-library.html", Name = "人脸库" },
+            new PermissionItem { Group = "人脸管理", Path = "/pages/face-record.html", Name = "人脸识别记录" },
             new PermissionItem { Group = "系统管理", Path = "/pages/platform.html", Name = "平台配置" },
             new PermissionItem { Group = "系统管理", Path = "/pages/cascade.html", Name = "设备级联" },
             new PermissionItem { Group = "系统管理", Path = "/pages/media.html", Name = "流媒体服务器" },
@@ -98,7 +106,7 @@ namespace GB28181.Server.WebAdmin.Security
                 {
                     InsertRoleIfMissing(conn, AdminRoleCode, "超级管理员", "拥有全部菜单与账号管理权限", "*", true, now);
                     InsertRoleIfMissing(conn, "operator", "运维人员",
-                        "设备监控与日志查看", "/pages/device.html,/pages/live-wall.html,/pages/video-square.html,/pages/device-log.html",
+                        "设备监控与日志查看", "/pages/device.html,/pages/device-map.html,/pages/live-wall.html,/pages/video-square.html,/pages/device-log.html",
                         true, now);
                     InsertRoleIfMissing(conn, "viewer", "只读用户", "仅查看设备日志",
                         "/pages/device-log.html", true, now);

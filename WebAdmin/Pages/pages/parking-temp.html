@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8" />
+    <title>临保车辆</title>
+    <link rel="stylesheet" href="../assets/css/admin.css" />
+    <style>
+        .plate-no { font-weight: 600; letter-spacing: .5px; }
+        .muted { color: var(--text-secondary); font-size: 12px; }
+        .money { color: #b45309; font-weight: 600; }
+    </style>
+</head>
+<body>
+
+<div class="toolbar">
+    <div class="form-item">
+        <label>关键字</label>
+        <input type="text" id="keyword" class="w-220" placeholder="车牌 / 车主 / 电话" />
+    </div>
+    <div class="form-item">
+        <label>状态</label>
+        <select id="statusSel" class="w-120">
+            <option value="">全部</option>
+            <option value="in">在场</option>
+            <option value="out">已离场</option>
+        </select>
+    </div>
+    <button class="btn btn-primary" id="btnSearch">查询</button>
+    <button class="btn btn-plain" id="btnReset">重置</button>
+    <button class="btn btn-primary" id="btnAdd">新增临保</button>
+</div>
+
+<div class="alert info">
+    <div>
+        临保车辆一次停放一条记录：入场时生成「在场」记录，出场结算后自动变为「已离场」并记费。
+        正常流程可由「车牌识别记录」登记入场 / 出场自动生成，也可以在这里补录。
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-head">
+        <div class="card-title">临保车辆 <span class="sub">按停放批次</span></div>
+        <span class="pill" id="listHint">加载中…</span>
+    </div>
+    <div class="table-wrap">
+        <table class="data">
+            <thead>
+            <tr>
+                <th class="nowrap">车牌号</th>
+                <th class="nowrap">车主</th>
+                <th class="nowrap">电话</th>
+                <th class="nowrap">入场时间</th>
+                <th class="nowrap">出场时间</th>
+                <th class="nowrap">费用</th>
+                <th class="nowrap">状态</th>
+                <th>备注</th>
+                <th class="nowrap">操作</th>
+            </tr>
+            </thead>
+            <tbody id="tbody">
+            <tr><td colspan="9" class="empty">加载中…</td></tr>
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<div class="modal-mask" id="editMask">
+    <div class="modal-card">
+        <div class="modal-head" id="editTitle">新增临保</div>
+        <div class="modal-body">
+            <div class="field">
+                <label>车牌号 *</label>
+                <input type="text" id="fPlate" maxlength="20" placeholder="如 粤B12345" />
+            </div>
+            <div class="field">
+                <label>车主</label>
+                <input type="text" id="fOwner" maxlength="60" />
+            </div>
+            <div class="field">
+                <label>联系电话</label>
+                <input type="text" id="fPhone" maxlength="30" />
+            </div>
+            <div class="field">
+                <label>入场时间</label>
+                <input type="datetime-local" id="fEntry" />
+            </div>
+            <div class="field">
+                <label>出场时间</label>
+                <input type="datetime-local" id="fExit" />
+            </div>
+            <div class="field">
+                <label>费用（元）</label>
+                <input type="number" id="fFee" min="0" step="0.01" value="0" />
+            </div>
+            <div class="field">
+                <label>状态</label>
+                <select id="fStatus">
+                    <option value="in">在场</option>
+                    <option value="out">已离场</option>
+                </select>
+            </div>
+            <div class="field">
+                <label>备注</label>
+                <textarea id="fRemark" rows="2"></textarea>
+            </div>
+        </div>
+        <div class="modal-foot">
+            <button class="btn btn-plain" id="btnCancel">取消</button>
+            <button class="btn btn-primary" id="btnSave">保存</button>
+        </div>
+    </div>
+</div>
+
+<script src="../assets/common/js/jquery-1.12.4.js"></script>
+<script src="../config/appsettings.js"></script>
+<script src="../assets/js/api.js"></script>
+<script src="../assets/js/page.js"></script>
+<script>
+    $(function () {
+        var state = { id: 0, rows: [] };
+
+        function toInput(value) {
+            if (!value) { return ''; }
+            return String(value).replace(' ', 'T').substring(0, 16);
+        }
+
+        function toApi(value) {
+            if (!value) { return ''; }
+            return String(value).replace('T', ' ') + (value.length === 16 ? ':00' : '');
+        }
+
+        function nowInput() {
+            var t = new Date();
+            var p = function (n) { return (n < 10 ? '0' : '') + n; };
+            return t.getFullYear() + '-' + p(t.getMonth() + 1) + '-' + p(t.getDate()) + 'T' +
+                p(t.getHours()) + ':' + p(t.getMinutes());
+        }
+
+        function load() {
+            var params = [];
+            var kw = $.trim($('#keyword').val());
+            var status = $('#statusSel').val();
+            if (kw) { params.push('keyword=' + encodeURIComponent(kw)); }
+            if (status) { params.push('status=' + status); }
+            var url = '/parking/temp' + (params.length ? '?' + params.join('&') : '');
+            $('#tbody').html('<tr><td colspan="9" class="empty">加载中…</td></tr>');
+            GB.Api.adminGet(url).done(function (rep) {
+                var rows = (rep && rep.records) || [];
+                state.rows = rows;
+                $('#listHint').text('共 ' + rows.length + ' 条');
+                if (!rows.length) {
+                    $('#tbody').html('<tr><td colspan="9" class="empty">暂无临保车辆</td></tr>');
+                    return;
+                }
+                var html = '';
+                rows.forEach(function (v) {
+                    var status = v.status === 'in'
+                        ? '<span class="pill brand">在场</span>'
+                        : '<span class="pill on">已离场</span>';
+                    html += '<tr data-id="' + v.id + '">' +
+                        '<td class="nowrap plate-no">' + GB.esc(v.plateNo) + '</td>' +
+                        '<td class="nowrap">' + GB.esc(v.owner || '—') + '</td>' +
+                        '<td class="nowrap">' + GB.esc(v.phone || '—') + '</td>' +
+                        '<td class="nowrap">' + GB.esc(v.entryTime || '—') + '</td>' +
+                        '<td class="nowrap">' + GB.esc(v.exitTime || '—') + '</td>' +
+                        '<td class="nowrap money">' + (Number(v.fee) || 0).toFixed(2) + '</td>' +
+                        '<td class="nowrap">' + status + '</td>' +
+                        '<td>' + GB.esc(v.remark || '') + '</td>' +
+                        '<td class="actions nowrap">' +
+                        '<button class="btn btn-plain pt-edit" data-id="' + v.id + '">编辑</button>' +
+                        (v.status === 'in'
+                            ? '<button class="btn btn-primary pt-exit" data-id="' + v.id + '">离场结算</button>'
+                            : '') +
+                        '<button class="btn btn-plain pt-del" data-id="' + v.id + '">删除</button>' +
+                        '</td>' +
+                        '</tr>';
+                });
+                $('#tbody').html(html);
+            }).fail(function (xhr) {
+                $('#tbody').html('<tr><td colspan="9" class="empty">' + GB.esc(GB.Api.errText(xhr, '读取临保车辆失败')) + '</td></tr>');
+            });
+        }
+
+        function openEdit(v, exitMode) {
+            state.id = v ? v.id : 0;
+            $('#editTitle').text(v ? '编辑临保车辆' : '新增临保');
+            $('#fPlate').val(v ? v.plateNo : '');
+            $('#fOwner').val(v ? v.owner : '');
+            $('#fPhone').val(v ? v.phone : '');
+            $('#fEntry').val(v ? toInput(v.entryTime) : nowInput());
+            $('#fExit').val(exitMode ? nowInput() : (v ? toInput(v.exitTime) : ''));
+            $('#fFee').val(v ? (Number(v.fee) || 0) : 0);
+            $('#fStatus').val(exitMode ? 'out' : (v ? v.status : 'in'));
+            $('#fRemark').val(v ? v.remark : '');
+            $('#editMask').addClass('show');
+            setTimeout(function () { $('#fPlate').focus(); }, 50);
+        }
+
+        function closeEdit() { $('#editMask').removeClass('show'); }
+
+        function save() {
+            var plate = $.trim($('#fPlate').val());
+            if (!plate) { GB.toast('请填写车牌号'); $('#fPlate').focus(); return; }
+            var status = $('#fStatus').val();
+            var exitTime = toApi($('#fExit').val());
+            if (status === 'out' && !exitTime) { exitTime = toApi(nowInput()); }
+            var body = {
+                id: state.id,
+                plateNo: plate,
+                owner: $.trim($('#fOwner').val()),
+                phone: $.trim($('#fPhone').val()),
+                entryTime: toApi($('#fEntry').val()),
+                exitTime: exitTime,
+                fee: Number($('#fFee').val()) || 0,
+                status: status,
+                remark: $.trim($('#fRemark').val())
+            };
+            var $btn = $('#btnSave').prop('disabled', true).text('保存中…');
+            GB.Api.adminPost('/parking/temp', body).done(function (rep) {
+                if (rep && rep.success === false) { GB.toast(rep.message || '保存失败'); return; }
+                closeEdit();
+                GB.toast('已保存');
+                load();
+            }).fail(function (xhr) {
+                GB.fail(xhr, '保存临保车辆');
+            }).always(function () {
+                $btn.prop('disabled', false).text('保存');
+            });
+        }
+
+        $('#btnSearch').on('click', load);
+        $('#btnReset').on('click', function () {
+            $('#keyword').val('');
+            $('#statusSel').val('');
+            load();
+        });
+        $('#keyword').on('keydown', function (e) { if (e.keyCode === 13) { load(); } });
+        $('#statusSel').on('change', load);
+        $('#btnAdd').on('click', function () { openEdit(null, false); });
+        $('#btnCancel').on('click', closeEdit);
+        $('#btnSave').on('click', save);
+        $('#editMask').on('click', function (e) { if (e.target === this) { closeEdit(); } });
+
+        $('#tbody').on('click', '.pt-edit', function (e) {
+            e.stopPropagation();
+            var id = $(this).data('id');
+            var v = state.rows.filter(function (x) { return x.id === id; })[0];
+            openEdit(v || null, false);
+        });
+        $('#tbody').on('click', '.pt-exit', function (e) {
+            e.stopPropagation();
+            var id = $(this).data('id');
+            var v = state.rows.filter(function (x) { return x.id === id; })[0];
+            openEdit(v || null, true);
+        });
+        $('#tbody').on('click', '.pt-del', function (e) {
+            e.stopPropagation();
+            var id = $(this).data('id');
+            if (!confirm('确定删除该临保记录？')) { return; }
+            GB.Api.adminDelete('/parking/temp/' + id).done(function (rep) {
+                if (rep && rep.success === false) { GB.toast(rep.message || '删除失败'); return; }
+                GB.toast('已删除');
+                load();
+            }).fail(function (xhr) { GB.fail(xhr, '删除临保车辆'); });
+        });
+
+        load();
+    });
+</script>
+</body>
+</html>

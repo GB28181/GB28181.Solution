@@ -662,6 +662,11 @@
         var playSeq = 0;             // 播放请求序号：异步取地址期间若已停止/切换，丢弃过期回调
         var retryAction = null;      // 画面覆盖层「重试」要执行的动作
         var streamMeta = { width: 0, height: 0, codec: '' };
+        var stallTimer = null;       // 画面停滞看门狗
+        var stallBase = null;        // { t: 上次 currentTime, ts: 采样时间 }
+        var stallSame = 0;           // currentTime 连续未前进的秒数
+        var recoverLevel = 0;        // 本次停滞已执行的恢复级别
+        var hiddenReturnTs = 0;      // 最近一次从后台切回前台的时刻（用于区分「用户主动暂停」）
 
         $('#ctlDevice').text(deviceId || '—');
 
@@ -1066,6 +1071,25 @@
             } catch (err) { /* 交给服务端心跳超时清理 */ }
         });
 
+        /* 切到其它窗口再回来：后台标签页的定时器会被节流甚至冻结，
+           ① KeepAlive 可能没按时发出，服务端 180 秒心跳超时会把流停掉；
+           ② MSE / WebRTC 的解码渲染可能停在旧位置：画面不动，但网络仍在收流，
+              「码率」取自收包字节数，所以看起来还在正常跳动。
+           回到前台时补发一次心跳，并尽快判定画面是否还在前进（不前进就逐级自愈）。 */
+        document.addEventListener('visibilitychange', function () {
+            if (document.hidden) { return; }
+            hiddenReturnTs = Date.now();
+            if (session) {
+                GB.Api.keepAlive({ gbid: session.gbid, sessionid: session.sessionid, sequence: session.sequence })
+                    .fail(function (xhr) { GB.log('#logBox', 'KeepAlive 失败：' + GB.Api.errText(xhr), 'err'); });
+            }
+            statPrev = null;   // 码率/帧率重新采样，避免把后台这段时间算成一个巨大的瞬时值
+            decPrev = null;
+            if (!stallTimer) { return; }
+            // 先给浏览器一点时间自行恢复渲染，再判定是否卡住
+            setTimeout(function () { if (!document.hidden) { checkStall(1); } }, 1200);
+        });
+
         /* 点播后设备要过几秒才推流到流媒体服务器。判定本次流的三条依据（按优先级）：
            1) 流名在点播前不存在（首次推流）；
            2) 该通道上次成功用过的流名（固定 SSRC 复用同一个流名）；
@@ -1116,7 +1140,9 @@
                     } else {
                         GB.log('#logBox', '未找到本次推流，可点「查找媒体流」重试', 'err');
                         setState('等待媒体流', 'off');
-                        showMask('点播未完成', '设备未在预期时间内推流，可稍后重试', function () { findStream(1); });
+                        // 重试必须重新点播：旧会话可能已经在设备侧消失（摄像头重启/换端口），
+                        // 只重复等流会一直等不到。
+                        showMask('点播未完成', '设备未在预期时间内推流，可稍后重试', function () { startPreview(); });
                     }
                     return;
                 }
@@ -1164,7 +1190,8 @@
                 } else {
                     GB.log('#logBox', '媒体服务器上暂未出现流 ' + name + '，可稍后点「重新播放」重试', 'err');
                     setState('等待媒体流', 'off');
-                    showMask('点播未完成', '媒体服务器上暂未出现流 ' + name, function () { waitForStream(name, 1); });
+                    // 同上：设备可能已重启、旧的 SSRC 不会再推流，重试要重新协商
+                    showMask('点播未完成', '媒体服务器上暂未出现流 ' + name, function () { startPreview(); });
                 }
             }).fail(function (xhr) {
                 GB.log('#logBox', GB.fail(xhr, '查询媒体流失败'), 'err');
@@ -1537,6 +1564,7 @@
             statPrev = null;
             statBusy = false;
             decPrev = null;
+            stopStallWatch();
         }
 
         function startStats() {
@@ -1548,6 +1576,118 @@
             }
             tickStats();
             statTimer = setInterval(tickStats, 1000);
+            startStallWatch();
+        }
+
+        /* -------- 画面停滞兜底：切窗口 / 后台冻结回来后的自愈 --------
+         * 现象：页面在后台待一段时间后回来，画面停住不动，但「码率」还在跳。
+         * 原因：码率取自网络收包（WebRTC bytesReceived / flv.js 下载速率），流还在传；
+         * 而 <video> 的解码渲染停在了旧位置（MSE 缓冲 / WebRTC 渲染被挂起）。
+         * 这里用 currentTime 是否前进判断画面是否卡住，逐级恢复：
+         * 跳到最新画面 → 重建播放器 → 检查媒体流是否还在（不在就重新点播）。 */
+        function startStallWatch() {
+            stopStallWatch();
+            var v = $('#video')[0];
+            stallBase = { t: v ? v.currentTime : 0, ts: Date.now() };
+            stallTimer = setInterval(function () { checkStall(5); }, 1000);
+        }
+
+        function stopStallWatch() {
+            if (stallTimer) { clearInterval(stallTimer); stallTimer = null; }
+            stallBase = null;
+            stallSame = 0;
+            recoverLevel = 0;
+        }
+
+        function checkStall(limitSec) {
+            var v = $('#video')[0];
+            if (!v || !currentStream) { return; }
+            // 页面在后台时既不判定也不恢复：后台节流下恢复动作没意义，还会反复重建播放器
+            if (document.hidden) { return; }
+            if ($('#video').is(':hidden') || $('#playerMask').is(':visible')) {
+                stallBase = { t: v.currentTime, ts: Date.now() };
+                stallSame = 0;
+                return;
+            }
+            var now = Date.now();
+            if (!stallBase) { stallBase = { t: v.currentTime, ts: now }; return; }
+            // 还没有解出任何一帧（videoWidth=0）：会话正在等设备的关键帧，
+            // 此时重建播放器只会重新走一遍等待，反而把首帧时间拖得更长
+            if (!v.videoWidth) {
+                stallBase = { t: v.currentTime, ts: now };
+                stallSame = 0;
+                recoverLevel = 0;
+                return;
+            }
+            // 用户自己点了暂停：不要和用户抢控制权（从后台切回来 15 秒内的暂停仍按异常处理）
+            if (v.paused && now - hiddenReturnTs > 15000) {
+                stallBase = { t: v.currentTime, ts: now };
+                stallSame = 0;
+                return;
+            }
+            if (v.currentTime > stallBase.t + 0.001) {
+                stallBase = { t: v.currentTime, ts: now };
+                if (stallSame > 0) {
+                    stallSame = 0;
+                    recoverLevel = 0;
+                    setState('播放中', 'on');
+                    GB.log('#logBox', '画面已恢复', 'ok');
+                }
+                return;
+            }
+            stallSame = (now - stallBase.ts) / 1000;
+            if (stallSame < (limitSec || 5)) { return; }
+
+            recoverLevel++;
+            stallBase = { t: v.currentTime, ts: now };   // 重置观察窗口，给本轮恢复留出时间
+            if (recoverLevel === 1) {
+                // 最轻的手段：追到最新缓冲位置（MSE 停在旧缓冲时最有效），必要时重新 play
+                var seeked = false;
+                try {
+                    if (v.buffered && v.buffered.length) {
+                        var end = v.buffered.end(v.buffered.length - 1);
+                        if (end - v.currentTime > 0.8) { v.currentTime = Math.max(0, end - 0.3); seeked = true; }
+                    }
+                } catch (e) { }
+                if (seeked || v.paused) { safePlay(v.play()); }
+                setState('恢复播放', 'brand');
+                GB.log('#logBox', '画面停止前进（码率仍在更新），尝试' + (seeked ? '跳到最新画面' : '重新播放'), 'err');
+                return;
+            }
+            if (recoverLevel === 2) {
+                // 先确认流还在不在：不在（后台心跳超时被平台停流）就重新点播，在就重建播放器
+                setState('恢复播放', 'brand');
+                checkStreamAlive(function () {
+                    GB.log('#logBox', '画面仍未恢复，重建播放器', 'err');
+                    playCurrent();
+                });
+                return;
+            }
+        }
+
+        /** 画面持续不动时：查媒体服务器上当前流是否还在，不在则重新点播；在则交给 onAlive 处理 */
+        function checkStreamAlive(onAlive) {
+            var stream = currentStream;
+            var msType = ACTIVE_MS ? String(GB.Api.field(ACTIVE_MS, ['type'], '')).toLowerCase() : '';
+            var alive = function () {
+                if (typeof onAlive === 'function') { onAlive(); return; }
+                setState('画面停止', 'off');
+                showMask('画面已停止', '媒体流仍在推流，但画面没有前进，可点「重试」重新拉流', function () { playCurrent(); });
+            };
+            var giveUp = function () {
+                setState('画面停止', 'off');
+                showMask('画面已停止', '画面长时间没有前进，可点「重试」重新拉流', function () { playCurrent(); });
+            };
+            if (msType !== 'zlm' && msType !== 'builtin') { alive(); return; }
+            GB.Api.listStreams().done(function (reply) {
+                if (!currentStream || currentStream !== stream) { return; }
+                var streams = GB.Api.field(reply, ['streams'], []) || [];
+                for (var i = 0; i < streams.length; i++) {
+                    if (GB.Api.field(streams[i], ['stream'], '') === stream) { alive(); return; }
+                }
+                GB.log('#logBox', '媒体流 ' + stream + ' 已不在媒体服务器上，重新点播', 'err');
+                startPreview();
+            }).fail(giveUp);
         }
 
         function tickStats() {
@@ -1859,13 +1999,14 @@
         /** 云台指令目标：优先当前点播通道，其次目录选中的通道，最后设备编码 */
         function ptzTarget() {
             if (session && session.gbid) { return session.gbid; }
-            var ch = $.trim($('#channelSel').val());
-            return ch || deviceId || '';
+            // 通道目录还没加载完时，channelSel 为空，这里必须回落到入口地址带入的通道，
+            // 否则云台会静默打到设备编码上（多通道设备的云台集中挂在通道上）。
+            return currentChannelId() || deviceId || '';
         }
 
         function syncPtzTarget() {
             /* 只显示当前点播 / 选中的通道编码，不回落成设备编码 */
-            var ch = (session && session.gbid) || $.trim($('#channelSel').val()) || '';
+            var ch = (session && session.gbid) || currentChannelId();
             $('#ptzTarget').text(ch || '未选择通道');
         }
 

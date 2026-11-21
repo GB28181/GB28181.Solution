@@ -5,6 +5,10 @@
     <title>人数识别</title>
     <link rel="stylesheet" href="../assets/css/admin.css" />
     <link rel="stylesheet" href="../assets/css/vision.css" />
+    <style>
+        /* 画面区：按 16:9 限制最大尺寸，右侧留出指标/检测目标面板，画面本身尽量放大 */
+        .canvas-wrap { max-width: min(100%, calc(58vh * 16 / 9)); margin: 0 auto; }
+    </style>
 </head>
 <body>
 
@@ -34,6 +38,8 @@
                 <label><input type="checkbox" id="chkRegion" /> 划定区域（滞留/拥挤）</label>
                 <button class="btn btn-plain" id="btnClearZone">清除所画</button>
                 <div class="grow"></div>
+                <button class="btn btn-plain" id="btnUpload">上传图片测试</button>
+                <input type="file" id="fileUpload" accept="image/*" style="display:none;" />
                 <button class="btn btn-primary" id="btnStart">开始识别</button>
                 <button class="btn btn-danger" id="btnStop" disabled>停止</button>
             </div>
@@ -43,6 +49,7 @@
             </div>
         </div>
     </div>
+    <div class="vision-right">
     <div class="card">
         <div class="card-head"><div class="card-title">实时指标</div></div>
         <div class="card-body">
@@ -71,20 +78,34 @@
             </p>
         </div>
     </div>
-</div>
-
-<div class="card" style="margin-top:12px;">
-    <div class="card-head">
-        <div class="card-title">检测目标</div>
-        <span class="pill" id="targetPill">0 个</span>
+    <div class="card">
+        <div class="card-head">
+            <div class="card-title">检测目标</div>
+            <span class="pill" id="targetPill">0 个</span>
+        </div>
+        <div class="card-body" style="max-height:46vh; overflow:auto;">
+            <table class="table">
+                <thead>
+                    <tr><th>#</th><th>类别</th><th>置信度</th><th>X</th><th>Y</th><th>宽</th><th>高</th></tr>
+                </thead>
+                <tbody id="targetBody"><tr><td colspan="7" class="empty">尚未开始识别</td></tr></tbody>
+            </table>
+        </div>
     </div>
-    <div class="card-body">
-        <table class="table">
-            <thead>
-                <tr><th>#</th><th>类别</th><th>置信度</th><th>X</th><th>Y</th><th>宽</th><th>高</th></tr>
-            </thead>
-            <tbody id="targetBody"><tr><td colspan="7" class="empty">尚未开始识别</td></tr></tbody>
-        </table>
+    <div class="card">
+        <div class="card-head">
+            <div class="card-title">业务事件</div>
+            <span class="pill" id="eventPill">0 条</span>
+        </div>
+        <div class="card-body" style="max-height:30vh; overflow:auto;">
+            <table class="table">
+                <thead>
+                    <tr><th>时间</th><th>类型</th><th>规则</th><th>目标</th><th>方向</th><th>停留</th><th>画面</th></tr>
+                </thead>
+                <tbody id="eventBody"><tr><td colspan="7" class="empty">尚无事件（进入/离开/滞留/越线）</td></tr></tbody>
+            </table>
+        </div>
+    </div>
     </div>
 </div>
 
@@ -99,6 +120,7 @@ $(function () {
     var running = false;          // 识别任务是否在跑
     var snapTimer = null;         // 快照刷新定时器
     var statusTimer = null;       // 状态轮询定时器
+    var eventsTimer = null;       // 事件列表轮询定时器
     var zone = null;              // 已画的 虚拟线/区域（归一化 0~1）
     var drawMode = '';            // 'line' | 'region' | ''
     var linePts = [];             // 正在画的线点（最多2）
@@ -111,6 +133,23 @@ $(function () {
         if (channelId && channelId !== deviceId) { arr.push('channel=' + encodeURIComponent(channelId)); }
         GB.nav('/pages/videovision.html?' + arr.join('&'));
     });
+
+    /* 页面打开时同步已有识别任务：任务若已在运行（从其它页面或接口启动、或页面被刷新），
+       直接进入轮询并显示快照，避免误显示「尚未开始识别」而看不到画面。 */
+    function syncExistingTask() {
+        if (!channelId) { return; }
+        GB.Api.visionStatus(channelId).done(function (rep) {
+            var d = data(rep);
+            if (!d || d.status !== 'running') { return; }
+            running = true;
+            setTaskState('running', '运行中');
+            $('#btnStart').prop('disabled', true);
+            $('#btnStop').prop('disabled', false);
+            $('#cvPlaceholder').hide();
+            startPolling();
+        });
+    }
+    syncExistingTask();
 
     /* ---------------- 响应解析 ---------------- */
     function data(rep) {
@@ -125,6 +164,14 @@ $(function () {
     /* ---------------- Canvas 画 虚拟线 / 区域 ---------------- */
     var cv = document.getElementById('cv');
     var ctx = cv.getContext('2d');
+
+    /* 快照缓冲：JPEG 只在后台解码一次并画进离屏 canvas，
+       画布刷新与「画线/画区域」的每次重绘都只做内存拷贝，不再发网络请求。 */
+    var snapBuf = document.createElement('canvas');
+    snapBuf.width = cv.width;
+    snapBuf.height = cv.height;
+    var snapBufCtx = snapBuf.getContext('2d');
+    var hasSnap = false;
 
     function drawCanvas(baseImg) {
         ctx.clearRect(0, 0, cv.width, cv.height);
@@ -211,9 +258,9 @@ $(function () {
                 linePts = [];
                 drawMode = '';
                 GB.toast('虚拟线已设置');
-                loadSnapshotForCanvas();
+                redrawCanvas();
             } else {
-                loadSnapshotForCanvas();
+                redrawCanvas();
             }
         } else if (drawMode === 'region') {
             regionPts.push({ x: nx, y: ny });
@@ -232,7 +279,7 @@ $(function () {
                     GB.toast('区域已设置');
                 }
             }
-            loadSnapshotForCanvas();
+            redrawCanvas();
         }
     });
 
@@ -243,7 +290,7 @@ $(function () {
         } else {
             if (zone) { zone.enableLine = false; }
             drawMode = '';
-            loadSnapshotForCanvas();
+            redrawCanvas();
         }
     });
     $('#chkRegion').on('change', function () {
@@ -253,24 +300,52 @@ $(function () {
         } else {
             if (zone) { zone.enableRegion = false; }
             drawMode = '';
-            loadSnapshotForCanvas();
+            redrawCanvas();
         }
     });
     $('#btnClearZone').on('click', function () {
         zone = null; linePts = []; regionPts = []; drawMode = '';
         $('#chkLine').prop('checked', false);
         $('#chkRegion').prop('checked', false);
-        loadSnapshotForCanvas();
+        redrawCanvas();
         GB.toast('已清除');
     });
 
+    /* 快照刷新：一次请求结束再排下一次（不用固定间隔，避免请求堆积把浏览器连接占满）；
+       画面绘制过程中暂停请求，避免快照回来把正在画的线/区域盖掉。 */
+    var snapImg = new Image();
+    snapImg.decoding = 'async';
+    var snapTimer = null;
+    var snapLoading = false;
+
     function loadSnapshotForCanvas() {
         if (!running) { drawCanvas(null); return; }
-        var img = new Image();
-        img.crossOrigin = 'anonymous';
-        img.onload = function () { drawCanvas(img); };
-        img.onerror = function () { /* 快照暂不可用（任务刚停/断流），保留当前画布 */ };
-        img.src = GB.Api.visionSnapshotUrl(channelId) + '&t=' + Date.now();
+        if (snapLoading) { return; }
+        if (drawMode !== '') { scheduleSnapshot(600); return; }
+        snapLoading = true;
+        snapImg.onload = function () {
+            snapLoading = false;
+            snapBufCtx.drawImage(snapImg, 0, 0, snapBuf.width, snapBuf.height);
+            hasSnap = true;
+            redrawCanvas();
+            scheduleSnapshot(400);
+        };
+        snapImg.onerror = function () {
+            snapLoading = false;
+            scheduleSnapshot(1500);
+        };
+        snapImg.src = GB.Api.visionSnapshotUrl(channelId) + '&t=' + Date.now();
+    }
+
+    function scheduleSnapshot(delay) {
+        if (!running) { return; }
+        if (snapTimer) { clearTimeout(snapTimer); }
+        snapTimer = setTimeout(function () { snapTimer = null; loadSnapshotForCanvas(); }, delay);
+    }
+
+    /** 只重绘画布（缓冲底图 + 虚拟线/区域），不发网络请求，供点击绘制时即时反馈。 */
+    function redrawCanvas() {
+        drawCanvas(hasSnap ? snapBuf : null);
     }
 
     /* ---------------- 开始 / 停止 识别 ---------------- */
@@ -334,14 +409,17 @@ $(function () {
 
     function startPolling() {
         stopPolling();
-        statusTimer = setInterval(pollStatus, 2000);
-        snapTimer = setInterval(loadSnapshotForCanvas, 500);
+        statusTimer = setInterval(pollStatus, 3000);
+        eventsTimer = setInterval(loadEvents, 5000);
         pollStatus();
+        loadEvents();
         loadSnapshotForCanvas();
     }
     function stopPolling() {
         if (statusTimer) { clearInterval(statusTimer); statusTimer = null; }
-        if (snapTimer) { clearInterval(snapTimer); snapTimer = null; }
+        if (eventsTimer) { clearInterval(eventsTimer); eventsTimer = null; }
+        if (snapTimer) { clearTimeout(snapTimer); snapTimer = null; }
+        snapLoading = false;
     }
 
     function pollStatus() {
@@ -382,21 +460,144 @@ $(function () {
             $('#mFps').text(Math.round(m.fps || 0));
             $('#livePill').text('运行中').removeClass('on off').addClass('on');
 
-            var targets = d.targets || [];
-            $('#targetPill').text(targets.length + ' 个');
-            if (!targets.length) {
-                $('#targetBody').html('<tr><td colspan="7" class="empty">当前画面未检测到目标</td></tr>');
-            } else {
-                var html = '';
-                targets.forEach(function (b, i) {
-                    html += '<tr><td>' + (i + 1) + '</td><td>' + GB.esc(b.className || '') +
-                        '</td><td>' + (b.confidence || 0).toFixed(2) +
-                        '</td><td>' + Math.round(b.x) + '</td><td>' + Math.round(b.y) +
-                        '</td><td>' + Math.round(b.width) + '</td><td>' + Math.round(b.height) + '</td></tr>';
-                });
-                $('#targetBody').html(html);
-            }
+            renderTargets(d.targets || [], '当前画面未检测到目标');
         }).fail(function () { /* 轮询失败忽略 */ });
+    }
+
+    /* 事件列表：直接查库（带 id + 联动截图），不依赖内存环。
+       内容没变化就不重建 DOM，避免每次轮询都重排表格造成页面卡顿。 */
+    var eventsSig = '';
+    function loadEvents() {
+        GB.Api.visionEvents(channelId, '', 30).done(function (rep) {
+            var d = rep && rep.respCode === '200' ? rep.data : null;
+            var list = d ? (d.events || []) : [];
+            var sig = list.length + '|' + list.map(function (e) { return e.id; }).join(',');
+            if (sig === eventsSig) { return; }
+            eventsSig = sig;
+            renderEvents(list);
+        }).fail(function () { /* 轮询失败忽略 */ });
+    }
+
+    var targetsSig = '';
+    function renderTargets(targets, emptyText) {
+        var sig = targets.length + '|' + JSON.stringify(targets);
+        if (sig === targetsSig) { return; }
+        targetsSig = sig;
+        $('#targetPill').text(targets.length + ' 个');
+        if (!targets.length) {
+            $('#targetBody').html('<tr><td colspan="7" class="empty">' + (emptyText || '未检测到目标') + '</td></tr>');
+            return;
+        }
+        var html = '';
+        targets.forEach(function (b, i) {
+            html += '<tr><td>' + (i + 1) + '</td><td>' + GB.esc(b.className || '') +
+                '</td><td>' + (b.confidence || 0).toFixed(2) +
+                '</td><td>' + Math.round(b.x) + '</td><td>' + Math.round(b.y) +
+                '</td><td>' + Math.round(b.width) + '</td><td>' + Math.round(b.height) + '</td></tr>';
+        });
+        $('#targetBody').html(html);
+    }
+
+    function renderEvents(events) {
+        $('#eventPill').text((events || []).length + ' 条');
+        if (!events || !events.length) {
+            $('#eventBody').html('<tr><td colspan="7" class="empty">尚无事件（进入/离开/滞留/越线）</td></tr>');
+            return;
+        }
+        var kindMap = { Entered: '进入', Exited: '离开', Dwell: '滞留', LineCrossed: '越线' };
+        var html = '';
+        events.forEach(function (e) {
+            var t = e.timestampMs ? new Date(e.timestampMs).toLocaleTimeString('zh-CN', { hour12: false }) : '';
+            var kind = kindMap[e.kind] || e.kind || '';
+            var rule = e.ruleType === 'line' ? (e.ruleId || '警戒线') : (e.ruleId || '检测区域');
+            var target = (e.className || '') + (e.trackId != null ? ' #' + e.trackId : '');
+            var stay = (e.insideMs && e.insideMs > 0) ? (e.insideMs / 1000).toFixed(1) + 's' : '';
+            var shot = e.hasSnapshot && e.id ? '<a href="' + GB.Api.visionEventSnapshotUrl(e.id) +
+                '" target="_blank" class="btn btn-plain" style="padding:0 6px;line-height:20px;">图</a>' : '';
+            html += '<tr><td>' + GB.esc(t) + '</td><td>' + GB.esc(kind) + '</td><td>' + GB.esc(rule) +
+                '</td><td>' + GB.esc(target) + '</td><td>' + GB.esc(e.direction || '') +
+                '</td><td>' + GB.esc(stay) + '</td><td>' + shot + '</td></tr>';
+        });
+        $('#eventBody').html(html);
+    }
+
+    /* ---------------- 上传图片测试（不依赖设备在线） ---------------- */
+    $('#btnUpload').on('click', function () {
+        if (running) { GB.toast('请先「停止」实时识别，再上传图片测试'); return; }
+        $('#fileUpload').val('').trigger('click');
+    });
+    $('#fileUpload').on('change', function () {
+        var f = this.files && this.files[0];
+        if (!f) { return; }
+        if (f.type && f.type.indexOf('image/') !== 0) { GB.toast('请选择图片文件'); return; }
+        if (f.size > 12 * 1024 * 1024) { GB.toast('图片过大（超过 12MB），请压缩后再试'); return; }
+        var reader = new FileReader();
+        reader.onload = function () { detectUploadedImage(reader.result, f.name); };
+        reader.onerror = function () { GB.toast('图片读取失败'); };
+        reader.readAsDataURL(f);
+    });
+
+    /* 图片按等比缩放居中画进画布，返回映射参数（原图坐标 -> 画布坐标） */
+    function drawContain(img) {
+        var s = Math.min(cv.width / img.width, cv.height / img.height);
+        var w = img.width * s, h = img.height * s;
+        var ox = (cv.width - w) / 2, oy = (cv.height - h) / 2;
+        ctx.fillStyle = '#111';
+        ctx.fillRect(0, 0, cv.width, cv.height);
+        ctx.drawImage(img, ox, oy, w, h);
+        return { s: s, ox: ox, oy: oy };
+    }
+
+    function drawTargets(targets, fit) {
+        targets.forEach(function (b) {
+            var x = fit.ox + b.x * fit.s, y = fit.oy + b.y * fit.s;
+            var w = b.width * fit.s, h = b.height * fit.s;
+            ctx.strokeStyle = '#22c55e';
+            ctx.lineWidth = 2;
+            ctx.strokeRect(x, y, w, h);
+            var label = (b.className || '') + ' ' + (b.confidence || 0).toFixed(2);
+            ctx.font = 'bold 13px sans-serif';
+            var tw = ctx.measureText(label).width;
+            var ly = Math.max(0, y - 16);
+            ctx.fillStyle = 'rgba(34,197,94,0.85)';
+            ctx.fillRect(x, ly, tw + 8, 16);
+            ctx.fillStyle = '#04240f';
+            ctx.fillText(label, x + 4, ly + 12);
+        });
+    }
+
+    function detectUploadedImage(dataUrl, name) {
+        var img = new Image();
+        img.onload = function () {
+            var fit = drawContain(img);
+            $('#cvPlaceholder').hide();
+            setTaskState('running', '图片测试');
+            $('#livePill').text('图片测试').removeClass('on off').addClass('on');
+            $('#liveSub').text('上传图片检测' + (name ? '：' + name : ''));
+            $('#mCount').text(0);
+            $('#mEnter').text(0);
+            $('#mLeave').text(0);
+            $('#mRegion').text(0);
+            $('#mCrowd').text('0.00');
+            $('#mFps').text(0);
+            $('#targetPill').text('检测中…');
+            GB.Api.visionDetectImage({
+                imageBase64: dataUrl,
+                confidence: parseFloat($('#inpConf').val()) || 0.5
+            }).done(function (rep) {
+                var d = data(rep);
+                if (!d) { fail(rep, '图片检测失败'); return; }
+                drawTargets(d.targets || [], fit);
+                $('#mCount').text(d.count || 0);
+                renderTargets(d.targets || [], '图片中未检测到目标');
+                GB.toast('图片检测完成：' + (d.count || 0) + ' 个目标，耗时 ' + (d.costMs || 0) + 'ms');
+            }).fail(function (xhr) {
+                GB.fail(xhr, '图片检测失败');
+                $('#targetPill').text('0 个');
+            });
+        };
+        img.onerror = function () { GB.toast('图片加载失败'); };
+        img.src = dataUrl;
     }
 
     $(window).on('beforeunload', stopPolling);

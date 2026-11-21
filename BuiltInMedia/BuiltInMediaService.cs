@@ -212,5 +212,14 @@ namespace GB28181.BuiltInMedia
         {
             BuiltInStreamRegistry.StreamSubDirResolver = resolver;
         }
+
+        /// <summary>
+        /// 参数为流名（SSRC 8 位大写十六进制），返回是否已向设备发出关键帧请求。
+        /// 新观看端接入时调用，用于把「等设备下一个 I 帧」的几秒绿屏缩短到 1 秒内。
+        /// </summary>
+        public static void SetKeyFrameRequester(Func<string, bool> requester)
+        {
+            BuiltInStreamRegistry.KeyFrameRequester = requester;
+        }
     }
 }

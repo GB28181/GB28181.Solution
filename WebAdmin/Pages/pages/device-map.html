@@ -1,0 +1,417 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8" />
+    <title>设备位置</title>
+    <link rel="stylesheet" href="../assets/css/admin.css" />
+    <style>
+        html, body { height: 100%; }
+        body {
+            margin: 0;
+            padding: 12px;
+            box-sizing: border-box;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            background: #f4f6fb;
+            overflow: hidden;
+        }
+        .toolbar { padding: 10px 14px; gap: 8px; margin: 0; flex: none; }
+        .toolbar .spacer { flex: 1; }
+        .coord-hint { font-size: 12px; color: var(--text-secondary); white-space: nowrap; }
+        #mapWrap {
+            position: relative;
+            flex: 1;
+            min-height: 260px;
+            border-radius: 10px;
+            overflow: hidden;
+            background: #e8eef8;
+            box-shadow: 0 1px 2px rgba(15, 23, 42, .08);
+        }
+        #map { position: absolute; inset: 0; }
+        #mapEmpty {
+            position: absolute;
+            inset: 0;
+            display: none;
+            align-items: center;
+            justify-content: center;
+            flex-direction: column;
+            gap: 8px;
+            padding: 24px;
+            text-align: center;
+            background: rgba(244, 246, 251, .88);
+            color: var(--text-secondary);
+            font-size: 13px;
+            z-index: 5;
+        }
+        #mapEmpty.show { display: flex; }
+        #mapEmpty .big { font-size: 15px; font-weight: 600; color: #334155; }
+
+        /* 地图信息窗：设备概况 + 通道列表 */
+        .dv-pop { width: 286px; padding: 2px 2px 4px; font-size: 13px; color: #334155; }
+        .dv-pop-head { display: flex; align-items: center; gap: 8px; padding-right: 18px; }
+        .dv-pop-name {
+            font-size: 14px; font-weight: 600; color: #0f172a;
+            overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+        }
+        .dv-pop-state {
+            flex: none; font-size: 11px; line-height: 16px; padding: 0 6px; border-radius: 8px;
+            background: #e2e8f0; color: #64748b;
+        }
+        .dv-pop-state.online { background: #dcfce7; color: #15803d; }
+        .dv-pop-code { margin-top: 3px; font-size: 12px; color: #94a3b8; font-family: Consolas, Menlo, monospace; }
+        .dv-pop-loc { margin-top: 6px; font-size: 12px; color: #475569; line-height: 18px; word-break: break-all; }
+        .dv-pop-src {
+            display: inline-block; margin-left: 6px; padding: 0 5px; border-radius: 8px;
+            background: #eff6ff; color: #2563eb; font-size: 11px; line-height: 16px;
+        }
+        .dv-pop-sub {
+            display: flex; align-items: center; gap: 6px;
+            margin: 10px 0 6px; padding-top: 8px; border-top: 1px dashed #e2e8f0;
+            font-size: 12px; font-weight: 600; color: #475569;
+        }
+        .dv-pop-sub em { font-style: normal; font-weight: 400; color: #94a3b8; }
+        .dv-pop-channels { max-height: 184px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
+        .dv-ch {
+            display: flex; align-items: center; gap: 8px; width: 100%;
+            padding: 7px 9px; border: 1px solid #e2e8f0; border-radius: 7px;
+            background: #f8fafc; color: #334155; font-size: 12px; text-align: left;
+            cursor: pointer; transition: background .15s, border-color .15s;
+        }
+        .dv-ch:hover { background: #eff6ff; border-color: #bfdbfe; color: #1d4ed8; }
+        .dv-ch .dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: #60a5fa; }
+        .dv-ch-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .dv-ch-arrow { flex: none; color: #94a3b8; }
+        .dv-pop-empty { padding: 10px 2px; color: #94a3b8; font-size: 12px; }
+    </style>
+</head>
+<body>
+    <div class="toolbar">
+        <input type="text" id="search" class="w-220" placeholder="搜索设备名称 / 编码 / 位置" />
+        <button type="button" class="btn btn-primary" id="btnRefresh">刷新</button>
+        <button type="button" class="btn btn-plain" id="btnFit">全览</button>
+        <span class="spacer"></span>
+        <span class="coord-hint" id="mapStat">加载中…</span>
+    </div>
+    <div id="mapWrap">
+        <div id="map"></div>
+        <div id="mapEmpty">
+            <div class="big">暂无已配置位置的设备</div>
+            <div>请在「设备管理 → 编辑设备」中填写省市区、安装位置和经纬度，设备就会显示在这里。</div>
+        </div>
+    </div>
+
+    <script src="../assets/common/js/jquery-1.12.4.js"></script>
+    <script src="../config/appsettings.js"></script>
+    <script>
+        /* 百度地图 JS API 不支持异步插入（内部依赖 document.write），必须在解析期写入脚本标签 */
+        (function () {
+            var ak = (window.APP_CONFIG || {}).baiduMapAk;
+            if (!ak) { return; }
+            document.write('<script src="https://api.map.baidu.com/api?type=webgl&v=1.0&ak=' +
+                encodeURIComponent(ak) + '"><\/script>');
+        })();
+    </script>
+    <script src="../assets/js/api.js"></script>
+    <script src="../assets/js/page.js"></script>
+    <script>
+        (function () {
+            'use strict';
+
+            var B = null; /* BMapGL 脚本异步加载，initMap 时再取 */
+            var map = null;
+            var mapReady = false;
+            var devices = [];
+            var channelsByDevice = {};
+            var overlays = [];
+            var infoWindow = null;
+
+            /* ---------- 摄像头标识：在线蓝色 / 离线灰色 ---------- */
+            function cameraIcon(color, ring) {
+                var svg =
+                    '<svg xmlns="http://www.w3.org/2000/svg" width="36" height="46" viewBox="0 0 36 46">' +
+                    '<path d="M18 1.5C9.4 1.5 2.5 8.4 2.5 17c0 11.2 15.5 27.5 15.5 27.5S33.5 28.2 33.5 17C33.5 8.4 26.6 1.5 18 1.5z" ' +
+                    'fill="' + color + '" stroke="#ffffff" stroke-width="2.5"/>' +
+                    '<rect x="8.5" y="12.5" width="19" height="12.5" rx="2.4" fill="#ffffff"/>' +
+                    '<circle cx="18" cy="18.7" r="4" fill="' + ring + '"/>' +
+                    '<circle cx="18" cy="18.7" r="1.8" fill="#ffffff"/>' +
+                    '<path d="M12 12.5l1.6-2.6h8.8l1.6 2.6z" fill="#ffffff"/>' +
+                    '</svg>';
+                return new B.Icon('data:image/svg+xml;charset=UTF-8,' + encodeURIComponent(svg),
+                    new B.Size(36, 46), { anchor: new B.Size(18, 44) });
+            }
+            var ICON_ONLINE = null;
+            var ICON_OFFLINE = null;
+
+            function esc(s) {
+                return GB.esc(s === null || s === undefined ? '' : s);
+            }
+
+            function deviceName(d) {
+                return d.alias || d.deviceId || '';
+            }
+
+            function hasCoord(lng, lat) {
+                if (lng === null || lat === null || lng === undefined || lat === undefined) { return false; }
+                var x = Number(lng), y = Number(lat);
+                if (!isFinite(x) || !isFinite(y)) { return false; }
+                if (x === 0 && y === 0) { return false; }
+                return x >= -180 && x <= 180 && y >= -90 && y <= 90;
+            }
+
+            function deviceChannels(d) {
+                return channelsByDevice[d.deviceId] || [];
+            }
+
+            /* 定位优先用设备资料里的坐标；没有则取该设备任一通道上报的坐标（国标目录 Longitude/Latitude） */
+            function resolvePosition(d) {
+                if (hasCoord(d.longitude, d.latitude)) {
+                    return { lng: Number(d.longitude), lat: Number(d.latitude), fromChannel: false };
+                }
+                var list = deviceChannels(d);
+                for (var i = 0; i < list.length; i++) {
+                    if (hasCoord(list[i].longitude, list[i].latitude)) {
+                        return { lng: Number(list[i].longitude), lat: Number(list[i].latitude), fromChannel: true };
+                    }
+                }
+                return null;
+            }
+
+            /* GB28181 / GPS 坐标为 WGS84，百度地图使用 BD09，渲染前转换（与 GpsMap 一致） */
+            function wgs84ToBd09(lng, lat) {
+                var pi = Math.PI;
+                if (lng < 73.66 || lng > 135.05 || lat < 3.86 || lat > 53.55) {
+                    return { lng: lng, lat: lat };
+                }
+                var a = 6378245.0, ee = 0.00669342162296594323;
+                var dlat = transformLat(lng - 105.0, lat - 35.0);
+                var dlng = transformLng(lng - 105.0, lat - 35.0);
+                var radlat = lat / 180.0 * pi;
+                var magic = Math.sin(radlat);
+                magic = 1 - ee * magic * magic;
+                var sqrtmagic = Math.sqrt(magic);
+                dlat = (dlat * 180.0) / ((a * (1 - ee)) / (magic * sqrtmagic) * pi);
+                dlng = (dlng * 180.0) / (a / sqrtmagic * Math.cos(radlat) * pi);
+                var glng = lng + dlng, glat = lat + dlat;
+
+                var x = glng, y = glat;
+                var z = Math.sqrt(x * x + y * y) + 0.00002 * Math.sin(y * pi);
+                var theta = Math.atan2(y, x) + 0.000003 * Math.cos(x * pi);
+                return { lng: z * Math.cos(theta) + 0.0065, lat: z * Math.sin(theta) + 0.006 };
+            }
+
+            function transformLat(x, y) {
+                var ret = -100.0 + 2.0 * x + 3.0 * y + 0.2 * y * y + 0.1 * x * y + 0.2 * Math.sqrt(Math.abs(x));
+                ret += (20.0 * Math.sin(6.0 * x * Math.PI) + 20.0 * Math.sin(2.0 * x * Math.PI)) * 2.0 / 3.0;
+                ret += (20.0 * Math.sin(y * Math.PI) + 40.0 * Math.sin(y / 3.0 * Math.PI)) * 2.0 / 3.0;
+                ret += (160.0 * Math.sin(y / 12.0 * Math.PI) + 320 * Math.sin(y * Math.PI / 30.0)) * 2.0 / 3.0;
+                return ret;
+            }
+
+            function transformLng(x, y) {
+                var ret = 300.0 + x + 2.0 * y + 0.1 * x * x + 0.1 * x * y + 0.1 * Math.sqrt(Math.abs(x));
+                ret += (20.0 * Math.sin(6.0 * x * Math.PI) + 20.0 * Math.sin(2.0 * x * Math.PI)) * 2.0 / 3.0;
+                ret += (20.0 * Math.sin(x * Math.PI) + 40.0 * Math.sin(x / 3.0 * Math.PI)) * 2.0 / 3.0;
+                ret += (150.0 * Math.sin(x / 12.0 * Math.PI) + 300.0 * Math.sin(x / 30.0 * Math.PI)) * 2.0 / 3.0;
+                return ret;
+            }
+
+            function locationText(d) {
+                var parts = [];
+                if (d.province) { parts.push(d.province); }
+                if (d.city && d.city !== d.province) { parts.push(d.city); }
+                if (d.district) { parts.push(d.district); }
+                var text = parts.join(' ');
+                if (d.address) { text = (text ? text + ' · ' : '') + d.address; }
+                if (!text) {
+                    var list = deviceChannels(d);
+                    for (var i = 0; i < list.length; i++) {
+                        if (list[i].address) { text = list[i].address; break; }
+                    }
+                }
+                return text || '未填写安装位置';
+            }
+
+            /* ---------- 信息窗：设备信息 + 通道列表 ---------- */
+            function popupHtml(d, pos) {
+                var list = deviceChannels(d);
+                var src = pos && pos.fromChannel ? '<span class="dv-pop-src">通道上报</span>' : '';
+                var html = '<div class="dv-pop">' +
+                    '<div class="dv-pop-head">' +
+                    '<span class="dv-pop-name" title="' + esc(deviceName(d)) + '">' + esc(deviceName(d)) + '</span>' +
+                    '<span class="dv-pop-state' + (d.online ? ' online' : '') + '">' + (d.online ? '在线' : '离线') + '</span>' +
+                    '</div>' +
+                    '<div class="dv-pop-code">' + esc(d.deviceId) + '</div>' +
+                    '<div class="dv-pop-loc">' + esc(locationText(d)) + src + '</div>' +
+                    '<div class="dv-pop-sub">通道 <em>共 ' + list.length + ' 路</em></div>';
+
+                if (!list.length) {
+                    html += '<div class="dv-pop-empty">该设备暂无通道目录</div>';
+                } else {
+                    html += '<div class="dv-pop-channels">';
+                    for (var i = 0; i < list.length; i++) {
+                        var c = list[i];
+                        html += '<button type="button" class="dv-ch" onclick="gbOpenChannel(\'' +
+                            encodeURIComponent(d.deviceId) + '\',\'' + encodeURIComponent(c.channelId) + '\')">' +
+                            '<span class="dot"></span>' +
+                            '<span class="dv-ch-name" title="' + esc(c.name || c.channelId) + '">' +
+                            esc(c.name || c.channelId) + '</span>' +
+                            '<span class="dv-ch-arrow">›</span>' +
+                            '</button>';
+                    }
+                    html += '</div>';
+                }
+                return html + '</div>';
+            }
+
+            /* 信息窗内点击通道 → 打开现有通道详情页 */
+            window.gbOpenChannel = function (deviceId, channelId) {
+                GB.nav('/pages/channel-detail.html?deviceid=' + deviceId + '&channel=' + channelId);
+            };
+
+            /* ---------- 地图渲染 ---------- */
+            function clearOverlays() {
+                for (var i = 0; i < overlays.length; i++) {
+                    map.removeOverlay(overlays[i]);
+                }
+                overlays = [];
+                if (infoWindow) { map.closeInfoWindow(); }
+            }
+
+            function currentKeyword() {
+                return $.trim($('#search').val() || '').toLowerCase();
+            }
+
+            function render() {
+                if (!mapReady) { return; }
+                clearOverlays();
+
+                var keyword = currentKeyword();
+                var points = [];
+                var located = 0;
+
+                for (var i = 0; i < devices.length; i++) {
+                    var d = devices[i];
+                    var pos = resolvePosition(d);
+                    if (!pos) { continue; }
+                    located++;
+
+                    var hay = [deviceName(d), d.deviceId, d.province, d.city, d.district, d.address];
+                    var chans = deviceChannels(d);
+                    for (var k = 0; k < chans.length; k++) {
+                        hay.push(chans[k].name, chans[k].address);
+                    }
+                    hay = hay.join(' ').toLowerCase();
+                    if (keyword && hay.indexOf(keyword) < 0) { continue; }
+
+                    (function (device, position) {
+                        var bd = wgs84ToBd09(position.lng, position.lat);
+                        var point = new B.Point(bd.lng, bd.lat);
+                        var marker = new B.Marker(point, { icon: device.online ? ICON_ONLINE : ICON_OFFLINE });
+                        marker.setTitle(deviceName(device));
+                        marker.addEventListener('click', function () {
+                            var html = popupHtml(device, position);
+                            infoWindow = new B.InfoWindow(html, {
+                                width: 300,
+                                title: '',
+                                enableMessage: false,
+                                offset: new B.Size(0, -32)
+                            });
+                            map.openInfoWindow(infoWindow, point);
+                        });
+                        map.addOverlay(marker);
+                        overlays.push(marker);
+                        points.push(point);
+                    })(d, pos);
+                }
+
+                var total = devices.length;
+                var shown = points.length;
+                var text = '共 ' + total + ' 台设备，' + located + ' 台已定位';
+                if (keyword) { text += '，匹配 ' + shown + ' 台'; }
+                $('#mapStat').text(text);
+                $('#mapEmpty').toggleClass('show', total === 0 || located === 0);
+
+                if (shown === 1) {
+                    map.centerAndZoom(points[0], 16);
+                } else if (shown > 1) {
+                    map.setViewport(points, { margins: [50, 50, 50, 50] });
+                }
+            }
+
+            function initMap() {
+                B = window.BMapGL;
+                if (!B) {
+                    $('#mapStat').text('地图脚本加载失败');
+                    $('#mapEmpty').addClass('show').find('.big').text('地图加载失败');
+                    return;
+                }
+                ICON_ONLINE = cameraIcon('#2563eb', '#2563eb');
+                ICON_OFFLINE = cameraIcon('#94a3b8', '#94a3b8');
+
+                map = new B.Map('map');
+                map.centerAndZoom(new B.Point(116.404, 39.915), 5);
+                map.enableScrollWheelZoom(true);
+                map.addControl(new B.ScaleControl());
+                map.addControl(new B.ZoomControl());
+                mapReady = true;
+                render();
+            }
+
+            /* ---------- 数据：设备列表 + 通道列表 ---------- */
+            function loadData() {
+                $('#mapStat').text('加载中…');
+                $.when(GB.Api.adminGet('/devices'), GB.Api.adminGet('/channels?includeVirtual=true'))
+                    .done(function (devRes, chRes) {
+                        var dRep = devRes && devRes[0] ? devRes[0] : devRes;
+                        var cRep = chRes && chRes[0] ? chRes[0] : chRes;
+                        devices = (dRep && dRep.devices) || [];
+
+                        channelsByDevice = {};
+                        var list = (cRep && cRep.channels) || [];
+                        for (var i = 0; i < list.length; i++) {
+                            var c = list[i];
+                            if (!c || !c.deviceId) { continue; }
+                            if (!channelsByDevice[c.deviceId]) { channelsByDevice[c.deviceId] = []; }
+                            channelsByDevice[c.deviceId].push(c);
+                        }
+                        render();
+                    })
+                    .fail(function (xhr) {
+                        $('#mapStat').text('数据加载失败');
+                        GB.fail(xhr, '设备数据加载失败');
+                    })
+                    .always(function () {
+                        $('#btnRefresh').prop('disabled', false);
+                    });
+            }
+
+            /* ---------- 百度地图脚本已在页面解析期引入，这里只做可用性判断 ---------- */
+            function startMap() {
+                if (!window.BMapGL) {
+                    $('#mapStat').text('地图脚本加载失败');
+                    $('#mapEmpty').addClass('show').find('.big').text('地图加载失败，请检查网络');
+                    return;
+                }
+                initMap();
+            }
+
+            $(function () {
+                var timer = null;
+                $('#search').on('input', function () {
+                    if (timer) { clearTimeout(timer); }
+                    timer = setTimeout(render, 250);
+                });
+                $('#btnRefresh').on('click', function () {
+                    $(this).prop('disabled', true);
+                    loadData();
+                });
+                $('#btnFit').on('click', render);
+
+                loadData();
+                startMap();
+            });
+        })();
+    </script>
+</body>
+</html>

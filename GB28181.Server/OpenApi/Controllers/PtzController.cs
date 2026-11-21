@@ -39,9 +39,10 @@ namespace GB28181.Server.OpenApi.Controllers
                     return RespResult.Faild("缺少 deviceid", ResponseCode.DATA_ERROR);
                 }
                 // 未注册的设备无法下发指令
-                if (_sipServiceDirector.GetTargetMonitorService(req.Deviceid) == null)
+                RespResultData error;
+                if (GetOnlineMonitor(req.Deviceid, out error) == null)
                 {
-                    return RespResult.Faild("设备未注册或不可寻址: " + req.Deviceid, ResponseCode.NOT_FOUND);
+                    return error;
                 }
                 if (req.Xyz == null)
                 {
@@ -94,9 +95,10 @@ namespace GB28181.Server.OpenApi.Controllers
                 {
                     return RespResult.Faild("缺少 deviceid", ResponseCode.DATA_ERROR);
                 }
-                if (_sipServiceDirector.GetTargetMonitorService(req.Deviceid) == null)
+                RespResultData error;
+                if (GetOnlineMonitor(req.Deviceid, out error) == null)
                 {
-                    return RespResult.Faild("设备未注册或不可寻址: " + req.Deviceid, ResponseCode.NOT_FOUND);
+                    return error;
                 }
 
                 PTZCommand command;
@@ -153,15 +155,16 @@ namespace GB28181.Server.OpenApi.Controllers
                 {
                     return RespResult.Faild("缺少 deviceid", ResponseCode.DATA_ERROR);
                 }
-                var monitor = _sipServiceDirector.GetTargetMonitorService(req.Deviceid);
+                RespResultData error;
+                var monitor = GetOnlineMonitor(req.Deviceid, out error);
                 if (monitor == null)
                 {
-                    return RespResult.Faild("设备未注册或不可寻址: " + req.Deviceid, ResponseCode.NOT_FOUND);
+                    return error;
                 }
 
                 // 清除旧缓存，等待设备本次查询的异步上报结果
                 _sipServiceDirector.RemovePresetInfo(req.Deviceid);
-                monitor.DevicePresetQuery();
+                monitor.DevicePresetQuery(req.Deviceid);
 
                 PresetInfo presetInfo = null;
                 DateTime deadline = DateTime.Now.AddSeconds(QueryWaitSeconds);
@@ -218,7 +221,7 @@ namespace GB28181.Server.OpenApi.Controllers
             {
                 return RespResult.Faild("缺少 deviceid", ResponseCode.DATA_ERROR);
             }
-            return RunOnMonitor(req.Deviceid, "HomePosition", monitor => monitor.HomePositionControl(req.Enabled));
+            return RunOnMonitor(req.Deviceid, "HomePosition", monitor => monitor.HomePositionControl(req.Enabled, req.Deviceid));
         }
 
         /// <summary>拉框放大/缩小：把画面上的矩形框（中心点 + 长宽）下发给设备。</summary>
@@ -238,7 +241,7 @@ namespace GB28181.Server.OpenApi.Controllers
                 LengthX = req.LengthX,
                 LengthY = req.LengthY
             };
-            return RunOnMonitor(req.Deviceid, "DragZoom", monitor => monitor.DragZoomContrl(zoom, req.ZoomIn));
+            return RunOnMonitor(req.Deviceid, "DragZoom", monitor => monitor.DragZoomContrl(zoom, req.ZoomIn, req.Deviceid));
         }
 
         /// <summary>关键帧请求：请求设备立即产生一个关键帧（I 帧）。</summary>
@@ -249,18 +252,19 @@ namespace GB28181.Server.OpenApi.Controllers
             {
                 return RespResult.Faild("缺少 deviceid", ResponseCode.DATA_ERROR);
             }
-            return RunOnMonitor(req.Deviceid, "KeyFrame", monitor => monitor.MakeKeyFrameRequest());
+            return RunOnMonitor(req.Deviceid, "KeyFrame", monitor => monitor.MakeKeyFrameRequest(req.Deviceid));
         }
 
-        /// <summary>统一的“取设备监控实例 → 下发指令”包装，含未注册校验与异常兜底。</summary>
+        /// <summary>统一的“取设备监控实例 → 下发指令”包装，含未注册/离线校验与异常兜底。</summary>
         private RespResultData RunOnMonitor(string deviceid, string operation, Action<ISIPMonitorCore> action)
         {
             try
             {
-                var monitor = _sipServiceDirector.GetTargetMonitorService(deviceid);
+                RespResultData error;
+                var monitor = GetOnlineMonitor(deviceid, out error);
                 if (monitor == null)
                 {
-                    return RespResult.Faild("设备未注册或不可寻址: " + deviceid, ResponseCode.NOT_FOUND);
+                    return error;
                 }
                 action(monitor);
                 return RespResult.Sucess(new { success = true, message = "OK" });
@@ -269,6 +273,28 @@ namespace GB28181.Server.OpenApi.Controllers
             {
                 return RespResult.Faild(ex.Message);
             }
+        }
+
+        /// <summary>
+        /// 取设备监控实例，并确认该设备当前在线。
+        /// NodeMonitorService 会一直保留注册过的节点，设备掉线后节点依然存在，
+        /// 只判「是否注册过」会把指令发给已掉线设备（接口返回 OK，但设备根本收不到）。
+        /// </summary>
+        private ISIPMonitorCore GetOnlineMonitor(string deviceid, out RespResultData error)
+        {
+            error = null;
+            var monitor = _sipServiceDirector.GetTargetMonitorService(deviceid);
+            if (monitor == null)
+            {
+                error = RespResult.Faild("设备未注册或不可寻址: " + deviceid, ResponseCode.NOT_FOUND);
+                return null;
+            }
+            if (!_sipServiceDirector.IsDeviceOnline(deviceid))
+            {
+                error = RespResult.Faild("设备离线，无法下发云台指令: " + deviceid, ResponseCode.UNAVAILABLE);
+                return null;
+            }
+            return monitor;
         }
 
         /// <summary>

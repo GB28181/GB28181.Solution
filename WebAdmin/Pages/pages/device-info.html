@@ -80,6 +80,8 @@
         <div class="kv-item"><span class="k">设备名称</span><span class="v" id="vName">—</span></div>
         <div class="kv-item"><span class="k">设备编码</span><span class="v mono" id="vCode">—</span></div>
         <div class="kv-item"><span class="k">分类目录</span><span class="v" id="vLoc">—</span></div>
+        <div class="kv-item"><span class="k">安装位置</span><span class="v" id="vInstall">—</span></div>
+        <div class="kv-item"><span class="k">安装坐标</span><span class="v mono" id="vCoord">—</span></div>
         <div class="kv-item"><span class="k">设备形态</span><span class="v" id="vForm">—</span></div>
         <div class="kv-item"><span class="k">新增时间</span><span class="v" id="vAdded">—</span></div>
         <div class="kv-item"><span class="k">厂商</span><span class="v" id="vMaker">—</span></div>
@@ -173,6 +175,10 @@
             $('#vName').text(name);
             $('#vCode').text(deviceId || '—');
             $('#vLoc').text(loc);
+            var install = [d.province, d.city, d.district].filter(function (x) { return !!x; }).join(' ');
+            if (d.address) { install = (install ? install + ' ' : '') + d.address; }
+            $('#vInstall').text(show(install));
+            $('#vCoord').text((d.longitude == null || d.latitude == null) ? '—' : d.longitude + ', ' + d.latitude);
             $('#vForm').text(form);
             $('#vAdded').text(show(d.firstRegister));
             $('#vMaker').text(show(d.manufacturer));

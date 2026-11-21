@@ -450,6 +450,83 @@ namespace GB28181.Servers
         }
 
         /// <summary>
+        /// 只清理某台设备（含其名下所有通道）的实时点播复用缓存与保活记录。
+        /// 摄像头重启 / 主动注销 / 离线后重新上线时调用：设备侧会话已经不存在，
+        /// 继续复用只会让新的点播拿到死流名；sendBye=true 时顺带补发 BYE 释放可能残留的会话。
+        /// </summary>
+        public void ClearLiveSessionsOfDevice(string deviceId, bool sendBye)
+        {
+            if (string.IsNullOrEmpty(deviceId))
+            {
+                return;
+            }
+
+            // 保活键是「gbid,sessionid」：先按设备归属挑出要处理的会话
+            var keys = new List<string>();
+            foreach (KeepAliveInfo info in GetAllKeepAliveInfo())
+            {
+                if (info == null || string.IsNullOrEmpty(info.Key)) { continue; }
+                string[] parts = info.Key.Split(',');
+                if (parts.Length != 2 || parts[0].Length == 0 || parts[1].Length == 0) { continue; }
+                if (BelongsToDevice(parts[0], deviceId)) { keys.Add(info.Key); }
+            }
+
+            foreach (string key in keys)
+            {
+                string[] parts = key.Split(',');
+                if (sendBye)
+                {
+                    try
+                    {
+                        Stop(parts[0], parts[1]);
+                    }
+                    catch (Exception ex)
+                    {
+                        logger.Warn("设备重连/注销清理会话失败: " + key + "，" + ex.Message);
+                    }
+                }
+                // Stop 在设备不可寻址时会提前返回，这里兜底摘掉本地记录；
+                // 落盘记录也一起删掉，避免设备已经重启后下次进程重启又补发一条无意义 BYE。
+                RemoveKeepAlive(key);
+                RemoveLiveSession(parts[0], parts[1]);
+                SIPMonitor.LiveSessionStore.Remove(parts[1]);
+            }
+
+            // 没有保活记录（第三方调用方不保活 / 协商占位）的缓存也一并清掉
+            List<string> gbids;
+            lock (_liveLock)
+            {
+                gbids = _liveSessions.Keys.ToList();
+            }
+            int placeholders = 0;
+            foreach (string gbid in gbids)
+            {
+                if (!BelongsToDevice(gbid, deviceId)) { continue; }
+                lock (_liveLock)
+                {
+                    if (_liveSessions.Remove(gbid)) { placeholders++; }
+                }
+            }
+
+            if (keys.Count > 0 || placeholders > 0)
+            {
+                logger.Info("设备重连/注销：已清理 " + deviceId + " 的实时点播会话 "
+                            + keys.Count + " 路" + (sendBye ? "（补发 BYE）" : "")
+                            + (placeholders > 0 ? "，复用缓存 " + placeholders + " 条" : ""));
+            }
+        }
+
+        /// <summary>gbid 是否属于该设备：等于设备编码，或是其名下通道。</summary>
+        private bool BelongsToDevice(string gbid, string deviceId)
+        {
+            if (string.IsNullOrEmpty(gbid)) { return false; }
+            if (string.Equals(gbid, deviceId, StringComparison.OrdinalIgnoreCase)) { return true; }
+            string parent = ResolveChannelParent(gbid);
+            return !string.IsNullOrEmpty(parent)
+                   && string.Equals(parent, deviceId, StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>
         /// 设备侧会话结束通知（设备主动 BYE / MediaStatus 结束通知）：
         /// 同步清理保活表与复用缓存，避免复用死会话导致再次点播黑屏。
         /// callId 为空时按整设备清理。
@@ -463,12 +540,20 @@ namespace GB28181.Servers
 
             if (string.IsNullOrEmpty(callId))
             {
-                // 整设备：清掉该设备所有保活记录与复用会话
-                RemoveKeepAliveByDevice(deviceId);
-                lock (_liveLock)
+                // 整设备：清掉该设备所有保活记录与复用会话（含其名下通道）。
+                // 运行在 SIP 收包线程上，清理涉及目录反查，放到线程池避免阻塞信令。
+                System.Threading.Tasks.Task.Run(() =>
                 {
-                    _liveSessions.Remove(deviceId);
-                }
+                    try
+                    {
+                        ClearLiveSessionsOfDevice(deviceId, false);
+                    }
+                    catch (Exception ex)
+                    {
+                        logger.Warn("HandleLiveSessionClosed " + deviceId + ": " + ex.Message);
+                    }
+                });
+                return;
             }
             else
             {
@@ -510,6 +595,44 @@ namespace GB28181.Servers
             // 设备侧会话结束（主动 BYE / MediaStatus）：清理保活表与实时会话复用缓存，
             // 避免复用检查命中死会话（再次点播黑屏）。
             _sipCoreMessageService.OnLiveSessionClosed += HandleLiveSessionClosed;
+            // 设备离线后重新上线（摄像头重启 / 断网恢复）：设备侧会话已经不存在，
+            // 作废平台侧复用缓存并补发 BYE，避免新点播复用死会话。
+            _sipCoreMessageService.OnDeviceReconnected += HandleDeviceReconnected;
+            // 设备主动注销（REGISTER expires=0）：同上，立刻清掉该设备的会话缓存。
+            DeviceCommRegistry.RegistrationChanged += HandleDeviceRegistrationChanged;
+        }
+
+        /// <summary>设备重连：清掉该设备所有通道的实时会话缓存，并补发 BYE 释放设备侧残留会话。</summary>
+        private void HandleDeviceReconnected(string deviceId)
+        {
+            if (string.IsNullOrEmpty(deviceId)) { return; }
+            try
+            {
+                ClearLiveSessionsOfDevice(deviceId, true);
+            }
+            catch (Exception ex)
+            {
+                logger.Warn("HandleDeviceReconnected " + deviceId + ": " + ex.Message);
+            }
+        }
+
+        /// <summary>设备注册结果：主动注销时清理会话；正常注册不处理（避免每次刷新注册都误停流）。</summary>
+        private void HandleDeviceRegistrationChanged(string deviceId, string remoteEP, bool unregistered,
+            string reportedVersion, string effectiveVersion, string effectiveVersionSource)
+        {
+            if (!unregistered || string.IsNullOrEmpty(deviceId)) { return; }
+            // 注册回调在 SIP 注册线程上，清理涉及目录反查与 BYE 发送，放到线程池
+            System.Threading.Tasks.Task.Run(() =>
+            {
+                try
+                {
+                    ClearLiveSessionsOfDevice(deviceId, true);
+                }
+                catch (Exception ex)
+                {
+                    logger.Warn("HandleDeviceRegistrationChanged " + deviceId + ": " + ex.Message);
+                }
+            });
         }
 
         #region 设备异步上报结果缓存
@@ -645,6 +768,45 @@ namespace GB28181.Servers
         }
 
         /// <summary>
+        /// 设备（或通道所属设备）当前是否在线。
+        /// 节点只代表「注册过」，掉线后节点依然保留，因此用 DeviceCommRegistry 的在线判定。
+        /// </summary>
+        public bool IsDeviceOnline(string gbid)
+        {
+            ISIPMonitorCore monitor = GetTargetMonitorService(gbid);
+            if (monitor == null)
+            {
+                return false;
+            }
+            // 通道节点挂在设备节点下（ParentDeviceId=设备编码）；设备节点自身 ParentDeviceId 为空。
+            // 分级目录下通道的 ParentID 可能是中间节点（分组 / 下级平台编码），
+            // 平台并不会为这些编码登记运行状态，所以逐级向上找到真正在线的那一级。
+            var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            ISIPMonitorCore node = monitor;
+            while (node != null)
+            {
+                string id = string.IsNullOrEmpty(node.ParentDeviceId) ? node.DeviceId : node.ParentDeviceId;
+                if (string.IsNullOrEmpty(id) || !visited.Add(id))
+                {
+                    return false;
+                }
+                if (DeviceCommRegistry.IsOnline(id))
+                {
+                    return true;
+                }
+                if (string.IsNullOrEmpty(node.ParentDeviceId))
+                {
+                    return false;
+                }
+                ISIPMonitorCore parent;
+                node = _sipCoreMessageService.NodeMonitorService.TryGetValue(node.ParentDeviceId, out parent)
+                    ? parent
+                    : null;
+            }
+            return false;
+        }
+
+        /// <summary>
         /// 通道编码 → 父设备编码。
         /// 先遍历目录缓存（SIP 上报）；缓存未命中（典型：服务重启后还没查过目录）时，
         /// 用服务端注入的持久化解析器兜底，避免按通道编码点播/控制报「设备未注册」。
@@ -698,7 +860,16 @@ namespace GB28181.Servers
         /// <param name="mediaPort"></param>
         /// <param name="receiveIP"></param>
         /// <returns></returns>
-        public async Task<Tuple<string, int, GB28181.SIPHeader, ProtocolType>> RealVideoReq(string gbid, int[] mediaPort, string receiveIP)
+        public Task<Tuple<string, int, GB28181.SIPHeader, ProtocolType>> RealVideoReq(string gbid, int[] mediaPort, string receiveIP)
+        {
+            return RealVideoReq(gbid, mediaPort, receiveIP, 0);
+        }
+
+        /// <summary>
+        /// Real Video Request（可指定码流类型：0=主码流，1=子码流…）。
+        /// 非 0 时 INVITE SDP 追加 a=streamprofile / a=streamnumber，由设备决定是否支持。
+        /// </summary>
+        public async Task<Tuple<string, int, GB28181.SIPHeader, ProtocolType>> RealVideoReq(string gbid, int[] mediaPort, string receiveIP, int streamProfile)
         {
             logger.Debug("Make video request started.");
             var target = GetTargetMonitorService(gbid);
@@ -711,7 +882,7 @@ namespace GB28181.Servers
             {
                 // gbid 可能是通道编码（多通道设备）：INVITE 的 Request-URI/To 与 Subject 都用该通道编码，
                 // 海康等 NVR 对「To=设备编码 + Subject=通道」的 INVITE 会回 400。
-                var sent = target.RealVideoReq(mediaPort, receiveIP, true, gbid);
+                var sent = target.RealVideoReq(mediaPort, receiveIP, true, gbid, streamProfile);
                 return target.WaitRequestResult(sent.Item2);
             };
 
@@ -949,6 +1120,65 @@ namespace GB28181.Servers
         }
 
         /// <summary>
+        /// 用一次完整目录覆盖缓存：按页累加的缓存不会自动剔除设备侧已删除的通道，
+        /// 分页全部到齐后由上层（持久化服务）用真实目录重建。
+        /// </summary>
+        public void SetCatalogSnapshot(string deviceId, List<Catalog.Item> items)
+        {
+            if (string.IsNullOrEmpty(deviceId) || items == null) { return; }
+            var snapshot = new Catalog
+            {
+                DeviceID = deviceId,
+                SumNum = items.Count,
+                DeviceList = new Catalog.DevList()
+            };
+            foreach (Catalog.Item item in items)
+            {
+                if (item != null) { snapshot.DeviceList.Items.Add(item); }
+            }
+            lock (_catalogLock)
+            {
+                AppCache.Set(AppCache.MakeKey(CacheGroupCatalog, deviceId), snapshot,
+                    TimeSpan.FromSeconds(CatalogCacheSlidingSeconds));
+            }
+        }
+
+        /// <summary>
+        /// 删除某设备名下已从目录中消失的通道节点：这些通道在设备侧已不存在，
+        /// 留着只会让点播/控制打到一个永远没响应的编码上。
+        /// </summary>
+        public void RemoveChannelNodes(string deviceId, ICollection<string> channelIds)
+        {
+            if (string.IsNullOrEmpty(deviceId) || channelIds == null || channelIds.Count == 0) { return; }
+            var nodes = _sipCoreMessageService.NodeMonitorService;
+            if (nodes == null) { return; }
+
+            int removed = 0;
+            foreach (string channelId in channelIds)
+            {
+                if (string.IsNullOrEmpty(channelId)
+                    || string.Equals(channelId, deviceId, StringComparison.OrdinalIgnoreCase))
+                {
+                    // 设备自身的节点不能删（删了设备就不可控了）
+                    continue;
+                }
+                ISIPMonitorCore node;
+                if (!nodes.TryGetValue(channelId, out node) || node == null) { continue; }
+                // 必须确认节点确实挂在本设备下：通道编码在极端配置下可能与别的设备编码相同，
+                // 那种编码对应的是设备节点（ParentDeviceId 为空），删了这台设备就不可控了。
+                if (!string.Equals(node.ParentDeviceId, deviceId, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+                if (nodes.TryRemove(channelId, out _)) { removed++; }
+            }
+            if (removed > 0)
+            {
+                logger.Info("目录刷新：设备 " + deviceId + " 已移除 " + removed + " 个已不存在的通道节点");
+            }
+        }
+
+        /// <summary>
         /// Notify Catalog Received
         /// </summary>
         /// <param name="obj"></param>
@@ -981,7 +1211,17 @@ namespace GB28181.Servers
         /// <param name="deviceid"></param>
         public void PtzControl(SIPMonitor.PTZCommand ptzCommand, int speed, string deviceid)
         {
-            _sipCoreMessageService.PtzControl(ptzCommand, speed, deviceid);
+            // 不能按 NodeMonitorService 的 key 精确匹配：通道编码未必已建节点（服务重启后
+            // 目录还没查过就是这种情况），精确匹配会静默丢指令——接口返回 OK 但设备毫无反应。
+            // 统一走 GetTargetMonitorService：通道节点存在就用通道，不存在回落到父设备节点，
+            // 报文 DeviceID 仍保持请求的通道编码。
+            var monitor = GetTargetMonitorService(deviceid);
+            if (monitor == null)
+            {
+                logger.Warn("PtzControl: 设备未注册或不可寻址: " + deviceid);
+                return;
+            }
+            monitor.PtzContrl(ptzCommand, speed, deviceid);
         }
         #endregion
         #region 设备状态

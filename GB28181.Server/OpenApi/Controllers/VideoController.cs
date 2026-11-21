@@ -85,7 +85,7 @@ namespace GB28181.Server.OpenApi.Controllers
                     return RespResult.Faild("同通道会话正在建立中，请稍后重试: " + req.Gbid, "408");
                 }
 
-                var task = _sipServiceDirector.RealVideoReq(req.Gbid, new[] { req.Port }, recvIp);
+                var task = _sipServiceDirector.RealVideoReq(req.Gbid, new[] { req.Port }, recvIp, req.StreamProfile);
                 if (task == null)
                 {
                     _sipServiceDirector.AbortLiveSession(req.Gbid);
@@ -448,6 +448,8 @@ namespace GB28181.Server.OpenApi.Controllers
         public string Ipaddr { get; set; }
         public int Port { get; set; }
         public int TransProto { get; set; }
+        /// <summary>码流类型：0=主码流，1=子码流（SDP 下发 a=streamprofile / a=streamnumber）</summary>
+        public int StreamProfile { get; set; }
     }
 
     /// <summary>录像回放请求（字段沿用 proto StartPlaybackRequest：gbid/ipaddr/port/begin_time/end_time）。</summary>

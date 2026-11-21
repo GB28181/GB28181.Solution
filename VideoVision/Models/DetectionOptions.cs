@@ -25,8 +25,11 @@ namespace VideoVision.Models
         /// <summary>类别名列表（可选；为空时用内置 COCO 80 类名）</summary>
         public List<string> ClassNames { get; set; }
 
-        /// <summary>CPU 推理线程数（0=ONNX Runtime 默认）</summary>
-        public int ThreadCount { get; set; } = 0;
+        /// <summary>CPU 推理线程数（0=ONNX Runtime 默认；多通道共享池时建议 2）</summary>
+        public int ThreadCount { get; set; } = 2;
+
+        /// <summary>共享推理池中该模型同时保留的独立 Session 数（默认 2；CPU 场景超过 2 通常无收益）</summary>
+        public int SessionCount { get; set; } = 2;
 
         /// <summary>是否启用 CUDA GPU 推理（需安装 Microsoft.ML.OnnxRuntime.Gpu 包）</summary>
         public bool UseGpu { get; set; } = false;

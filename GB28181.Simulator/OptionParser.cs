@@ -273,6 +273,8 @@ namespace GB28181.Simulator
                     LocalPort = seed.LocalPort + i,
                     Ssrc = ssrc.ToString(CultureInfo.InvariantCulture),
                     Address = seed.Address,
+                    Longitude = seed.Longitude,
+                    Latitude = seed.Latitude,
                     Manufacturer = seed.Manufacturer,
                     Model = seed.Model,
                     Firmware = seed.Firmware,

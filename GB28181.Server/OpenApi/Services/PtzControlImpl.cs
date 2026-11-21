@@ -38,13 +38,10 @@ namespace GB28181.Service.Protos.Ptz
             try
             {
                 // 未注册的设备无法下发指令：原实现会静默返回 OK，调用方无法察觉失败
-                if (_sipServiceDirector.GetTargetMonitorService(request.Deviceid) == null)
+                string error;
+                if (GetOnlineMonitor(request.Deviceid, "PtzDirect", out error) == null)
                 {
-                    logger.Warn("PtzDirect: 设备未注册或不可寻址: " + request.Deviceid);
-                    return Task.FromResult(new PtzDirectReply
-                    {
-                        Message = "设备未注册或不可寻址: " + request.Deviceid
-                    });
+                    return Task.FromResult(new PtzDirectReply { Message = error });
                 }
 
                 // protobuf 的 message 字段可能为 null（调用方未传 xyz）
@@ -116,10 +113,10 @@ namespace GB28181.Service.Protos.Ptz
         {
             try
             {
-                if (_sipServiceDirector.GetTargetMonitorService(request.Deviceid) == null)
+                string error;
+                if (GetOnlineMonitor(request.Deviceid, "PtzCommand", out error) == null)
                 {
-                    logger.Warn("PtzCommand: 设备未注册或不可寻址: " + request.Deviceid);
-                    return Task.FromResult(Fail("设备未注册或不可寻址: " + request.Deviceid));
+                    return Task.FromResult(Fail(error));
                 }
 
                 PTZCommand command;
@@ -181,17 +178,17 @@ namespace GB28181.Service.Protos.Ptz
         {
             try
             {
-                var monitor = _sipServiceDirector.GetTargetMonitorService(request.Deviceid);
+                string error;
+                var monitor = GetOnlineMonitor(request.Deviceid, "PresetQuery", out error);
                 if (monitor == null)
                 {
-                    logger.Warn("PresetQuery: 设备未注册或不可寻址: " + request.Deviceid);
-                    return Task.FromResult(new PresetQueryReply { Success = false, Message = "设备未注册或不可寻址: " + request.Deviceid });
+                    return Task.FromResult(new PresetQueryReply { Success = false, Message = error });
                 }
 
                 // 清除旧缓存，等待设备本次查询的异步上报结果（AppCache 线程安全，无需加锁）
                 _sipServiceDirector.RemovePresetInfo(request.Deviceid);
 
-                monitor.DevicePresetQuery();
+                monitor.DevicePresetQuery(request.Deviceid);
 
                 PresetInfo presetInfo = null;
                 DateTime deadline = DateTime.Now.AddSeconds(QueryWaitSeconds);
@@ -251,7 +248,7 @@ namespace GB28181.Service.Protos.Ptz
         /// </summary>
         public override Task<PtzCommandReply> HomePosition(HomePositionRequest request, ServerCallContext context)
         {
-            return RunOnMonitor(request.Deviceid, "HomePosition", monitor => monitor.HomePositionControl(request.Enabled));
+            return RunOnMonitor(request.Deviceid, "HomePosition", monitor => monitor.HomePositionControl(request.Enabled, request.Deviceid));
         }
 
         /// <summary>
@@ -272,7 +269,7 @@ namespace GB28181.Service.Protos.Ptz
                 LengthX = request.LengthX,
                 LengthY = request.LengthY
             };
-            return RunOnMonitor(request.Deviceid, "DragZoom", monitor => monitor.DragZoomContrl(zoom, request.ZoomIn));
+            return RunOnMonitor(request.Deviceid, "DragZoom", monitor => monitor.DragZoomContrl(zoom, request.ZoomIn, request.Deviceid));
         }
 
         /// <summary>
@@ -284,19 +281,19 @@ namespace GB28181.Service.Protos.Ptz
         /// </summary>
         public override Task<PtzCommandReply> KeyFrame(KeyFrameRequest request, ServerCallContext context)
         {
-            return RunOnMonitor(request.Deviceid, "KeyFrame", monitor => monitor.MakeKeyFrameRequest());
+            return RunOnMonitor(request.Deviceid, "KeyFrame", monitor => monitor.MakeKeyFrameRequest(request.Deviceid));
         }
 
-        /// <summary>统一的“取设备监控实例 → 下发指令”包装，含未注册校验与异常兜底</summary>
+        /// <summary>统一的“取设备监控实例 → 下发指令”包装，含未注册/离线校验与异常兜底</summary>
         private Task<PtzCommandReply> RunOnMonitor(string deviceid, string operation, Action<ISIPMonitorCore> action)
         {
             try
             {
-                var monitor = _sipServiceDirector.GetTargetMonitorService(deviceid);
+                string error;
+                var monitor = GetOnlineMonitor(deviceid, operation, out error);
                 if (monitor == null)
                 {
-                    logger.Warn(operation + ": 设备未注册或不可寻址: " + deviceid);
-                    return Task.FromResult(Fail("设备未注册或不可寻址: " + deviceid));
+                    return Task.FromResult(Fail(error));
                 }
 
                 action(monitor);
@@ -308,6 +305,31 @@ namespace GB28181.Service.Protos.Ptz
                 logger.Error("Exception GRPC " + operation + ": " + ex.Message);
                 return Task.FromResult(Fail(ex.Message));
             }
+        }
+
+        /// <summary>
+        /// 取设备监控实例，并确认该设备当前在线。
+        /// NodeMonitorService 会一直保留注册过的节点，设备掉线后节点依然存在，
+        /// 只判「是否注册过」会把指令发给已掉线设备（接口返回 OK，但设备根本收不到）。
+        /// </summary>
+        private ISIPMonitorCore GetOnlineMonitor(string deviceid, string operation, out string error)
+        {
+            error = null;
+            var monitor = _sipServiceDirector.GetTargetMonitorService(deviceid);
+            if (monitor == null)
+            {
+                error = "设备未注册或不可寻址: " + deviceid;
+            }
+            else if (!_sipServiceDirector.IsDeviceOnline(deviceid))
+            {
+                error = "设备离线，无法下发云台指令: " + deviceid;
+            }
+            else
+            {
+                return monitor;
+            }
+            logger.Warn(operation + ": " + error);
+            return null;
         }
 
         private static PtzCommandReply Fail(string message)

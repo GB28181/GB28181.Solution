@@ -119,6 +119,13 @@ namespace GB28181.Servers.SIPMessages
         event Action<string, string> OnLiveSessionClosed;
 
         /// <summary>
+        /// 设备离线后重新上线（REGISTER / 心跳触发的离线→在线跃变）。
+        /// 参数：设备编码。上层据此清理该设备所有通道的实时会话复用缓存并补发 BYE：
+        /// 摄像头重启后设备侧会话已经不存在，而平台缓存仍认为可复用，会让新点播拿到死流名。
+        /// </summary>
+        event Action<string> OnDeviceReconnected;
+
+        /// <summary>
         /// 响应状态码接收
         /// </summary>
         event Action<SIPResponseStatusCodesEnum, string, SIPEndPoint> OnResponseCodeReceived;

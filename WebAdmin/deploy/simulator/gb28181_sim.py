@@ -432,7 +432,10 @@ class Simulator(object):
                 "    <RegisterWay>1</RegisterWay>\n"
                 "    <Secrecy>0</Secrecy>\n"
                 "    <Status>ON</Status>\n"
-                "  </Item>" % (cid, escape(name), escape(self.args.address), self.args.device_id))
+                "    <Longitude>%.6f</Longitude>\n"
+                "    <Latitude>%.6f</Latitude>\n"
+                "  </Item>" % (cid, escape(name), escape(self.args.address), self.args.device_id,
+                                self.args.longitude, self.args.latitude))
         return (self._xml_head() + "\n"
                 "<Response>\n"
                 "  <CmdType>Catalog</CmdType>\n"
@@ -770,6 +773,8 @@ class Simulator(object):
         log("  平台        : %s:%d" % (self.args.platform_host, self.args.platform_port))
         log("  平台编码    : %s" % self.args.platform_id)
         log("  设备编码    : %s" % self.args.device_id)
+        log("  安装位置    : %s (%.6f, %.6f)" % (
+            self.args.address, self.args.longitude, self.args.latitude))
         log("  通道        : %s" % ", ".join(
             "%s(%s)" % (cid, name) for cid, name in self.channels))
         log("  媒体地址    : %s:%d" % (self.args.media_ip, self.args.media_port))
@@ -818,6 +823,12 @@ def main():
     p.add_argument("--device-id", default=os.environ.get("GB_DEVICE_ID", "34020000001320000001"))
     p.add_argument("--device-name", default=os.environ.get("GB_DEVICE_NAME", "模拟摄像机"))
     p.add_argument("--address", default=os.environ.get("GB_ADDRESS", "测试安装地址"))
+    p.add_argument("--longitude", type=float,
+                   default=float(os.environ.get("GB_LONGITUDE", "116.397128")),
+                   help="设备安装经度（WGS84），随目录上报，供控制台「设备位置」地图打点")
+    p.add_argument("--latitude", type=float,
+                   default=float(os.environ.get("GB_LATITUDE", "39.916527")),
+                   help="设备安装纬度（WGS84）")
     p.add_argument("--channels", default=os.environ.get(
         "GB_CHANNELS",
         "34020000001320000001:模拟通道一,34020000001320000002:模拟通道二"))

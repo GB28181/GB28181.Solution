@@ -358,7 +358,12 @@ namespace GB28181.Server.WebAdmin.Security
 
         private static UserRecord CurrentUser(HttpContext context)
         {
-            return UserStore.GetSessionUser(TokenOf(context));
+            UserRecord user = UserStore.GetSessionUser(TokenOf(context));
+            if (user == null)
+            {
+                user = WebAdminSessionBridge.TryGetUser(context);
+            }
+            return user;
         }
 
         private static string TokenOf(HttpContext context)

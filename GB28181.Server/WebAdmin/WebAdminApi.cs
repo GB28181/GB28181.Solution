@@ -397,7 +397,13 @@ namespace GB28181.Server.WebAdmin
                         req == null ? "" : req.Alias,
                         req == null ? (long?)null : req.LocationId,
                         req == null ? "" : req.Tags,
-                        req == null ? "" : req.DeviceForm);
+                        req == null ? "" : req.DeviceForm,
+                        req == null ? "" : req.Province,
+                        req == null ? "" : req.City,
+                        req == null ? "" : req.District,
+                        req == null ? "" : req.Address,
+                        req == null ? (double?)null : req.Longitude,
+                        req == null ? (double?)null : req.Latitude);
                     return Results.Json(new { success = true, message = "已保存" });
                 }
                 catch (Exception ex)
@@ -781,6 +787,576 @@ namespace GB28181.Server.WebAdmin
                 AlarmRecordRepository.SetSubscription(deviceId, enabled, error);
                 return Results.Json(new { success = true, enabled, pushed, message });
             });
+
+            /* ------------------------- 客服工单 ------------------------- */
+
+            // 工单列表（可按状态 / 关键字 / 处理人 / 创建日期过滤），列表不返回截图，只给出 hasImage
+            endpoints.MapGet("/admin/api/work-orders", (HttpContext context, string status, string keyword,
+                string handler, string startDate, string endDate, int? limit, int? offset) =>
+            {
+                IResult denied = RequirePagePermission(context, "/pages/work-order.html");
+                if (denied != null) { return denied; }
+
+                int take = Math.Clamp(limit.GetValueOrDefault(20), 1, 1000);
+                int skip = Math.Max(0, offset.GetValueOrDefault(0));
+                WorkOrderQueryResult page = WorkOrderRepository.Query(status ?? "", keyword ?? "",
+                    handler ?? "", startDate ?? "", endDate ?? "", take, skip);
+                return Results.Json(new
+                {
+                    records = page.Records.Select(r => ToWorkOrderJson(r, null)),
+                    total = page.Total,
+                    pending = page.Pending,
+                    processing = page.Processing,
+                    done = page.Done,
+                    limit = take,
+                    offset = skip
+                });
+            });
+
+            endpoints.MapGet("/admin/api/work-orders/{id:long}", (HttpContext context, long id) =>
+            {
+                IResult denied = RequirePagePermission(context, "/pages/work-order.html");
+                if (denied != null) { return denied; }
+
+                WorkOrderRecord record = WorkOrderRepository.Get(id);
+                if (record == null)
+                {
+                    return Results.Json(new { success = false, message = "工单不存在" },
+                        statusCode: StatusCodes.Status404NotFound);
+                }
+                return Results.Json(ToWorkOrderJson(record, WorkOrderRepository.GetLogs(id)));
+            });
+
+            // 工单截图（多屏直播下工单时自动截取的画面）
+            endpoints.MapGet("/admin/api/work-orders/{id:long}/image", (HttpContext context, long id) =>
+            {
+                IResult denied = RequirePagePermission(context, "/pages/work-order.html");
+                if (denied != null) { return denied; }
+
+                string contentType;
+                byte[] data = WorkOrderRepository.GetImage(id, out contentType);
+                if (data == null || data.Length == 0)
+                {
+                    return Results.NotFound();
+                }
+                context.Response.Headers.CacheControl = "no-cache, no-store, must-revalidate";
+                return Results.File(data, contentType);
+            });
+
+            // 创建工单：多屏直播页面调用，截图随 image 字段以 dataURL 提交
+            endpoints.MapPost("/admin/api/work-orders", (HttpContext context, WorkOrderCreateRequest req) =>
+            {
+                IResult denied = RequirePagePermission(context, "/pages/work-order.html", "/pages/live-wall.html");
+                if (denied != null) { return denied; }
+                if (req == null)
+                {
+                    return Results.Json(new { success = false, message = "请求体为空" });
+                }
+
+                string title = (req.Title ?? "").Trim();
+                if (title.Length == 0)
+                {
+                    return Results.Json(new { success = false, message = "请填写工单标题" });
+                }
+
+                string error;
+                long id = WorkOrderRepository.Create(title, req.Category, req.Priority, req.Source,
+                    req.DeviceId, req.DeviceName, req.ChannelId, req.ChannelName,
+                    req.Content, CurrentUserDisplayName(context), req.Image, out error);
+                if (id <= 0)
+                {
+                    return Results.Json(new { success = false, message = string.IsNullOrEmpty(error) ? "工单创建失败" : error });
+                }
+                return Results.Json(new { success = true, id, message = "工单已提交" });
+            });
+
+            // 处理工单：更新状态（待处理 / 处理中 / 已完成）与处理说明
+            endpoints.MapPost("/admin/api/work-orders/{id:long}/handle", (HttpContext context, long id,
+                WorkOrderHandleRequest req) =>
+            {
+                IResult denied = RequirePagePermission(context, "/pages/work-order.html");
+                if (denied != null) { return denied; }
+                if (req == null)
+                {
+                    return Results.Json(new { success = false, message = "请求体为空" });
+                }
+
+                string handler = (req.Handler ?? "").Trim();
+                if (handler.Length == 0) { handler = CurrentUserDisplayName(context); }
+                string error;
+                if (!WorkOrderRepository.Handle(id, req.Status, handler, req.Note, out error))
+                {
+                    return Results.Json(new { success = false, message = error });
+                }
+                return Results.Json(new { success = true, message = "工单已更新" });
+            });
+
+            /* ------------------------- 人脸库 ------------------------- */
+
+            endpoints.MapGet("/admin/api/face/persons", (HttpContext context, string keyword) =>
+            {
+                IResult denied = RequirePagePermission(context, "/pages/face-library.html");
+                if (denied != null) { return denied; }
+
+                List<FacePersonRecord> list = FaceRepository.LoadPersons(keyword ?? "");
+                return Results.Json(new
+                {
+                    records = list.Select(p => new
+                    {
+                        id = p.Id,
+                        name = p.Name,
+                        code = p.Code,
+                        department = p.Department,
+                        remark = p.Remark,
+                        hasPhoto = p.HasPhoto,
+                        hasChip = p.HasChip,
+                        createdAt = p.CreatedAt,
+                        updatedAt = p.UpdatedAt
+                    }),
+                    total = list.Count
+                });
+            });
+
+            // 新增 / 编辑人员：photo 传 Base64 或 dataURL 时重新提取人脸特征入库；不传则只改人员信息
+            endpoints.MapPost("/admin/api/face/persons", (HttpContext context, FacePersonRequest req) =>
+            {
+                IResult denied = RequirePagePermission(context, "/pages/face-library.html");
+                if (denied != null) { return denied; }
+                if (req == null) { return Results.Json(new { success = false, message = "请求体为空" }); }
+
+                byte[] photo = null;
+                byte[] chip = null;
+                if (!string.IsNullOrWhiteSpace(req.Photo))
+                {
+                    photo = DecodeBase64Image(req.Photo);
+                    if (photo == null) { return Results.Json(new { success = false, message = "照片 Base64 解码失败" }); }
+                    string enrollError;
+                    chip = FaceLibraryMatcher.Enroll(photo, out enrollError);
+                    if (chip == null)
+                    {
+                        return Results.Json(new { success = false, message = enrollError ?? "人脸特征提取失败" });
+                    }
+                }
+
+                string error;
+                long id = FaceRepository.SavePerson(req.Id, req.Name, req.Code, req.Department, req.Remark,
+                    photo, chip, out error);
+                if (id <= 0)
+                {
+                    return Results.Json(new { success = false, message = string.IsNullOrEmpty(error) ? "保存失败" : error });
+                }
+                return Results.Json(new { success = true, id, message = "已保存" });
+            });
+
+            endpoints.MapDelete("/admin/api/face/persons/{id:long}", (HttpContext context, long id) =>
+            {
+                IResult denied = RequirePagePermission(context, "/pages/face-library.html");
+                if (denied != null) { return denied; }
+                return Results.Json(new { success = FaceRepository.DeletePerson(id), message = "已删除" });
+            });
+
+            endpoints.MapGet("/admin/api/face/persons/{id:long}/photo", (HttpContext context, long id) =>
+            {
+                IResult denied = RequirePagePermission(context, "/pages/face-library.html");
+                if (denied != null) { return denied; }
+
+                string contentType;
+                byte[] data = FaceRepository.GetPhoto(id, out contentType);
+                if (data == null || data.Length == 0) { return Results.NotFound(); }
+                context.Response.Headers.CacheControl = "no-cache, no-store, must-revalidate";
+                return Results.File(data, contentType);
+            });
+
+            /* ------------------------- 人脸识别记录 ------------------------- */
+
+            endpoints.MapGet("/admin/api/face/records", (HttpContext context, string keyword, int? limit, int? offset) =>
+            {
+                IResult denied = RequirePagePermission(context, "/pages/face-record.html");
+                if (denied != null) { return denied; }
+
+                int take = Math.Clamp(limit.GetValueOrDefault(20), 1, 500);
+                int skip = Math.Max(0, offset.GetValueOrDefault(0));
+                long total;
+                List<FaceRecordRow> list = FaceRepository.QueryRecords(keyword ?? "", take, skip, out total);
+                return Results.Json(new
+                {
+                    records = list.Select(r => new
+                    {
+                        id = r.Id,
+                        deviceId = r.DeviceId,
+                        deviceName = r.DeviceName,
+                        channelId = r.ChannelId,
+                        channelName = r.ChannelName,
+                        faceCount = r.FaceCount,
+                        matchedCount = r.MatchedCount,
+                        matches = r.Matches,
+                        engine = r.Engine,
+                        hasSnapshot = r.HasSnapshot,
+                        recognizedAt = r.RecognizedAt
+                    }),
+                    total,
+                    limit = take,
+                    offset = skip
+                });
+            });
+
+            endpoints.MapGet("/admin/api/face/records/{id:long}/snapshot", (HttpContext context, long id) =>
+            {
+                IResult denied = RequirePagePermission(context, "/pages/face-record.html");
+                if (denied != null) { return denied; }
+
+                string contentType;
+                byte[] data = FaceRepository.GetRecordSnapshot(id, out contentType);
+                if (data == null || data.Length == 0) { return Results.NotFound(); }
+                context.Response.Headers.CacheControl = "no-cache, no-store, must-revalidate";
+                return Results.File(data, contentType);
+            });
+
+            endpoints.MapDelete("/admin/api/face/records/{id:long}", (HttpContext context, long id) =>
+            {
+                IResult denied = RequirePagePermission(context, "/pages/face-record.html");
+                if (denied != null) { return denied; }
+                return Results.Json(new { success = FaceRepository.DeleteRecord(id), message = "已删除" });
+            });
+
+            /* ------------------------- 停车场：车牌识别记录 ------------------------- */
+
+            endpoints.MapGet("/admin/api/plate-records", (HttpContext context, string plate, string deviceId,
+                string startDate, string endDate, int? limit, int? offset) =>
+            {
+                IResult denied = RequirePagePermission(context, "/pages/plate-record.html");
+                if (denied != null) { return denied; }
+
+                int take = Math.Clamp(limit.GetValueOrDefault(20), 1, 500);
+                int skip = Math.Max(0, offset.GetValueOrDefault(0));
+                long total;
+                List<PlateRecord> records = ParkingRepository.QueryPlateRecords(plate ?? "", deviceId ?? "",
+                    startDate ?? "", endDate ?? "", take, skip, out total);
+                return Results.Json(new
+                {
+                    records = records.Select(ToPlateRecordJson),
+                    total,
+                    limit = take,
+                    offset = skip
+                });
+            });
+
+            endpoints.MapGet("/admin/api/plate-records/{id:long}/image", (HttpContext context, long id) =>
+            {
+                IResult denied = RequirePagePermission(context, "/pages/plate-record.html");
+                if (denied != null) { return denied; }
+
+                string contentType;
+                byte[] data = ParkingRepository.GetPlateSnapshot(id, out contentType);
+                if (data == null || data.Length == 0) { return Results.NotFound(); }
+                context.Response.Headers.CacheControl = "no-cache, no-store, must-revalidate";
+                return Results.File(data, contentType);
+            });
+
+            endpoints.MapDelete("/admin/api/plate-records/{id:long}", (HttpContext context, long id) =>
+            {
+                IResult denied = RequirePagePermission(context, "/pages/plate-record.html");
+                if (denied != null) { return denied; }
+                return Results.Json(new { success = ParkingRepository.DeletePlateRecord(id), message = "已删除" });
+            });
+
+            /* ------------------------- 停车场：月保车辆 ------------------------- */
+
+            endpoints.MapGet("/admin/api/parking/monthly", (HttpContext context, string keyword) =>
+            {
+                IResult denied = RequirePagePermission(context, "/pages/parking-monthly.html");
+                if (denied != null) { return denied; }
+
+                List<MonthlyVehicle> list = ParkingRepository.QueryMonthly(keyword ?? "");
+                return Results.Json(new { records = list.Select(ToMonthlyJson), total = list.Count });
+            });
+
+            endpoints.MapPost("/admin/api/parking/monthly", (HttpContext context, ParkingMonthlyRequest req) =>
+            {
+                IResult denied = RequirePagePermission(context, "/pages/parking-monthly.html");
+                if (denied != null) { return denied; }
+                if (req == null) { return Results.Json(new { success = false, message = "请求体为空" }); }
+
+                string error;
+                long id = ParkingRepository.SaveMonthly(req.Id, req.PlateNo, req.Owner, req.Phone,
+                    req.SpaceNo, req.ValidFrom, req.ValidTo, req.Remark, req.Enabled, out error);
+                if (id <= 0)
+                {
+                    return Results.Json(new { success = false, message = string.IsNullOrEmpty(error) ? "保存失败" : error });
+                }
+                return Results.Json(new { success = true, id, message = "已保存" });
+            });
+
+            endpoints.MapDelete("/admin/api/parking/monthly/{id:long}", (HttpContext context, long id) =>
+            {
+                IResult denied = RequirePagePermission(context, "/pages/parking-monthly.html");
+                if (denied != null) { return denied; }
+                return Results.Json(new { success = ParkingRepository.DeleteMonthly(id), message = "已删除" });
+            });
+
+            /* ------------------------- 停车场：临保车辆 ------------------------- */
+
+            endpoints.MapGet("/admin/api/parking/temp", (HttpContext context, string keyword, string status) =>
+            {
+                IResult denied = RequirePagePermission(context, "/pages/parking-temp.html");
+                if (denied != null) { return denied; }
+
+                List<TempVehicle> list = ParkingRepository.QueryTemp(keyword ?? "", status ?? "");
+                return Results.Json(new { records = list.Select(ToTempJson), total = list.Count });
+            });
+
+            endpoints.MapPost("/admin/api/parking/temp", (HttpContext context, ParkingTempRequest req) =>
+            {
+                IResult denied = RequirePagePermission(context, "/pages/parking-temp.html");
+                if (denied != null) { return denied; }
+                if (req == null) { return Results.Json(new { success = false, message = "请求体为空" }); }
+
+                string error;
+                long id = ParkingRepository.SaveTemp(req.Id, req.PlateNo, req.Owner, req.Phone,
+                    req.EntryTime, req.ExitTime, req.Fee, req.Status, req.Remark, out error);
+                if (id <= 0)
+                {
+                    return Results.Json(new { success = false, message = string.IsNullOrEmpty(error) ? "保存失败" : error });
+                }
+                return Results.Json(new { success = true, id, message = "已保存" });
+            });
+
+            endpoints.MapDelete("/admin/api/parking/temp/{id:long}", (HttpContext context, long id) =>
+            {
+                IResult denied = RequirePagePermission(context, "/pages/parking-temp.html");
+                if (denied != null) { return denied; }
+                return Results.Json(new { success = ParkingRepository.DeleteTemp(id), message = "已删除" });
+            });
+
+            /* ------------------------- 停车场：进出记录 ------------------------- */
+
+            endpoints.MapGet("/admin/api/parking/access", (HttpContext context, string plate, string direction,
+                string startDate, string endDate, int? limit, int? offset) =>
+            {
+                IResult denied = RequirePagePermission(context, "/pages/parking-access.html");
+                if (denied != null) { return denied; }
+
+                int take = Math.Clamp(limit.GetValueOrDefault(20), 1, 500);
+                int skip = Math.Max(0, offset.GetValueOrDefault(0));
+                long total;
+                List<ParkingAccess> list = ParkingRepository.QueryAccess(plate ?? "", direction ?? "",
+                    startDate ?? "", endDate ?? "", take, skip, out total);
+                return Results.Json(new
+                {
+                    records = list.Select(ToAccessJson),
+                    total,
+                    limit = take,
+                    offset = skip
+                });
+            });
+
+            endpoints.MapPost("/admin/api/parking/access", (HttpContext context, ParkingAccessRequest req) =>
+            {
+                IResult denied = RequirePagePermission(context, "/pages/parking-access.html");
+                if (denied != null) { return denied; }
+                if (req == null) { return Results.Json(new { success = false, message = "请求体为空" }); }
+
+                AccessCreateResult result = ParkingRepository.CreateAccess(req.PlateNo, req.Direction,
+                    req.AccessTime, req.VehicleType, req.Fee, req.DeviceId, req.DeviceName,
+                    req.ChannelId, req.ChannelName, req.Remark);
+                if (result.Id <= 0)
+                {
+                    return Results.Json(new { success = false, message = string.IsNullOrEmpty(result.Message) ? "登记失败" : result.Message });
+                }
+                return Results.Json(new
+                {
+                    success = true,
+                    id = result.Id,
+                    vehicleType = result.VehicleType,
+                    fee = result.Fee,
+                    tempId = result.TempId,
+                    message = string.IsNullOrEmpty(result.Message) ? "已登记" : result.Message
+                });
+            });
+
+            endpoints.MapPost("/admin/api/parking/access/from-plate", (HttpContext context,
+                ParkingAccessFromPlateRequest req) =>
+            {
+                IResult denied = RequirePagePermission(context, "/pages/plate-record.html",
+                    "/pages/parking-access.html");
+                if (denied != null) { return denied; }
+                if (req == null) { return Results.Json(new { success = false, message = "请求体为空" }); }
+
+                AccessCreateResult result = ParkingRepository.CreateAccessFromPlate(req.PlateRecordId,
+                    req.Direction, req.Fee);
+                if (result.Id <= 0)
+                {
+                    return Results.Json(new { success = false, message = string.IsNullOrEmpty(result.Message) ? "登记失败" : result.Message });
+                }
+                return Results.Json(new
+                {
+                    success = true,
+                    id = result.Id,
+                    vehicleType = result.VehicleType,
+                    fee = result.Fee,
+                    tempId = result.TempId,
+                    message = string.IsNullOrEmpty(result.Message) ? "已登记" : result.Message
+                });
+            });
+
+            endpoints.MapDelete("/admin/api/parking/access/{id:long}", (HttpContext context, long id) =>
+            {
+                IResult denied = RequirePagePermission(context, "/pages/parking-access.html");
+                if (denied != null) { return denied; }
+                return Results.Json(new { success = ParkingRepository.DeleteAccess(id), message = "已删除" });
+            });
+        }
+
+        /// <summary>工单的接口输出（列表与详情共用；详情附带处理流水）</summary>
+        private static object ToWorkOrderJson(WorkOrderRecord record, List<WorkOrderLog> logs)
+        {
+            return new
+            {
+                id = record.Id,
+                title = record.Title,
+                category = record.Category,
+                priority = record.Priority,
+                source = record.Source,
+                deviceId = record.DeviceId,
+                deviceName = record.DeviceName,
+                channelId = record.ChannelId,
+                channelName = record.ChannelName,
+                content = record.Content,
+                hasImage = record.HasImage,
+                status = record.Status,
+                handler = record.Handler,
+                handleNote = record.HandleNote,
+                createdBy = record.CreatedBy,
+                createdAt = record.CreatedAt,
+                updatedAt = record.UpdatedAt,
+                handledAt = record.HandledAt,
+                logs = logs == null ? null : logs.Select(l => new
+                {
+                    id = l.Id,
+                    action = l.Action,
+                    status = l.Status,
+                    operatorName = l.Operator,
+                    note = l.Note,
+                    createdAt = l.CreatedAt
+                })
+            };
+        }
+
+        /// <summary>当前登录用户的显示名（未登录时返回「后台用户」）</summary>
+        private static string CurrentUserDisplayName(HttpContext context)
+        {
+            UserRecord user = null;
+            if (context.Request.Cookies.TryGetValue(UserStore.CookieName, out string token))
+            {
+                user = UserStore.GetSessionUser(token);
+            }
+            if (user == null)
+            {
+                user = WebAdminSessionBridge.TryGetUser(context);
+            }
+            if (user == null) { return "后台用户"; }
+            if (!string.IsNullOrWhiteSpace(user.DisplayName)) { return user.DisplayName; }
+            return user.Username ?? "后台用户";
+        }
+
+        /* ------------------------- 人脸库接口辅助 ------------------------- */
+
+        /// <summary>解析 Base64 图片（支持 data:image/...;base64, 前缀），失败返回 null。</summary>
+        private static byte[] DecodeBase64Image(string text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) { return null; }
+            string body = text.Trim();
+            if (body.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
+            {
+                int comma = body.IndexOf(',');
+                if (comma > 0) { body = body.Substring(comma + 1); }
+            }
+            try
+            {
+                byte[] bytes = Convert.FromBase64String(body);
+                return bytes.Length > 0 ? bytes : null;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        /* ------------------------- 停车场接口输出 ------------------------- */
+
+        private static object ToPlateRecordJson(PlateRecord r)
+        {
+            return new
+            {
+                id = r.Id,
+                plateNo = r.PlateNo,
+                plateColor = r.PlateColor,
+                plateType = r.PlateType,
+                confidence = r.Confidence,
+                deviceId = r.DeviceId,
+                deviceName = r.DeviceName,
+                channelId = r.ChannelId,
+                channelName = r.ChannelName,
+                engine = r.Engine,
+                hasSnapshot = r.HasSnapshot,
+                recognizedAt = r.RecognizedAt,
+                createdAt = r.CreatedAt
+            };
+        }
+
+        private static object ToMonthlyJson(MonthlyVehicle v)
+        {
+            return new
+            {
+                id = v.Id,
+                plateNo = v.PlateNo,
+                owner = v.Owner,
+                phone = v.Phone,
+                spaceNo = v.SpaceNo,
+                validFrom = v.ValidFrom,
+                validTo = v.ValidTo,
+                remark = v.Remark,
+                enabled = v.Enabled,
+                createdAt = v.CreatedAt,
+                updatedAt = v.UpdatedAt
+            };
+        }
+
+        private static object ToTempJson(TempVehicle v)
+        {
+            return new
+            {
+                id = v.Id,
+                plateNo = v.PlateNo,
+                owner = v.Owner,
+                phone = v.Phone,
+                entryTime = v.EntryTime,
+                exitTime = v.ExitTime,
+                fee = v.Fee,
+                status = v.Status,
+                remark = v.Remark,
+                createdAt = v.CreatedAt,
+                updatedAt = v.UpdatedAt
+            };
+        }
+
+        private static object ToAccessJson(ParkingAccess a)
+        {
+            return new
+            {
+                id = a.Id,
+                plateNo = a.PlateNo,
+                direction = a.Direction,
+                vehicleType = a.VehicleType,
+                accessTime = a.AccessTime,
+                deviceId = a.DeviceId,
+                deviceName = a.DeviceName,
+                channelId = a.ChannelId,
+                channelName = a.ChannelName,
+                fee = a.Fee,
+                remark = a.Remark,
+                createdAt = a.CreatedAt
+            };
         }
 
         private static string NormalizeChannels(string channels)
@@ -822,6 +1398,10 @@ namespace GB28181.Server.WebAdmin
             if (context.Request.Cookies.TryGetValue(UserStore.CookieName, out string token))
             {
                 user = UserStore.GetSessionUser(token);
+            }
+            if (user == null)
+            {
+                user = WebAdminSessionBridge.TryGetUser(context);
             }
             if (user == null)
             {
@@ -874,6 +1454,12 @@ namespace GB28181.Server.WebAdmin
                 LocationName = locationName ?? "",
                 Tags = profile?.Tags ?? "",
                 DeviceForm = form,
+                Province = profile?.Province ?? "",
+                City = profile?.City ?? "",
+                District = profile?.District ?? "",
+                Address = profile?.Address ?? "",
+                Longitude = profile?.Longitude,
+                Latitude = profile?.Latitude,
                 RemoteEp = live != null ? (live.RemoteEP ?? "") : (persisted?.RemoteEp ?? ""),
                 Online = live != null ? live.Online : (persisted != null && persisted.Online),
                 LastRegister = live != null ? (live.LastRegister ?? "") : FmtTime(persisted?.LastRegister),
@@ -908,6 +1494,13 @@ namespace GB28181.Server.WebAdmin
             public string Tags { get; set; }
             /// <summary>设备形态：normal=普通设备，virtual=虚拟设备</summary>
             public string DeviceForm { get; set; }
+            /// <summary>安装地：省 / 市 / 区（县）、详细位置、经纬度</summary>
+            public string Province { get; set; }
+            public string City { get; set; }
+            public string District { get; set; }
+            public string Address { get; set; }
+            public double? Longitude { get; set; }
+            public double? Latitude { get; set; }
             public string RemoteEp { get; set; }
             public bool Online { get; set; }
             public string LastRegister { get; set; }
@@ -960,8 +1553,9 @@ namespace GB28181.Server.WebAdmin
     /// <summary>位置新增 / 编辑请求体（id=0 表示新增，parentId 为空表示根节点）</summary>
     public sealed record LocationRequest(long Id, long? ParentId, string Name);
 
-    /// <summary>设备扩展信息请求体：名称 / 所属位置 / 标签 / 设备形态</summary>
-    public sealed record DeviceProfileRequest(string Alias, long? LocationId, string Tags, string DeviceForm);
+    /// <summary>设备扩展信息请求体：名称 / 所属位置 / 标签 / 设备形态 / 安装地与坐标</summary>
+    public sealed record DeviceProfileRequest(string Alias, long? LocationId, string Tags, string DeviceForm,
+        string Province, string City, string District, string Address, double? Longitude, double? Latitude);
 
     /// <summary>通道名称编辑请求体；name 传空表示恢复成设备目录上报的名称</summary>
     public sealed record ChannelProfileRequest(string Name);
@@ -978,6 +1572,34 @@ namespace GB28181.Server.WebAdmin
         string UpperAddr, int? UpperPort, string Transport, string AuthUser, string AuthPassword,
         string LocalId, string LocalIp, int? LocalPort, string SharedChannels, bool? Enabled,
         int? RegisterExpiry, int? HeartbeatInterval);
+
+    /// <summary>客服工单创建请求体：image 为当前画面截图（dataURL 或纯 base64）</summary>
+    public sealed record WorkOrderCreateRequest(string Title, string Category, string Priority, string Source,
+        string DeviceId, string DeviceName, string ChannelId, string ChannelName,
+        string Content, string Image);
+
+    /// <summary>客服工单处理请求体：status 取 pending / processing / done</summary>
+    public sealed record WorkOrderHandleRequest(string Status, string Handler, string Note);
+
+    /// <summary>月保车辆新增 / 编辑请求体（id=0 表示新增）</summary>
+    public sealed record ParkingMonthlyRequest(long Id, string PlateNo, string Owner, string Phone,
+        string SpaceNo, string ValidFrom, string ValidTo, string Remark, bool Enabled);
+
+    /// <summary>临保车辆新增 / 编辑请求体（id=0 表示新增）</summary>
+    public sealed record ParkingTempRequest(long Id, string PlateNo, string Owner, string Phone,
+        string EntryTime, string ExitTime, double Fee, string Status, string Remark);
+
+    /// <summary>进出记录登记请求体；vehicleType 为空时按月保有效期自动判定</summary>
+    public sealed record ParkingAccessRequest(string PlateNo, string Direction, string AccessTime,
+        string VehicleType, double Fee, string DeviceId, string DeviceName, string ChannelId,
+        string ChannelName, string Remark);
+
+    /// <summary>由车牌识别记录登记进出</summary>
+    public sealed record ParkingAccessFromPlateRequest(long PlateRecordId, string Direction, double Fee);
+
+    /// <summary>人脸库人员新增 / 编辑请求体；photo 为 Base64 或 dataURL，编辑时不传表示不换照片</summary>
+    public sealed record FacePersonRequest(long Id, string Name, string Code, string Department,
+        string Remark, string Photo);
 
     /// <summary>报警订阅开关请求</summary>
     public sealed record AlarmSubscriptionRequest(string DeviceId, bool Enabled);

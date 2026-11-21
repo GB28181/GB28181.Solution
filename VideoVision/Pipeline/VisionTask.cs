@@ -14,12 +14,17 @@ namespace VideoVision.Pipeline
 {
     /// <summary>
     /// 识别任务：OpenCvSharp.VideoCapture（FFmpeg 后端）拉取 HTTP-FLV / RTSP / 本地视频，
-    /// 抽帧 → YOLO 检测 → ByteTrack 跟踪 → 虚拟线/ROI 计数 → 叠加绘制 → 生成最新快照（JPEG）与实时指标。
+    /// 抽帧 → 共享推理池 YOLO 检测 → ByteTrack 跟踪 → 事件引擎（区域进入/离开/滞留 + 越线）
+    /// → 生成最新快照（JPEG）与实时指标。
+    ///
+    /// 检测、跟踪、事件在检测线程上串行执行；绘图与 JPEG 编码由独立的限频渲染线程负责，
+    /// 不再阻塞检测（旧实现每帧都叠框编码）。
     /// 后台线程运行，支持取消与断流重连。
     /// </summary>
     public class VisionTask : IDisposable
     {
         private static readonly ILog logger = LogManager.GetLogger("Vision");
+        private const int RecentEventCapacity = 64;
 
         /// <summary>任务标识（通常为通道编码）</summary>
         public string TaskId { get; }
@@ -34,38 +39,58 @@ namespace VideoVision.Pipeline
         /// <summary>任务自然结束（断流重连耗尽/异常）时触发，参数为 TaskId；由宿主负责清理点播会话。</summary>
         public event Action<string> Completed;
 
+        /// <summary>产生业务事件时触发（检测线程调用，回调不得阻塞）。</summary>
+        public event Action<string, IReadOnlyList<VisionEvent>> Events;
+
+        /// <summary>业务事件 + 当帧联动截图（JPEG，事件低频，编码开销可接受）。</summary>
+        public event Action<string, IReadOnlyList<VisionEvent>, byte[]> EventsWithSnapshot;
+
         /// <summary>最近错误信息（Status=running 时为 null）</summary>
         public string Error { get; private set; }
 
         private readonly VisionTaskConfig _config;
-        private readonly YoloOnnxDetector _detector;
+        private readonly VisionInferencePool _pool;
         private readonly ByteTrackLite _tracker;
-        private readonly CountingEngine _counting;
+        private readonly VisionEventEngine _events;
         private readonly object _startStopLock = new object();
 
         private CancellationTokenSource _cts;
         private Task _runTask;
+        private Task _renderTask;
         private volatile byte[] _latestSnapshot;
         private readonly object _stateLock = new object();
         private VisionMetrics _metrics = new VisionMetrics();
         private List<DetectionBox> _latestBoxes = new List<DetectionBox>();
         private List<TrackTarget> _latestTracks = new List<TrackTarget>();
+        private readonly List<VisionEvent> _recentEvents = new List<VisionEvent>();
+        private readonly object _eventLock = new object();
         private long _frameCount;
         private double _fps;
 
-        public VisionTask(string taskId, VisionTaskConfig config)
+        // 渲染线程与检测线程共享的最新源帧（检测线程每抽样帧克隆一份，渲染线程低频取用）
+        private Mat _renderFrame;
+        private readonly object _renderGate = new object();
+
+        public VisionTask(string taskId, VisionTaskConfig config, VisionInferencePool pool)
         {
             TaskId = taskId;
             _config = config ?? new VisionTaskConfig();
             Url = _config.Url;
+            _pool = pool ?? throw new ArgumentNullException(nameof(pool));
             // 参数钳制：避免手工改配置导致除零/非法参数
             if (_config.SampleEvery < 1) { _config.SampleEvery = 1; }
             if (_config.JpegQuality < 1 || _config.JpegQuality > 100) { _config.JpegQuality = 80; }
-            if (_config.MaxLostFrames < 1) { _config.MaxLostFrames = 30; }
+            if (_config.MaxLostFrames < 0) { _config.MaxLostFrames = 30; }
             if (_config.AntiFlickerMs < 0) { _config.AntiFlickerMs = 0; }
-            _detector = new YoloOnnxDetector(_config.Detection ?? new DetectionOptions());
-            _tracker = new ByteTrackLite(_config.MaxLostFrames);
-            _counting = new CountingEngine(_config.Zone, _config.AntiFlickerMs);
+            if (_config.DebounceMs < 0) { _config.DebounceMs = 500; }
+            if (_config.DwellMs < 0) { _config.DwellMs = 0; }
+            if (_config.EventCooldownMs < 0) { _config.EventCooldownMs = 0; }
+            if (_config.HysteresisPixels < 0) { _config.HysteresisPixels = 0; }
+            if (_config.OverlayIntervalMs < 50) { _config.OverlayIntervalMs = 200; }
+
+            _tracker = new ByteTrackLite(_config.MaxLostFrames, matchIoUThreshold: 0.3f,
+                missingTimeoutMs: _config.MissingTrackTimeoutMs);
+            _events = new VisionEventEngine(taskId, _config.Zone, _config);
         }
 
         /// <summary>最新快照 JPEG 字节（无快照时为 null）。</summary>
@@ -89,6 +114,12 @@ namespace VideoVision.Pipeline
             get { lock (_stateLock) { return _latestTracks; } }
         }
 
+        /// <summary>最近产生的业务事件（最新在前，上限 64 条）。</summary>
+        public List<VisionEvent> RecentEvents
+        {
+            get { lock (_eventLock) { return new List<VisionEvent>(_recentEvents); } }
+        }
+
         public void Start()
         {
             lock (_startStopLock)
@@ -101,6 +132,10 @@ namespace VideoVision.Pipeline
                 _status = "running";
                 Error = null;
                 _runTask = Task.Run(() => RunLoop(_cts.Token));
+                if (_config.DrawOverlay)
+                {
+                    _renderTask = Task.Run(() => RenderLoop(_cts.Token));
+                }
             }
         }
 
@@ -112,6 +147,7 @@ namespace VideoVision.Pipeline
                 {
                     _cts?.Cancel();
                     _runTask?.Wait(TimeSpan.FromSeconds(5));
+                    _renderTask?.Wait(TimeSpan.FromSeconds(3));
                     _status = "stopped";
                 }
             }
@@ -126,6 +162,7 @@ namespace VideoVision.Pipeline
                     _cts?.Dispose();
                     _cts = null;
                     _runTask = null;
+                    _renderTask = null;
                 }
             }
         }
@@ -154,6 +191,7 @@ namespace VideoVision.Pipeline
                             break;
                         }
                         _tracker.Clear();
+                        _events.Reset();
                     }
                 }
                 catch (OperationCanceledException)
@@ -251,51 +289,131 @@ namespace VideoVision.Pipeline
             }
         }
 
-        /// <summary>单帧：检测 → 跟踪 → 计数 → 叠加 → 快照。</summary>
+        /// <summary>单帧：检测 → 跟踪 → 事件引擎 → 渲染帧缓存。</summary>
         private void ProcessFrame(Mat frame, CancellationToken ct)
         {
+            ct.ThrowIfCancellationRequested();
             long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            long frameIndex = Interlocked.Increment(ref _frameCount);
 
-            var boxes = _detector.Detect(frame);
-            boxes = _detector.Nms(boxes);
+            var det = _config.Detection ?? new DetectionOptions();
+            List<DetectionBox> boxes;
+            using (_pool.Lease(det, out var detector))
+            {
+                boxes = detector.Detect(frame, det); // 已含 NMS
+            }
 
             var tracks = _tracker.Update(boxes, nowMs);
-            var metrics = _counting.Update(tracks, frame.Width, frame.Height, nowMs);
+            var result = _events.Update(tracks, frame.Width, frame.Height, nowMs, frameIndex);
             lock (_stateLock)
             {
-                _frameCount++;
-                metrics.FrameCount = _frameCount;
-                metrics.Fps = _fps;
-            }
-
-            byte[] snapshot = null;
-            if (_config.DrawOverlay)
-            {
-                using (var vis = DrawOverlay(frame, tracks, metrics))
-                {
-                    Cv2.ImEncode(".jpg", vis, out snapshot,
-                        new[] { (int)ImwriteFlags.JpegQuality, _config.JpegQuality });
-                }
-            }
-
-            lock (_stateLock)
-            {
-                _metrics = metrics;
+                result.Metrics.FrameCount = frameIndex;
+                result.Metrics.Fps = _fps;
+                _metrics = result.Metrics;
                 _latestBoxes = boxes;
                 _latestTracks = tracks;
             }
-            if (snapshot != null)
+
+            if (_config.DrawOverlay)
             {
-                Interlocked.Exchange(ref _latestSnapshot, snapshot);
+                UpdateRenderFrame(frame);
+            }
+
+            if (result.Events.Count > 0)
+            {
+                byte[] snapshotJpeg = null;
+                if (_config.DrawOverlay)
+                {
+                    snapshotJpeg = EncodeFrame(frame);
+                }
+                PublishEvents(result.Events, snapshotJpeg);
             }
         }
 
-        /// <summary>绘制叠加层：检测框 + TrackId + 轨迹 + 虚拟线 + ROI + 指标信息条。</summary>
-        /// <returns>新 Mat（调用方负责 Dispose）</returns>
-        private Mat DrawOverlay(Mat frame, List<TrackTarget> tracks, VisionMetrics metrics)
+        /// <summary>把当前 BGR 帧编码为 JPEG（事件联动截图，不带叠加层）。</summary>
+        private byte[] EncodeFrame(Mat frame)
         {
-            var canvas = frame.Clone();
+            try
+            {
+                byte[] jpeg;
+                Cv2.ImEncode(".jpg", frame, out jpeg,
+                    new[] { (int)ImwriteFlags.JpegQuality, _config.JpegQuality });
+                return jpeg;
+            }
+            catch (Exception ex)
+            {
+                logger.Warn($"VisionTask[{TaskId}] 事件截图编码异常: {ex.Message}");
+                return null;
+            }
+        }
 
+        /// <summary>缓存一帧源图（克隆）供渲染线程低频取用；旧帧立即释放。</summary>
+        private void UpdateRenderFrame(Mat frame)
+        {
+            Mat clone = frame.Clone();
+            lock (_renderGate)
+            {
+                Mat old = _renderFrame;
+                _renderFrame = clone;
+                old?.Dispose();
+            }
+        }
+
+        /// <summary>限频渲染线程：取最新源帧 → 叠框 → JPEG 编码，期间检测线程不等待。</summary>
+        private void RenderLoop(CancellationToken ct)
+        {
+            int interval = _config.OverlayIntervalMs;
+            while (!ct.IsCancellationRequested)
+            {
+                try
+                {
+                    Mat source = null;
+                    List<TrackTarget> tracks;
+                    VisionMetrics metrics;
+                    lock (_renderGate)
+                    {
+                        if (_renderFrame != null)
+                        {
+                            source = _renderFrame.Clone();
+                        }
+                    }
+                    if (source != null)
+                    {
+                        using (source)
+                        {
+                            lock (_stateLock)
+                            {
+                                tracks = _latestTracks;
+                                metrics = _metrics;
+                            }
+                            using (Mat canvas = DrawOverlay(source, tracks ?? new List<TrackTarget>(),
+                                metrics ?? new VisionMetrics()))
+                            {
+                                byte[] snapshot;
+                                Cv2.ImEncode(".jpg", canvas, out snapshot,
+                                    new[] { (int)ImwriteFlags.JpegQuality, _config.JpegQuality });
+                                if (snapshot != null)
+                                {
+                                    Interlocked.Exchange(ref _latestSnapshot, snapshot);
+                                }
+                            }
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    logger.Warn($"VisionTask[{TaskId}] 渲染帧异常: {ex.Message}");
+                }
+                if (ct.WaitHandle.WaitOne(interval))
+                {
+                    break; // 取消
+                }
+            }
+        }
+
+        /// <summary>绘制叠加层：检测框 + TrackId + 轨迹 + 虚拟线 + ROI + 指标信息条（直接在传入画布上绘制）。</summary>
+        private Mat DrawOverlay(Mat canvas, List<TrackTarget> tracks, VisionMetrics metrics)
+        {
             // ROI 多边形（半透明填充 + 边框）
             var zone = _config.Zone;
             if (zone?.EnableRegion == true && zone.Region != null && zone.Region.Count >= 3)
@@ -358,10 +476,39 @@ namespace VideoVision.Pipeline
             return canvas;
         }
 
+        /// <summary>事件入环 + 广播（回调异常只记日志，不影响检测循环）。</summary>
+        private void PublishEvents(List<VisionEvent> events, byte[] snapshotJpeg)
+        {
+            lock (_eventLock)
+            {
+                for (int i = events.Count - 1; i >= 0; i--)
+                {
+                    _recentEvents.Insert(0, events[i]);
+                }
+                while (_recentEvents.Count > RecentEventCapacity)
+                {
+                    _recentEvents.RemoveAt(_recentEvents.Count - 1);
+                }
+            }
+            try
+            {
+                Events?.Invoke(TaskId, events);
+                EventsWithSnapshot?.Invoke(TaskId, events, snapshotJpeg);
+            }
+            catch (Exception ex)
+            {
+                logger.Warn($"VisionTask[{TaskId}] 事件回调异常: {ex.Message}");
+            }
+        }
+
         public void Dispose()
         {
             Stop();
-            _detector?.Dispose();
+            lock (_renderGate)
+            {
+                _renderFrame?.Dispose();
+                _renderFrame = null;
+            }
         }
     }
 }

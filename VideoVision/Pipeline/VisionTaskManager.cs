@@ -1,17 +1,25 @@
 using System;
 using System.Collections.Concurrent;
 using GB28181.Logger4Net;
+using VideoVision.Detection;
 using VideoVision.Models;
 
 namespace VideoVision.Pipeline
 {
     /// <summary>
     /// 识别任务管理器：按通道（key）维度管理任务，同一通道同时只允许一个任务，防止资源耗尽。
+    /// 推理使用进程内共享的有界推理池（VisionInferencePool），多通道复用同一批 Session。
     /// </summary>
     public class VisionTaskManager
     {
         private static readonly ILog logger = LogManager.GetLogger("Vision");
         private readonly ConcurrentDictionary<string, VisionTask> _tasks = new ConcurrentDictionary<string, VisionTask>();
+        private readonly VisionInferencePool _pool;
+
+        public VisionTaskManager(VisionInferencePool pool)
+        {
+            _pool = pool ?? throw new ArgumentNullException(nameof(pool));
+        }
 
         /// <summary>
         /// 启动一个识别任务。
@@ -41,7 +49,7 @@ namespace VideoVision.Pipeline
 
             try
             {
-                var task = new VisionTask(key, config);
+                var task = new VisionTask(key, config, _pool);
                 if (!_tasks.TryAdd(key, task))
                 {
                     task.Dispose();

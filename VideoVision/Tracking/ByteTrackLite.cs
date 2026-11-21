@@ -7,20 +7,22 @@ namespace VideoVision.Tracking
 {
     /// <summary>
     /// 轻量级多目标跟踪（简化 ByteTrack）：
-    /// 恒速中心预测 + IoU 贪心匹配，为每个目标分配稳定 TrackId，
-    /// 丢失超阈值回收。不做完整卡尔曼滤波，控制台实时统计场景足够。
+    /// 恒速中心预测 + IoU 贪心匹配（同类别才允许匹配），为每个目标分配稳定 TrackId，
+    /// 丢失超时（毫秒）或超过最大丢失帧数后回收。不做完整卡尔曼滤波，控制台实时统计场景足够。
     /// </summary>
     public class ByteTrackLite
     {
         private readonly int _maxLostFrames;
+        private readonly long _missingTimeoutMs;
         private readonly float _matchIoUThreshold;
         private readonly List<TrackTarget> _tracks = new List<TrackTarget>();
         private int _nextId = 1;
 
-        public ByteTrackLite(int maxLostFrames = 30, float matchIoUThreshold = 0.3f)
+        public ByteTrackLite(int maxLostFrames = 30, float matchIoUThreshold = 0.3f, long missingTimeoutMs = 2000)
         {
             _maxLostFrames = maxLostFrames;
             _matchIoUThreshold = matchIoUThreshold;
+            _missingTimeoutMs = missingTimeoutMs;
         }
 
         /// <summary>当前存活的目标列表（按 TrackId 排序）。</summary>
@@ -47,7 +49,7 @@ namespace VideoVision.Tracking
                     t.Box.CenterY + t.VelocityY);
             }
 
-            // 2) 构造匹配候选：预测框（沿用上次 w/h）与检测框做 IoU 匹配
+            // 2) 构造匹配候选：预测框（沿用上次 w/h）与检测框做 IoU 匹配（类别必须一致）
             var matchedDet = new HashSet<int>();      // 已匹配的检测框下标
             var matchedTrack = new HashSet<int>();    // 已匹配的 track 下标
             var pairs = new List<(int ti, int di, float iou)>();
@@ -66,6 +68,11 @@ namespace VideoVision.Tracking
                 };
                 for (int di = 0; di < detections.Count; di++)
                 {
+                    // 类别不同不匹配：避免车辆“接管”行人的 TrackId（换成多类模型后尤其重要）
+                    if (detections[di].ClassId != t.Box.ClassId)
+                    {
+                        continue;
+                    }
                     float iou = pred.IoU(detections[di]);
                     if (iou >= _matchIoUThreshold)
                     {
@@ -120,7 +127,7 @@ namespace VideoVision.Tracking
                 });
             }
 
-            // 4) 未匹配的 track：丢失帧数 +1，超阈值回收
+            // 4) 未匹配的 track：丢失帧数 +1；超过帧数上限或丢失时间上限则回收
             for (int ti = _tracks.Count - 1; ti >= 0; ti--)
             {
                 if (matchedTrack.Contains(ti))
@@ -129,7 +136,9 @@ namespace VideoVision.Tracking
                 }
                 var t = _tracks[ti];
                 t.LostFrames++;
-                if (t.LostFrames > _maxLostFrames)
+                bool expiredByFrames = _maxLostFrames > 0 && t.LostFrames > _maxLostFrames;
+                bool expiredByTime = _missingTimeoutMs > 0 && nowMs - t.LastSeenMs >= _missingTimeoutMs;
+                if (expiredByFrames || expiredByTime)
                 {
                     _tracks.RemoveAt(ti);
                 }

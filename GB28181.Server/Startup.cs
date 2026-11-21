@@ -57,11 +57,14 @@ namespace GB28181.Service
             services.AddHostedService<GB28181.Server.BackgroundJobs.MediaProbeScheduler>();
             // 点播会话心跳超时清扫：播放页关掉后心跳消失，超时主动向设备停流
             services.AddHostedService<GB28181.Server.BackgroundJobs.LiveSessionHeartbeatReaper>();
+            // 设备离线自动建客服工单（在线→离线跃变，30 分钟内同设备不重复）
+            services.AddHostedService<GB28181.Server.BackgroundJobs.WorkOrderAutoService>();
             // 设备/通道/注册记录持久化（SQLite: Config/gb28181.db），重启后控制台仍有历史
             services.AddHostedService<GB28181.Server.Data.DevicePersistenceService>();
             // 监控后台（WebAdmin）专用接口的服务层；接口挂在 /admin/api，与 /v1 公开接口分开
             services.AddSingleton<GB28181.Server.WebAdmin.WebAdminChannelRefreshService>();
             // 视频内容识别任务管理（按通道维度单任务，OpenCV 检测 / AI 大模型识别）
+            services.AddSingleton<VideoVision.Detection.VisionInferencePool>();
             services.AddSingleton<VideoVision.Pipeline.VisionTaskManager>();
             // 内置流媒体（RTP 收流 + PS→H264 + WebRTC 应答）：使用独立端口
             // （默认 8038/tcp、9010/udp、22807/udp），可与 ZLMediaKit 同时运行
@@ -152,6 +155,9 @@ namespace GB28181.Service
         // This method gets called by the runtime. Use this method to configure the HTTP request pipeline.
         public void Configure(IApplicationBuilder app, IWebHostEnvironment env)
         {
+            // 与物联后台（WebAdmin）会话打通：注入后台 Cookie 校验所需的配置
+            GB28181.Server.WebAdmin.Security.WebAdminSessionBridge.Initialize(Configuration);
+
             // 平台接入配置以数据库为准（state 挂载卷，重建容器不丢）：
             // SIP 初始化仍读 Config/gb28181.xml，这里在启动前把库里的值回写到文件。
             try
@@ -216,6 +222,34 @@ namespace GB28181.Service
             // 供「切换服务器 / 服务器掉线恢复」时清空实时点播复用缓存。
             MediaServerImpl.SetSipServiceDirector(
                 app.ApplicationServices.GetService(typeof(ISIPServiceDirector)) as ISIPServiceDirector);
+
+            // 内置流媒体有新观看端接入时，主动让设备产生一个关键帧：
+            // 流通常在 GOP 中间，只能等设备自己的 I 帧间隔（常见 3~12 秒），期间浏览器是绿屏。
+            BuiltInMediaHooks.SetKeyFrameRequester(streamName =>
+            {
+                uint ssrc;
+                if (!uint.TryParse(streamName, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out ssrc))
+                {
+                    return false;
+                }
+                string deviceId;
+                string channelId;
+                if (!GB28181.Server.Data.DeviceRepository.ResolveSsrcChannel(ssrc, out deviceId, out channelId))
+                {
+                    return false;
+                }
+                var director =
+                    app.ApplicationServices.GetService(typeof(ISIPServiceDirector)) as ISIPServiceDirector;
+                var monitor = director?.GetTargetMonitorService(channelId);
+                if (monitor == null)
+                {
+                    return false;
+                }
+                monitor.MakeKeyFrameRequest(channelId);
+                GB28181.Logger4Net.LogManager.GetLogger("RpcServer")
+                    .Info("内置流媒体：请设备 " + deviceId + " 立即发送关键帧（通道 " + channelId + "）");
+                return true;
+            });
 
             if (env.IsDevelopment())
             {

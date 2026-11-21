@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8" />
+    <title>车牌识别记录</title>
+    <link rel="stylesheet" href="../assets/css/admin.css" />
+    <style>
+        .pager { display: flex; align-items: center; gap: 8px; justify-content: flex-end; padding: 12px 16px; }
+        .pager .info { font-size: 13px; color: var(--text-secondary); margin-right: 6px; }
+        .plate-no { font-weight: 600; letter-spacing: .5px; }
+        .muted { color: var(--text-secondary); font-size: 12px; }
+    </style>
+</head>
+<body>
+
+<div class="toolbar">
+    <div class="form-item">
+        <label>车牌号</label>
+        <input type="text" id="plate" class="w-160" placeholder="如 粤B12345" />
+    </div>
+    <div class="form-item">
+        <label>设备/通道</label>
+        <input type="text" id="deviceId" class="w-220" placeholder="设备或通道编码" />
+    </div>
+    <div class="form-item">
+        <label>起</label>
+        <input type="date" id="startDate" class="w-160" />
+    </div>
+    <div class="form-item">
+        <label>止</label>
+        <input type="date" id="endDate" class="w-160" />
+    </div>
+    <button class="btn btn-primary" id="btnSearch">查询</button>
+    <button class="btn btn-plain" id="btnReset">重置</button>
+</div>
+
+<div class="alert info">
+    <div>
+        车牌识别记录由「识别入口 → 车牌识别」每次识别成功后自动写入，保留识别截图。
+        可直接对记录登记入场 / 出场，系统按月保有效期自动判定月保或临保，并同步临保车辆与进出记录。
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-head">
+        <div class="card-title">识别记录 <span class="sub">最新的在前</span></div>
+        <span class="pill" id="listHint">加载中…</span>
+    </div>
+    <div class="table-wrap">
+        <table class="data">
+            <thead>
+            <tr>
+                <th class="nowrap">识别时间</th>
+                <th class="nowrap">车牌号</th>
+                <th class="nowrap">颜色</th>
+                <th class="nowrap">类型</th>
+                <th class="nowrap">置信度</th>
+                <th class="nowrap">设备 / 通道</th>
+                <th class="nowrap">引擎</th>
+                <th class="nowrap">截图</th>
+                <th class="nowrap">操作</th>
+            </tr>
+            </thead>
+            <tbody id="tbody">
+            <tr><td colspan="9" class="empty">加载中…</td></tr>
+            </tbody>
+        </table>
+    </div>
+    <div class="pager">
+        <span class="info" id="pageInfo">—</span>
+        <select id="pageSize" class="w-120">
+            <option value="20" selected>每页 20 条</option>
+            <option value="50">每页 50 条</option>
+            <option value="100">每页 100 条</option>
+        </select>
+        <button class="btn btn-plain" id="btnPrev">上一页</button>
+        <button class="btn btn-plain" id="btnNext">下一页</button>
+    </div>
+</div>
+
+<div class="modal-mask" id="accessMask">
+    <div class="modal-card">
+        <div class="modal-head">登记进出</div>
+        <div class="modal-body">
+            <div class="field">
+                <label>车牌号</label>
+                <input type="text" id="acPlate" readonly />
+            </div>
+            <div class="field">
+                <label>方向</label>
+                <select id="acDirection">
+                    <option value="in">入场</option>
+                    <option value="out">出场</option>
+                </select>
+            </div>
+            <div class="field">
+                <label>费用（出场结算时填写）</label>
+                <input type="number" id="acFee" value="0" min="0" step="0.01" />
+            </div>
+            <div class="field">
+                <label>说明</label>
+                <input type="text" id="acRemark" placeholder="可选" />
+            </div>
+        </div>
+        <div class="modal-foot">
+            <button class="btn btn-plain" id="acCancel">取消</button>
+            <button class="btn btn-primary" id="acSubmit">确认登记</button>
+        </div>
+    </div>
+</div>
+
+<script src="../assets/common/js/jquery-1.12.4.js"></script>
+<script src="../config/appsettings.js"></script>
+<script src="../assets/js/api.js"></script>
+<script src="../assets/js/page.js"></script>
+<script>
+    $(function () {
+        var state = { page: 1, pageSize: 20, total: 0, record: null };
+
+        function renderPager() {
+            var pages = Math.max(1, Math.ceil(state.total / state.pageSize));
+            $('#pageInfo').text('第 ' + state.page + ' / ' + pages + ' 页，共 ' + state.total + ' 条');
+            $('#btnPrev').prop('disabled', state.page <= 1);
+            $('#btnNext').prop('disabled', state.page >= pages);
+        }
+
+        function load() {
+            var params = [];
+            var plate = $.trim($('#plate').val());
+            var device = $.trim($('#deviceId').val());
+            if (plate) { params.push('plate=' + encodeURIComponent(plate)); }
+            if (device) { params.push('deviceId=' + encodeURIComponent(device)); }
+            if ($('#startDate').val()) { params.push('startDate=' + $('#startDate').val()); }
+            if ($('#endDate').val()) { params.push('endDate=' + $('#endDate').val()); }
+            params.push('limit=' + state.pageSize);
+            params.push('offset=' + (state.page - 1) * state.pageSize);
+
+            $('#tbody').html('<tr><td colspan="9" class="empty">加载中…</td></tr>');
+            GB.Api.adminGet('/plate-records?' + params.join('&')).done(function (rep) {
+                var rows = (rep && rep.records) || [];
+                state.total = (rep && rep.total) || 0;
+                $('#listHint').text('共 ' + state.total + ' 条');
+                if (!rows.length) {
+                    $('#tbody').html('<tr><td colspan="9" class="empty">暂无识别记录</td></tr>');
+                    renderPager();
+                    return;
+                }
+
+                var html = '';
+                rows.forEach(function (r) {
+                    var dev = r.deviceName || r.deviceId || '—';
+                    var ch = r.channelName || r.channelId || '';
+                    var shot = r.hasSnapshot
+                        ? '<a href="/admin/api/plate-records/' + r.id + '/image" target="_blank">查看</a>'
+                        : '<span class="muted">无</span>';
+                    var confidence = r.confidence > 0 ? Math.round(r.confidence * (r.confidence <= 1 ? 100 : 1)) + '%' : '—';
+                    html += '<tr data-id="' + r.id + '">' +
+                        '<td class="nowrap">' + GB.esc(r.recognizedAt || '') + '</td>' +
+                        '<td class="nowrap plate-no">' + GB.esc(r.plateNo || '') + '</td>' +
+                        '<td class="nowrap">' + GB.esc(r.plateColor || '—') + '</td>' +
+                        '<td class="nowrap">' + GB.esc(r.plateType || '—') + '</td>' +
+                        '<td class="nowrap">' + confidence + '</td>' +
+                        '<td class="nowrap">' + GB.esc(dev) + (ch ? '<div class="muted">' + GB.esc(ch) + '</div>' : '') + '</td>' +
+                        '<td class="nowrap">' + GB.esc(r.engine || '—') + '</td>' +
+                        '<td class="nowrap">' + shot + '</td>' +
+                        '<td class="actions nowrap">' +
+                        '<button class="btn btn-plain pr-act" data-id="' + r.id + '" data-act="in">入场</button>' +
+                        '<button class="btn btn-plain pr-act" data-id="' + r.id + '" data-act="out">出场</button>' +
+                        '<button class="btn btn-plain pr-del" data-id="' + r.id + '">删除</button>' +
+                        '</td>' +
+                        '</tr>';
+                });
+                $('#tbody').html(html);
+                renderPager();
+            }).fail(function (xhr) {
+                $('#tbody').html('<tr><td colspan="9" class="empty">' + GB.esc(GB.Api.errText(xhr, '读取识别记录失败')) + '</td></tr>');
+                renderPager();
+            });
+        }
+
+        function openAccess(id, direction) {
+            var plate = '';
+            $('#tbody tr[data-id="' + id + '"] .plate-no').each(function () { plate = $(this).text(); });
+            state.record = { id: id, plate: plate };
+            $('#acPlate').val(plate);
+            $('#acDirection').val(direction || 'in');
+            $('#acFee').val('0');
+            $('#acRemark').val('');
+            $('#accessMask').addClass('show');
+        }
+
+        function closeAccess() {
+            $('#accessMask').removeClass('show');
+            state.record = null;
+        }
+
+        function submitAccess() {
+            if (!state.record) { return; }
+            var body = {
+                plateRecordId: state.record.id,
+                direction: $('#acDirection').val(),
+                fee: Number($('#acFee').val()) || 0
+            };
+            var $btn = $('#acSubmit').prop('disabled', true).text('提交中…');
+            GB.Api.adminPost('/parking/access/from-plate', body).done(function (rep) {
+                if (rep && rep.success === false) {
+                    GB.toast(rep.message || '登记失败');
+                    return;
+                }
+                closeAccess();
+                GB.toast((body.direction === 'in' ? '入场' : '出场') + '已登记' +
+                    (rep && rep.vehicleType ? '（' + (rep.vehicleType === 'monthly' ? '月保' : rep.vehicleType === 'temp' ? '临保' : '未知') + '）' : ''));
+            }).fail(function (xhr) {
+                GB.fail(xhr, '登记进出');
+            }).always(function () {
+                $btn.prop('disabled', false).text('确认登记');
+            });
+        }
+
+        $('#btnSearch').on('click', function () { state.page = 1; load(); });
+        $('#btnReset').on('click', function () {
+            $('#plate').val('');
+            $('#deviceId').val('');
+            $('#startDate').val('');
+            $('#endDate').val('');
+            state.page = 1;
+            load();
+        });
+        $('#plate').on('keydown', function (e) { if (e.keyCode === 13) { state.page = 1; load(); } });
+        $('#pageSize').on('change', function () {
+            state.pageSize = parseInt($(this).val(), 10) || 20;
+            state.page = 1;
+            load();
+        });
+        $('#btnPrev').on('click', function () { if (state.page > 1) { state.page--; load(); } });
+        $('#btnNext').on('click', function () { state.page++; load(); });
+
+        $('#tbody').on('click', '.pr-act', function (e) {
+            e.stopPropagation();
+            openAccess($(this).data('id'), String($(this).data('act')));
+        });
+        $('#tbody').on('click', '.pr-del', function (e) {
+            e.stopPropagation();
+            var id = $(this).data('id');
+            if (!confirm('确定删除这条识别记录？')) { return; }
+            GB.Api.adminDelete('/plate-records/' + id).done(function (rep) {
+                if (rep && rep.success === false) { GB.toast(rep.message || '删除失败'); return; }
+                GB.toast('已删除');
+                load();
+            }).fail(function (xhr) { GB.fail(xhr, '删除识别记录'); });
+        });
+
+        $('#acCancel').on('click', closeAccess);
+        $('#acSubmit').on('click', submitAccess);
+        $('#accessMask').on('click', function (e) { if (e.target === this) { closeAccess(); } });
+
+        load();
+    });
+</script>
+</body>
+</html>

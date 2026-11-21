@@ -435,16 +435,11 @@ namespace GB28181.Servers
                 var rt = kv.Value;
                 lock (rt.Lock)
                 {
-                    DateTime lastSeen = rt.LastMessage;
-                    if (rt.LastKeepalive > lastSeen) { lastSeen = rt.LastKeepalive; }
-                    if (rt.LastRegister > lastSeen) { lastSeen = rt.LastRegister; }
-                    int offlineThreshold = ComputeOfflineThreshold(rt);
-
                     list.Add(new DeviceRuntimeInfo
                     {
                         DeviceId = kv.Key,
                         RemoteEP = rt.RemoteEP ?? "",
-                        Online = !rt.ForcedOffline && (now - lastSeen).TotalSeconds <= offlineThreshold,
+                        Online = IsOnlineCore(rt, now),
                         LastRegister = Fmt(rt.LastRegister),
                         LastKeepalive = Fmt(rt.LastKeepalive),
                         LastMessage = Fmt(rt.LastMessage),
@@ -458,6 +453,39 @@ namespace GB28181.Servers
             }
             list.Sort((a, b) => string.CompareOrdinal(a.DeviceId, b.DeviceId));
             return list;
+        }
+
+        /// <summary>
+        /// 设备当前是否在线：最近一次注册 / 心跳 / 消息在离线阈值内，且没有被主动注销。
+        /// 与「设备管理」列表的 Online 判定完全一致（同一套自适应阈值）。
+        /// 注意：SIP 层的 NodeMonitorService 会保留所有注册过的节点，节点存在不代表设备在线，
+        /// 需要判断「现在能不能收到指令」时必须用本方法。
+        /// </summary>
+        public static bool IsOnline(string deviceId)
+        {
+            if (string.IsNullOrEmpty(deviceId))
+            {
+                return false;
+            }
+            DeviceRuntime rt = Find(deviceId);
+            if (rt == null)
+            {
+                return false;
+            }
+            DateTime now = DateTime.Now;
+            lock (rt.Lock)
+            {
+                return IsOnlineCore(rt, now);
+            }
+        }
+
+        /// <summary>在线的核心判定；调用方需持有 rt.Lock</summary>
+        private static bool IsOnlineCore(DeviceRuntime rt, DateTime now)
+        {
+            DateTime lastSeen = rt.LastMessage;
+            if (rt.LastKeepalive > lastSeen) { lastSeen = rt.LastKeepalive; }
+            if (rt.LastRegister > lastSeen) { lastSeen = rt.LastRegister; }
+            return !rt.ForcedOffline && (now - lastSeen).TotalSeconds <= ComputeOfflineThreshold(rt);
         }
 
         /// <summary>

@@ -4,7 +4,7 @@
 $(function () {
     var SCENE_META = {
         plate: { name: '车牌识别', tip: '本地 OCR 优先 · 识别不到再回退大模型' },
-        face: { name: '人脸识别', tip: 'OpenCV 本地检测人脸框 · 需要属性时选大模型' },
+        face: { name: '人脸识别', tip: 'OpenCV 本地检测 · 自动与人脸库比对人员信息' },
         ocr: { name: '文字识别', tip: '本地 OCR 优先 · 识别不到再回退大模型' },
         meter: { name: '水表读数识别', tip: '本地 OCR 优先 · 低置信结果需人工复核' }
     };
@@ -41,51 +41,103 @@ $(function () {
             '</div>' +
             '<div class="card-body">' +
                 '<div class="scene-work">' +
-                    '<div class="scene-view" id="sceneView">' +
-                        '<img id="sceneImg" alt="识别画面" style="display:none;" />' +
-                        '<div class="scene-overlay" id="sceneOverlay"></div>' +
-                        '<div class="scene-view-empty" id="sceneImgEmpty">点「开始识别」抓取当前画面</div>' +
-                    '</div>' +
                     '<div>' +
+                        '<div class="scene-view" id="sceneView">' +
+                            '<div class="scene-frame" id="sceneFrame">' +
+                                '<img id="sceneImg" alt="识别画面" style="display:none;" />' +
+                                '<div class="scene-overlay" id="sceneOverlay"></div>' +
+                            '</div>' +
+                            '<div class="scene-view-empty" id="sceneImgEmpty">点「开始识别」抓取当前画面，或「上传图片」离线测试</div>' +
+                        '</div>' +
+                        '<div class="controls scene-actions">' +
+                            '<button class="btn btn-primary" id="btnSceneRun">开始识别</button>' +
+                            '<button class="btn btn-plain" id="btnSceneUpload">上传图片</button>' +
+                            '<input type="file" id="sceneFile" accept="image/*" style="display:none;" />' +
+                            '<button class="btn btn-plain" id="btnSceneClear">清除图片</button>' +
+                            '<button class="btn btn-plain" id="btnSceneRaw">原始输出</button>' +
+                            (sceneKey === 'face' ? '<button class="btn btn-plain" id="btnFaceLib">人脸库</button>' : '') +
+                        '</div>' +
+                        '<div class="scene-meta" id="sceneMeta"></div>' +
+                    '</div>' +
+                    '<div class="scene-right">' +
+                    '<div class="scene-side">' +
+                        '<div class="scene-side-title">识别参数</div>' +
                         '<div class="form-item">' +
                             '<label>识别引擎</label>' +
-                            '<select id="sceneEngine" class="w-260">' +
+                            '<select id="sceneEngine">' +
                                 '<option value="auto">本地优先（OpenCV/OCR，未命中回退大模型）</option>' +
                                 '<option value="opencv">仅本地（不调用大模型，零费用）</option>' +
                                 '<option value="llm">仅大模型</option>' +
                             '</select>' +
                         '</div>' +
-                        '<div class="form-item" style="margin-top:8px;">' +
+                        '<div class="form-item" style="margin-top:10px;">' +
                             '<label>识别模型</label>' +
-                            '<select id="sceneModelSel" class="w-260"><option value="">加载中…</option></select>' +
+                            '<select id="sceneModelSel"><option value="">加载中…</option></select>' +
                         '</div>' +
-                        '<div class="form-item" style="margin-top:8px;">' +
+                        '<div class="form-item" style="margin-top:10px;">' +
                             '<label>送模宽度</label>' +
-                            '<select id="sceneWidth" class="w-120">' +
+                            '<select id="sceneWidth">' +
                                 '<option value="0">场景默认</option>' +
                                 '<option value="1280">1280</option>' +
                                 '<option value="1600">1600</option>' +
                                 '<option value="1920">1920</option>' +
                             '</select>' +
                         '</div>' +
-                        '<div class="form-item" style="margin-top:8px;">' +
+                        '<div class="form-item" style="margin-top:10px;">' +
                             '<label>定时识别</label>' +
-                            '<select id="sceneInterval" class="w-120">' +
+                            '<select id="sceneInterval">' +
                                 '<option value="0">关闭</option><option value="5">5秒</option>' +
                                 '<option value="10">10秒</option><option value="30">30秒</option>' +
                             '</select>' +
                         '</div>' +
-                        '<div class="controls" style="margin-top:10px; margin-bottom:0;">' +
-                            '<button class="btn btn-primary" id="btnSceneRun">开始识别</button>' +
-                            '<button class="btn btn-plain" id="btnSceneRaw">原始输出</button>' +
-                        '</div>' +
-                        '<div class="scene-meta" id="sceneMeta"></div>' +
+                    '</div>' +
+                    '<div class="scene-result-wrap">' +
+                        '<div class="scene-result-title">识别结果</div>' +
+                        '<div class="scene-result" id="sceneResult"><div class="empty">尚无识别结果</div></div>' +
+                        '<pre class="scene-raw" id="sceneRaw" style="display:none;"></pre>' +
+                    '</div>' +
                     '</div>' +
                 '</div>' +
-                '<div class="scene-result" id="sceneResult"><div class="empty">尚无识别结果</div></div>' +
-                '<pre class="scene-raw" id="sceneRaw" style="display:none;"></pre>' +
             '</div>' +
         '</div>');
+
+    /* ---------------- 人脸场景：识别记录 + 人脸库入口 ---------------- */
+    if (sceneKey === 'face') {
+        $('#sceneRoot').append(
+            '<div class="card" style="margin-top:12px;">' +
+                '<div class="card-head">' +
+                    '<div class="card-title">识别记录 <span class="sub">最近 8 条</span></div>' +
+                    '<span class="pill" id="faceRecPill">0 条</span>' +
+                '</div>' +
+                '<div class="card-body" style="max-height:30vh; overflow:auto;">' +
+                    '<table class="table">' +
+                        '<thead><tr><th>时间</th><th>匹配人员</th><th>人脸数</th><th>画面</th></tr></thead>' +
+                        '<tbody id="faceRecBody"><tr><td colspan="4" class="empty">暂无识别记录</td></tr></tbody>' +
+                    '</table>' +
+                '</div>' +
+            '</div>');
+        $('#btnFaceLib').on('click', function () { GB.nav('/pages/face-library.html'); });
+    }
+
+    /* ---------------- 预览框自适应 ----------------
+     * 预览框高度固定，宽度按图片实际比例收缩，保证图片不被横向压扁、
+     * 人脸等叠加框（百分比定位）与图片严格对齐。 */
+    function fitSceneFrame() {
+        var view = document.getElementById('sceneView');
+        var frame = document.getElementById('sceneFrame');
+        var img = document.getElementById('sceneImg');
+        if (!view || !frame || !img) { return; }
+        if (window.innerWidth <= 620) { frame.style.width = ''; frame.style.height = ''; return; }
+        if (!img.naturalWidth || img.style.display === 'none') { frame.style.width = ''; frame.style.height = ''; return; }
+        var maxH = view.clientHeight, maxW = view.clientWidth;
+        if (!maxH || !maxW) { return; }
+        var w = maxH * img.naturalWidth / img.naturalHeight, h = maxH;
+        if (w > maxW) { w = maxW; h = w * img.naturalHeight / img.naturalWidth; }
+        frame.style.width = Math.round(w) + 'px';
+        frame.style.height = Math.round(h) + 'px';
+    }
+    $('#sceneImg').on('load', fitSceneFrame);
+    $(window).on('resize', fitSceneFrame);
 
     /* ---------------- 响应解析 ---------------- */
     function data(rep) { return rep && rep.respCode === '200' ? rep.data : null; }
@@ -122,7 +174,55 @@ $(function () {
 
     /* ---------------- 识别 ---------------- */
     /* 该场景此前识别过则直接显示上次画面 */
-    if (channelId) {
+    if (channelId) { loadLastSnapshot(); }
+    /* 人脸场景：进页面先加载本通道的历史识别记录 */
+    if (sceneKey === 'face' && channelId) { loadFaceRecords(); }
+
+    $('#btnSceneRun').on('click', sceneRunOnce);
+    $('#btnSceneRaw').on('click', function () { $('#sceneRaw').toggle(); });
+
+    /* ---------------- 上传图片测试 ---------------- */
+    /* 有上传图片时，识别直接送这张图，不再抓设备画面（便于离线验证效果） */
+    var uploadImage = '';      // dataURL
+    var uploadName = '';
+
+    function showUploadImage(dataUrl) {
+        uploadImage = dataUrl || '';
+        $('#sceneOverlay').empty();
+        if (!uploadImage) {
+            $('#sceneImg').hide().attr('src', '');
+            $('#sceneImgEmpty').show();
+            $('#sceneMeta').empty();
+            return;
+        }
+        $('#sceneImg').attr('src', uploadImage).show();
+        $('#sceneImgEmpty').hide();
+        $('#sceneMeta').html('已选择本地图片' + (uploadName ? '：' + GB.esc(uploadName) : '') +
+            '，点「开始识别」按这张图识别');
+    }
+
+    $('#btnSceneUpload').on('click', function () { $('#sceneFile').val('').trigger('click'); });
+    $('#sceneFile').on('change', function () {
+        var f = this.files && this.files[0];
+        if (!f) { return; }
+        if (f.type && f.type.indexOf('image/') !== 0) { GB.toast('请选择图片文件'); return; }
+        if (f.size > 12 * 1024 * 1024) { GB.toast('图片过大（超过 12MB），请压缩后再试'); return; }
+        var reader = new FileReader();
+        reader.onload = function () {
+            uploadName = f.name || '';
+            showUploadImage(reader.result);
+        };
+        reader.onerror = function () { GB.toast('图片读取失败'); };
+        reader.readAsDataURL(f);
+    });
+    $('#btnSceneClear').on('click', function () {
+        uploadName = '';
+        $('#sceneFile').val('');
+        showUploadImage('');
+        if (channelId) { loadLastSnapshot(); }
+    });
+
+    function loadLastSnapshot() {
         var img = new Image();
         img.onload = function () {
             $('#sceneImg').attr('src', img.src).show();
@@ -131,25 +231,25 @@ $(function () {
         img.src = GB.Api.visionSceneSnapshotUrl(channelId, sceneKey, 'preview');
     }
 
-    $('#btnSceneRun').on('click', sceneRunOnce);
-    $('#btnSceneRaw').on('click', function () { $('#sceneRaw').toggle(); });
-
     function sceneRunOnce() {
-        if (!channelId) { GB.toast('缺少通道编码，请从通道详情页进入'); return; }
+        var usingUpload = !!uploadImage;
+        if (!usingUpload && !channelId) { GB.toast('缺少通道编码，请从通道详情页进入，或先上传图片'); return; }
         var engine = $('#sceneEngine').val() || 'auto';
         var configId = $('#sceneModelSel').val();
         if (engine === 'llm' && !configId) {
             GB.toast('「仅大模型」需要选择模型，请先在「系统管理 → 模型管理」中添加并启用模型');
             return;
         }
-        var $btn = $('#btnSceneRun').prop('disabled', true).text('识别中…');
-        GB.Api.visionSceneRun({
+        var payload = {
             deviceId: channelId,
             scene: sceneKey,
             engine: engine,
             configId: configId,
             targetWidth: parseInt($('#sceneWidth').val(), 10) || 0
-        }).done(function (rep) {
+        };
+        if (usingUpload) { payload.imageBase64 = uploadImage; }
+        var $btn = $('#btnSceneRun').prop('disabled', true).text('识别中…');
+        GB.Api.visionSceneRun(payload).done(function (rep) {
             var d = data(rep);
             if (!d) {
                 fail(rep, '识别失败');
@@ -157,8 +257,11 @@ $(function () {
                 return;
             }
             renderSceneResult(d);
-            $('#sceneImg').attr('src', GB.Api.visionSceneSnapshotUrl(channelId, sceneKey, 'preview')).show();
-            $('#sceneImgEmpty').hide();
+            // 走设备抓帧时显示服务端送模图（与叠加框一致）；纯图片测试则保留用户上传的图片
+            if (!usingUpload || channelId) {
+                $('#sceneImg').attr('src', GB.Api.visionSceneSnapshotUrl(channelId, sceneKey, 'preview')).show();
+                $('#sceneImgEmpty').hide();
+            }
         }).fail(function (xhr) {
             GB.fail(xhr, '识别失败');
         }).always(function () {
@@ -169,7 +272,7 @@ $(function () {
     $('#sceneInterval').on('change', function () {
         stopSceneTimer();
         var sec = parseInt($(this).val(), 10) || 0;
-        if (sec > 0 && channelId) {
+        if (sec > 0 && (channelId || uploadImage)) {
             sceneTimer = setInterval(sceneRunOnce, sec * 1000);
             GB.toast('已开启定时识别：每 ' + sec + ' 秒一次');
         }
@@ -212,6 +315,11 @@ $(function () {
         else if (sceneKey === 'ocr') { html = renderOcr(obj); }
         else if (sceneKey === 'meter') { html = renderMeter(obj); }
         $('#sceneResult').html(html || '<div class="empty">未解析出结构化结果，可点「原始输出」查看模型原文</div>');
+        if (sceneKey === 'face') {
+            // 记录入库是异步的，识别完先刷一次，稍后再刷一次确保看到最新记录
+            loadFaceRecords();
+            setTimeout(loadFaceRecords, 1500);
+        }
     }
 
     function engineText(d) {
@@ -245,12 +353,29 @@ $(function () {
             $('#sceneOverlay').append(el);
         });
         var detector = obj.detector === 'opencv-haar' ? '本地 OpenCV' : '大模型';
+        var matches = d.matches || [];
+        var matchedCount = matches.filter(function (m) { return m && m.matched; }).length;
         var html = '<div class="result-grid">' +
             '<div class="result-item"><div class="k">人脸数量（' + GB.esc(detector) + '）</div><div class="v">' +
             (obj.count || 0) + ' 人</div></div>' +
-            '<div class="result-item"><div class="k">检测方式</div><div class="v">' +
-            (boxes.length ? 'OpenCV 框选 ' + boxes.length + ' 个' : '仅大模型') + '</div></div>' +
+            '<div class="result-item"><div class="k">人脸库匹配</div><div class="v">' +
+            (matches.length ? (matchedCount + ' / ' + matches.length + ' 张已匹配') : '未登记人脸库') + '</div></div>' +
             '</div>';
+        if (matches.length) {
+            html += '<table class="scene-table" style="margin-top:10px;">' +
+                '<thead><tr><th>#</th><th>匹配人员</th><th>编号</th><th>部门</th><th>相似度</th></tr></thead><tbody>';
+            matches.forEach(function (m, i) {
+                var sim = (m.similarity === undefined || m.similarity === null || isNaN(m.similarity))
+                    ? '-' : Math.round(Number(m.similarity)) + '%';
+                html += '<tr><td>' + (i + 1) + '</td>' +
+                    '<td>' + (m.matched ? '<b>' + GB.esc(m.name || '已登记人员') + '</b>' :
+                        '<span class="text-secondary">未匹配</span>') + '</td>' +
+                    '<td>' + GB.esc(m.code || '') + '</td>' +
+                    '<td>' + GB.esc(m.department || '') + '</td>' +
+                    '<td>' + sim + '</td></tr>';
+            });
+            html += '</tbody></table>';
+        }
         if (faces.length) {
             html += '<table class="scene-table" style="margin-top:10px;"><thead><tr><th>#</th><th>性别</th><th>年龄段</th><th>口罩</th><th>朝向</th><th>位置</th></tr></thead><tbody>';
             faces.forEach(function (f, i) {
@@ -263,6 +388,38 @@ $(function () {
             html += '<div class="empty" style="margin-top:8px;">画面中未检测到人脸</div>';
         }
         return html;
+    }
+
+    /* 人脸识别记录（按当前通道过滤） */
+    function loadFaceRecords() {
+        if (!channelId) { return; }
+        GB.Api.faceRecords(channelId, 8, 0).done(function (rep) {
+            var rows = (rep && rep.records) || [];
+            var total = (rep && rep.total) || rows.length;
+            $('#faceRecPill').text('共 ' + total + ' 条');
+            if (!rows.length) {
+                $('#faceRecBody').html('<tr><td colspan="4" class="empty">暂无识别记录</td></tr>');
+                return;
+            }
+            var html = '';
+            rows.forEach(function (r) {
+                var names = [];
+                try {
+                    (JSON.parse(r.matches || '[]') || []).forEach(function (m) {
+                        if (m && m.matched) {
+                            names.push(m.name + (m.similarity != null ? ' ' + Math.round(Number(m.similarity)) + '%' : ''));
+                        }
+                    });
+                } catch (e) { }
+                var shot = r.hasSnapshot
+                    ? '<a href="' + GB.Api.faceRecordSnapshotUrl(r.id) + '" target="_blank" class="btn btn-plain" style="padding:0 6px;line-height:20px;">图</a>'
+                    : '';
+                html += '<tr><td>' + GB.esc(r.recognizedAt || '') + '</td>' +
+                    '<td>' + (names.length ? GB.esc(names.join('、')) : '<span class="text-secondary">未匹配</span>') + '</td>' +
+                    '<td>' + (r.faceCount || 0) + '</td><td>' + shot + '</td></tr>';
+            });
+            $('#faceRecBody').html(html);
+        });
     }
 
     function renderOcr(obj) {

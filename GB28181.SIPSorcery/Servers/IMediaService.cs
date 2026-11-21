@@ -22,6 +22,13 @@ namespace GB28181.Servers
         /// </summary>
         Tuple<int, string> RealVideoReq(int[] mediaPort, string receiveIP, bool needResult, string subjectId);
 
+        /// <summary>
+        /// 实时视频请求（指定 Subject 目标编码 + 码流类型）。
+        /// streamProfile：0=主码流（不加 SDP 属性），1=子码流，2=第三码流…
+        /// 非 0 时 SDP 追加 a=streamprofile / a=streamnumber，兼容大华 / 海康等设备。
+        /// </summary>
+        Tuple<int, string> RealVideoReq(int[] mediaPort, string receiveIP, bool needResult, string subjectId, int streamProfile);
+
         //if an operation need Result you can wait the Result by WaitRequestResult
         Tuple<SIPRequest, SIPResponse> WaitRequestResult(string callId);
 

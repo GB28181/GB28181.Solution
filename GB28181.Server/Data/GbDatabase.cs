@@ -17,7 +17,7 @@ namespace GB28181.Server.Data
     internal static class GbDatabase
     {
         /// <summary>当前 schema 版本，新增表/字段时 +1 并追加一段迁移 SQL</summary>
-        internal const int SchemaVersion = 17;
+        internal const int SchemaVersion = 25;
 
         private static readonly object _lock = new object();
         private static bool _created;
@@ -146,6 +146,38 @@ CREATE TABLE IF NOT EXISTS schema_version (
                     if (current < 17)
                     {
                         ApplyMigration(conn, 17, V17);
+                    }
+                    if (current < 18)
+                    {
+                        ApplyMigration(conn, 18, V18);
+                    }
+                    if (current < 19)
+                    {
+                        ApplyMigration(conn, 19, V19);
+                    }
+                    if (current < 20)
+                    {
+                        ApplyMigration(conn, 20, V20);
+                    }
+                    if (current < 21)
+                    {
+                        ApplyMigration(conn, 21, V21);
+                    }
+                    if (current < 22)
+                    {
+                        ApplyMigration(conn, 22, V22);
+                    }
+                    if (current < 23)
+                    {
+                        ApplyMigration(conn, 23, V23);
+                    }
+                    if (current < 24)
+                    {
+                        ApplyMigration(conn, 24, V24);
+                    }
+                    if (current < 25)
+                    {
+                        ApplyMigration(conn, 25, V25);
                     }
                 });
 
@@ -569,6 +601,239 @@ CREATE TABLE IF NOT EXISTS gb_vision_model (
 );
 
 CREATE INDEX IF NOT EXISTS idx_gb_vision_model_enabled ON gb_vision_model(enabled);
+";
+
+        /// <summary>
+        /// v18：视频识别业务事件表（区域进入/离开/滞留、越线）。
+        /// 由 VideoVision 事件引擎产生（见 VisionEventEngine），检测线程触发，经写队列异步入库，
+        /// 供告警、推送与「人数识别」页面的事件列表查询。
+        /// </summary>
+        private const string V18 = @"
+CREATE TABLE IF NOT EXISTS gb_vision_event (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  device_id    TEXT NOT NULL,
+  kind         TEXT NOT NULL,
+  rule_id      TEXT NULL,
+  rule_type    TEXT NULL,
+  track_id     INTEGER NOT NULL DEFAULT 0,
+  class_id     INTEGER NOT NULL DEFAULT -1,
+  class_name   TEXT NULL,
+  timestamp_ms INTEGER NOT NULL,
+  frame_index  INTEGER NOT NULL DEFAULT -1,
+  x            REAL NOT NULL DEFAULT 0,
+  y            REAL NOT NULL DEFAULT 0,
+  inside_ms    INTEGER NOT NULL DEFAULT 0,
+  count        INTEGER NOT NULL DEFAULT 0,
+  direction    TEXT NULL,
+  created_at   TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_gb_vision_event_device ON gb_vision_event(device_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_gb_vision_event_time ON gb_vision_event(timestamp_ms);
+";
+
+        /// <summary>
+        /// v19：视频识别事件联动截图（事件发生当帧画面，按事件 id 一对一关联）。
+        /// 由 VisionEventRepository.SaveSnapshot 写入；「业务事件」列表按 event_id 取图。
+        /// </summary>
+        private const string V19 = @"
+CREATE TABLE IF NOT EXISTS gb_vision_event_snapshot (
+  event_id    INTEGER PRIMARY KEY,
+  data        BLOB NOT NULL,
+  created_at  TEXT NOT NULL
+);
+";
+
+        /// <summary>
+        /// v20：通道软删除标记。目录刷新时设备侧已删除的通道只置 deleted=1，不物理删除，
+        /// 这样别名/封面等人工维护信息会保留；通道重新出现在目录里时 UpsertChannels 会把标记复位。
+        /// </summary>
+        private const string V20 = @"
+ALTER TABLE gb_channel ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0;
+
+CREATE INDEX IF NOT EXISTS idx_gb_channel_device_deleted ON gb_channel(device_id, deleted);
+";
+
+        /// <summary>
+        /// v21：设备安装信息（省 / 市 / 区、安装位置、经纬度），由控制台「设备管理」维护，
+        /// 「设备位置」地图页按经纬度打点展示设备与通道。
+        /// </summary>
+        private const string V21 = @"
+ALTER TABLE gb_device ADD COLUMN province TEXT NULL;
+ALTER TABLE gb_device ADD COLUMN city TEXT NULL;
+ALTER TABLE gb_device ADD COLUMN district TEXT NULL;
+ALTER TABLE gb_device ADD COLUMN address TEXT NULL;
+ALTER TABLE gb_device ADD COLUMN longitude REAL NULL;
+ALTER TABLE gb_device ADD COLUMN latitude REAL NULL;
+";
+
+        /// <summary>
+        /// v22：客服工单。多屏直播画面下「下工单」时创建，自动带上当时的截图，
+        /// 由控制台「客服工单」页面查看、处理（状态：pending/processing/done）。
+        /// </summary>
+        private const string V22 = @"
+CREATE TABLE IF NOT EXISTS gb_work_order (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  title        TEXT NOT NULL,
+  category     TEXT NULL,
+  priority     TEXT NULL,
+  source       TEXT NULL,
+  device_id    TEXT NULL,
+  device_name  TEXT NULL,
+  channel_id   TEXT NULL,
+  channel_name TEXT NULL,
+  content      TEXT NULL,
+  image_type   TEXT NULL,
+  image_data   BLOB NULL,
+  status       TEXT NOT NULL DEFAULT 'pending',
+  handler      TEXT NULL,
+  handle_note  TEXT NULL,
+  created_by   TEXT NULL,
+  created_at   TEXT NOT NULL,
+  updated_at   TEXT NOT NULL,
+  handled_at   TEXT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_gb_work_order_status ON gb_work_order(status, id DESC);
+CREATE INDEX IF NOT EXISTS idx_gb_work_order_created ON gb_work_order(created_at);
+";
+
+        /// <summary>
+        /// v23：工单处理流水。每次创建 / 改状态 / 退回重开都追加一行，
+        /// 保留完整处理轨迹（不再覆盖上一次处理说明），供「客服工单」详情页时间线展示。
+        /// </summary>
+        private const string V23 = @"
+CREATE TABLE IF NOT EXISTS gb_work_order_log (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  order_id   INTEGER NOT NULL,
+  action     TEXT NULL,
+  status     TEXT NULL,
+  operator   TEXT NULL,
+  note       TEXT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_gb_work_order_log_order ON gb_work_order_log(order_id, id);
+
+-- 老工单补一条创建记录，详情页时间线不会从空白开始
+INSERT INTO gb_work_order_log (order_id, action, status, operator, note, created_at)
+SELECT id, 'create', status, created_by, '创建工单', created_at FROM gb_work_order
+WHERE id NOT IN (SELECT order_id FROM gb_work_order_log);
+";
+
+        /// <summary>
+        /// v24：停车场业务——车牌识别记录、月保车辆、临保车辆、进出记录。
+        /// 车牌识别记录由场景识别（车牌）成功后自动写入，含识别截图；
+        /// 进出记录由识别记录「登记入场/出场」或页面手工登记产生。
+        /// </summary>
+        private const string V24 = @"
+CREATE TABLE IF NOT EXISTS gb_plate_record (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  plate_no      TEXT NOT NULL,
+  plate_color   TEXT NULL,
+  plate_type    TEXT NULL,
+  confidence    REAL NOT NULL DEFAULT 0,
+  device_id     TEXT NULL,
+  device_name   TEXT NULL,
+  channel_id    TEXT NULL,
+  channel_name  TEXT NULL,
+  engine        TEXT NULL,
+  snapshot_type TEXT NULL,
+  snapshot_data BLOB NULL,
+  recognized_at TEXT NOT NULL,
+  created_at    TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_gb_plate_record_plate ON gb_plate_record(plate_no, id DESC);
+CREATE INDEX IF NOT EXISTS idx_gb_plate_record_time ON gb_plate_record(recognized_at);
+
+CREATE TABLE IF NOT EXISTS gb_parking_monthly (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  plate_no   TEXT NOT NULL UNIQUE,
+  owner      TEXT NULL,
+  phone      TEXT NULL,
+  space_no   TEXT NULL,
+  valid_from TEXT NULL,
+  valid_to   TEXT NULL,
+  remark     TEXT NULL,
+  enabled    INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS gb_parking_temp (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  plate_no   TEXT NOT NULL,
+  owner      TEXT NULL,
+  phone      TEXT NULL,
+  entry_time TEXT NULL,
+  exit_time  TEXT NULL,
+  fee        REAL NOT NULL DEFAULT 0,
+  status     TEXT NOT NULL DEFAULT 'in',
+  remark     TEXT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_gb_parking_temp_plate ON gb_parking_temp(plate_no, status);
+CREATE INDEX IF NOT EXISTS idx_gb_parking_temp_entry ON gb_parking_temp(entry_time);
+
+CREATE TABLE IF NOT EXISTS gb_parking_access (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  plate_no     TEXT NOT NULL,
+  direction    TEXT NOT NULL,
+  vehicle_type TEXT NULL,
+  access_time  TEXT NOT NULL,
+  device_id    TEXT NULL,
+  device_name  TEXT NULL,
+  channel_id   TEXT NULL,
+  channel_name TEXT NULL,
+  fee          REAL NOT NULL DEFAULT 0,
+  remark       TEXT NULL,
+  created_at   TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_gb_parking_access_plate ON gb_parking_access(plate_no, id DESC);
+CREATE INDEX IF NOT EXISTS idx_gb_parking_access_time ON gb_parking_access(access_time);
+";
+
+        /// <summary>
+        /// v25：人脸库 + 人脸识别记录。
+        /// 人脸库存人员信息与登记照片、归一化人脸特征片（chip，LBPH 比对用）；
+        /// 识别记录每次人脸场景识别写入，记录匹配到的人员信息与识别画面。
+        /// </summary>
+        private const string V25 = @"
+CREATE TABLE IF NOT EXISTS gb_face_person (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  name        TEXT NOT NULL,
+  code        TEXT NULL,
+  department  TEXT NULL,
+  remark      TEXT NULL,
+  photo_type  TEXT NULL,
+  photo_data  BLOB NULL,
+  chip_data   BLOB NULL,
+  created_at  TEXT NOT NULL,
+  updated_at  TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_gb_face_person_name ON gb_face_person(name);
+
+CREATE TABLE IF NOT EXISTS gb_face_record (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  device_id     TEXT NULL,
+  device_name   TEXT NULL,
+  channel_id    TEXT NULL,
+  channel_name  TEXT NULL,
+  face_count    INTEGER NOT NULL DEFAULT 0,
+  matched_count INTEGER NOT NULL DEFAULT 0,
+  matches       TEXT NULL,
+  engine        TEXT NULL,
+  snapshot_type TEXT NULL,
+  snapshot_data BLOB NULL,
+  recognized_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_gb_face_record_time ON gb_face_record(recognized_at);
 ";
     }
 }

@@ -141,6 +141,12 @@ namespace GB28181.Simulator
             return int.TryParse(value, out var result) ? result : fallback;
         }
 
+        /// <summary>取报文中 &lt;Name&gt;value&lt;/Name&gt; 元素的文本值（缺失返回空串）</summary>
+        public string StringElement(Encoding encoding, string name)
+        {
+            return Element(BodyText(encoding), name);
+        }
+
         /// <summary>取 &lt;Name&gt;value&lt;/Name&gt; 形式元素的值（不区分大小写，忽略空白）</summary>
         private static string Element(string xml, string name)
         {

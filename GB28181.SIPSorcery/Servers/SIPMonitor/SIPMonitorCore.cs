@@ -41,6 +41,10 @@ namespace GB28181.Servers.SIPMonitor
         /// </summary>
         public SIPEndPoint RemoteEndPoint { get; set; }
         /// <summary>
+        /// 通道节点所属的父设备编码（设备节点为 null）
+        /// </summary>
+        public string ParentDeviceId { get; set; }
+        /// <summary>
         /// rtp数据通道
         /// </summary>
         // RTP wil be established from other place 
@@ -58,6 +62,10 @@ namespace GB28181.Servers.SIPMonitor
 
         /// <summary>等待设备 SIP 响应的上限（秒），避免无响应时永久阻塞</summary>
         private const int WaitResultSeconds = 15;
+        /// <summary>关键帧请求最小间隔（毫秒）：防止页面高频点击导致编码器频繁插 I 帧</summary>
+        private const int KeyFrameRequestMinIntervalMs = 1000;
+        /// <summary>上次关键帧请求时间（Environment.TickCount64），用于 1 秒节流</summary>
+        private long _lastKeyFrameRequestTicks;
         //   private DevStatus _Status;
         private SIPAccount _sipAccount;
 
@@ -143,13 +151,22 @@ namespace GB28181.Servers.SIPMonitor
         /// To URI 始终用 DeviceId（注册的设备编码），Subject 指定要推的通道。</param>
         public Tuple<int, string> RealVideoReq(int[] mediaPort, string receiveIP, bool needResult, string subjectId)
         {
+            return RealVideoReq(mediaPort, receiveIP, needResult, subjectId, 0);
+        }
+
+        /// <summary>
+        /// 实时视频请求（指定 Subject + 码流类型）；streamProfile 非 0 时 SDP 追加码流选择属性。
+        /// </summary>
+        public Tuple<int, string> RealVideoReq(int[] mediaPort, string receiveIP, bool needResult, string subjectId, int streamProfile)
+        {
             _mediaPort = mediaPort;
             //  _mediaPort = _msgCore.SetMediaPort();
             //  string localIp = _msgCore.LocalEP.Address.ToString();
             string fromTag = CallProperties.CreateNewTag();
             int cSeq = CallHelpers.CreateNewCSeq();
             string callId = CallProperties.CreateNewCallId();
-            logger.Debug("RealVideoReq: DeviceId=" + DeviceId + " Subject=" + (subjectId ?? DeviceId));
+            logger.Debug("RealVideoReq: DeviceId=" + DeviceId + " Subject=" + (subjectId ?? DeviceId)
+                + " StreamProfile=" + streamProfile);
             // NVR 场景 To/Request-URI 用通道编码：海康等 NVR 对「To=设备编码 + Subject=通道」的
             // INVITE 直接回 400，必须把点播目标放在 Request-URI/To 上（与 Subject 保持一致）。
             SIPURI remoteUri = new SIPURI(subjectId ?? DeviceId, RemoteSipHost(), "");
@@ -169,7 +186,7 @@ namespace GB28181.Servers.SIPMonitor
             sipRequest.Header.CallId = callId;
             sipRequest.Header.Subject = SetSubject(subjectId ?? DeviceId);
             sipRequest.Header.ContentType = SIPHeader.ContentTypes.Application_SDP;
-            sipRequest.Body = SetMediaReq(receiveIP, mediaPort);
+            sipRequest.Body = SetMediaReq(receiveIP, mediaPort, streamProfile);
             _sipMsgCoreService.SendReliableRequest(RemoteEndPoint, sipRequest);
             _reqSession = sipRequest;
             if (needResult)
@@ -500,6 +517,15 @@ namespace GB28181.Servers.SIPMonitor
         /// <returns></returns>
         private string SetMediaReq(string receiveIp, int[] mediaPort)
         {
+            return SetMediaReq(receiveIp, mediaPort, 0);
+        }
+
+        /// <summary>
+        /// 点播 SDP；streamProfile 非 0 时追加码流选择属性：
+        /// a=streamprofile（大华等）/ a=streamnumber（海康等），0 为主码流时保持原报文不变。
+        /// </summary>
+        private string SetMediaReq(string receiveIp, int[] mediaPort, int streamProfile)
+        {
             var sdpConn = new SDPConnectionInformation(receiveIp);
 
             var sdp = new SDP
@@ -523,6 +549,13 @@ namespace GB28181.Servers.SIPMonitor
                 media.MediaFormats.Add(fmt);
             }
             media.AddExtra("a=recvonly");
+
+            // 码流选择（GB28181 扩展）：不同厂家用的属性名不同，同时下发兼容性最好
+            if (streamProfile > 0)
+            {
+                media.AddExtra("a=streamprofile:" + streamProfile);
+                media.AddExtra("a=streamnumber:" + streamProfile);
+            }
 
             if (_sipAccount.StreamProtocol == ProtocolType.Tcp)
             {
@@ -1600,9 +1633,9 @@ namespace GB28181.Servers.SIPMonitor
         /// PTZ云台控制
         /// </summary>
         /// <param name="ucommand">控制命令</param>
-        /// <param name="dwStop">开始或结束</param>
         /// <param name="dwSpeed">速度</param>
-        public void PtzContrl(PTZCommand ucommand, int dwSpeed)
+        /// <param name="targetDeviceId">报文目标编码（通道编码）；为空时用节点自身 DeviceId</param>
+        public void PtzContrl(PTZCommand ucommand, int dwSpeed, string targetDeviceId = null)
         {
             string fromTag = CallProperties.CreateNewTag();
             string toTag = CallProperties.CreateNewTag();
@@ -1615,7 +1648,7 @@ namespace GB28181.Servers.SIPMonitor
             PTZControl ptz = new PTZControl()
             {
                 CommandType = CommandType.DeviceControl,
-                DeviceID = DeviceId,
+                DeviceID = string.IsNullOrEmpty(targetDeviceId) ? DeviceId : targetDeviceId,
                 SN = 11,//new Random().Next(9999),
                 PTZCmd = cmdStr
             };
@@ -1796,18 +1829,19 @@ namespace GB28181.Servers.SIPMonitor
         #endregion
 
         #region 拉框放大/缩小
-        public void DragZoomContrl(DragZoomSet zoom, bool isIn)
+        public void DragZoomContrl(DragZoomSet zoom, bool isIn, string targetDeviceId = null)
         {
             string fromTag = CallProperties.CreateNewTag();
             string toTag = CallProperties.CreateNewTag();
             int cSeq = CallHelpers.CreateNewCSeq();
             string callId = CallProperties.CreateNewCallId();
-            SIPRequest catalogReq = ZoomRequest(fromTag, toTag, cSeq, callId);
+            string targetId = string.IsNullOrEmpty(targetDeviceId) ? DeviceId : targetDeviceId;
+            SIPRequest catalogReq = ZoomRequest(fromTag, toTag, cSeq, callId, targetId);
 
             DragZoom ptz = new DragZoom()
             {
                 CommandType = CommandType.DeviceControl,
-                DeviceID = DeviceId,
+                DeviceID = targetId,
                 SN = new Random().Next(9999)
             };
             if (isIn)
@@ -1842,9 +1876,9 @@ namespace GB28181.Servers.SIPMonitor
 
         }
 
-        private SIPRequest ZoomRequest(string fromTag, string toTag, int cSeq, string callId)
+        private SIPRequest ZoomRequest(string fromTag, string toTag, int cSeq, string callId, string targetDeviceId)
         {
-            SIPURI remoteUri = new SIPURI(DeviceId, RemoteEndPoint.ToHost(), "");
+            SIPURI remoteUri = new SIPURI(targetDeviceId, RemoteEndPoint.ToHost(), "");
             SIPURI localUri = new SIPURI(_sipMsgCoreService.LocalSIPId, _sipMsgCoreService.LocalEP.ToHost(), "");
             SIPFromHeader from = new SIPFromHeader(null, localUri, fromTag);
             SIPToHeader to = new SIPToHeader(null, remoteUri, toTag);
@@ -1865,13 +1899,14 @@ namespace GB28181.Servers.SIPMonitor
         /// <summary>
         /// 看守位设置 ture：开启 false：关闭
         /// </summary>
-        public void HomePositionControl(bool isEnabled)
+        public void HomePositionControl(bool isEnabled, string targetDeviceId = null)
         {
             string fromTag = CallProperties.CreateNewTag();
             int cSeq = CallHelpers.CreateNewCSeq();
             string callId = CallProperties.CreateNewCallId();
+            string targetId = string.IsNullOrEmpty(targetDeviceId) ? DeviceId : targetDeviceId;
 
-            SIPURI remoteUri = new SIPURI(DeviceId, RemoteEndPoint.ToHost(), "");
+            SIPURI remoteUri = new SIPURI(targetId, RemoteEndPoint.ToHost(), "");
             SIPURI localUri = new SIPURI(_sipMsgCoreService.LocalSIPId, _sipMsgCoreService.LocalEP.ToHost(), "");
             SIPFromHeader from = new SIPFromHeader(null, localUri, fromTag);
             SIPToHeader to = new SIPToHeader(null, remoteUri, null);
@@ -1887,7 +1922,7 @@ namespace GB28181.Servers.SIPMonitor
             HomePositionCmd cmd = new HomePositionCmd()
             {
                 CommandType = CommandType.DeviceControl,
-                DeviceID = DeviceId,
+                DeviceID = targetId,
                 SN = new Random().Next(9999),
                 HomePosition = new HomePositionSet()
                 {
@@ -1907,13 +1942,14 @@ namespace GB28181.Servers.SIPMonitor
         /// <summary>
         /// 设备预置位查询
         /// </summary>
-        public void DevicePresetQuery()
+        public void DevicePresetQuery(string targetDeviceId = null)
         {
-            SIPRequest presetQuery = QueryItems(RemoteEndPoint, DeviceId);
+            string targetId = string.IsNullOrEmpty(targetDeviceId) ? DeviceId : targetDeviceId;
+            SIPRequest presetQuery = QueryItems(RemoteEndPoint, targetId);
             PresetQuery preset = new PresetQuery()
             {
                 CmdType = CommandType.PresetQuery,
-                DeviceID = DeviceId,
+                DeviceID = targetId,
                 SN = new Random().Next(1, ushort.MaxValue)
             };
             string xmlBody = PresetQuery.Instance.Save<PresetQuery>(preset);
@@ -2409,13 +2445,30 @@ namespace GB28181.Servers.SIPMonitor
         }
         #endregion
 
-        public void MakeKeyFrameRequest()
+        /// <summary>
+        /// 请求设备立即产生一个关键帧（GB28181 DeviceControl/IFameCmd=Send）。
+        /// 1 秒内只发一次：高频点击会让编码器频繁插 I 帧、码率抖动，且设备普遍不保证请求速率。
+        /// 元素名随协议版本变化（2016=IFameCmd、2022=IFrameCmd），通道节点取父设备的实际版本。
+        /// </summary>
+        public void MakeKeyFrameRequest(string targetDeviceId = null)
         {
+            long now = Environment.TickCount64;
+            long last = Interlocked.Read(ref _lastKeyFrameRequestTicks);
+            if (now - last < KeyFrameRequestMinIntervalMs)
+            {
+                return;
+            }
+            if (Interlocked.CompareExchange(ref _lastKeyFrameRequestTicks, now, last) != last)
+            {
+                return;
+            }
+
             string fromTag = CallProperties.CreateNewTag();
             int cSeq = CallHelpers.CreateNewCSeq();
             string callId = CallProperties.CreateNewCallId();
+            string targetId = string.IsNullOrEmpty(targetDeviceId) ? DeviceId : targetDeviceId;
 
-            SIPURI remoteUri = new SIPURI(DeviceId, RemoteEndPoint.ToHost(), "");
+            SIPURI remoteUri = new SIPURI(targetId, RemoteEndPoint.ToHost(), "");
             SIPURI localUri = new SIPURI(_sipMsgCoreService.LocalSIPId, _sipMsgCoreService.LocalEP.ToHost(), "");
             SIPFromHeader from = new SIPFromHeader(null, localUri, fromTag);
             SIPToHeader to = new SIPToHeader(null, remoteUri, null);
@@ -2431,11 +2484,17 @@ namespace GB28181.Servers.SIPMonitor
             KeyFrameCmd cmd = new KeyFrameCmd()
             {
                 CommandType = CommandType.DeviceControl,
-                DeviceID = DeviceId,
+                DeviceID = targetId,
                 SN = new Random().Next(9999),
                 IFameCmd = "Send"
             };
-            string xmlBody = KeyFrameCmd.Instance.Save<KeyFrameCmd>(cmd);
+            // 通道节点自己没有 REGISTER，版本按父设备（NVR/IPC）解析；未知版本按 2016 兼容
+            string version = DeviceCommRegistry.EffectiveVersionOf(targetId);
+            if (string.IsNullOrEmpty(version) && !string.IsNullOrEmpty(ParentDeviceId))
+            {
+                version = DeviceCommRegistry.EffectiveVersionOf(ParentDeviceId);
+            }
+            string xmlBody = KeyFrameCmd.Save(cmd, GbProtocol.ProfileFor(version).IFrameElement);
             presetReq.Body = xmlBody;
             _sipMsgCoreService.SendRequest(RemoteEndPoint, presetReq);
         }

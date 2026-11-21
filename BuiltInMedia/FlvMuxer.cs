@@ -14,6 +14,8 @@ namespace GB28181.BuiltInMedia
         private byte[] _sps;
         private byte[] _pps;
         private bool _configSent;
+        /// <summary>是否已开始输出图像帧：新观看端从 GOP 中间接入时，首个关键帧之前的 P 帧解不出来，直接丢掉</summary>
+        private bool _started;
         private uint _lastTimestamp;
 
         /// <summary>FLV 时间戳（毫秒）：保证单调递增（stepMs 为相对上一帧的最小步进）。</summary>
@@ -132,6 +134,17 @@ namespace GB28181.BuiltInMedia
             {
                 // 本帧只有参数集，没有可显示的图像数据
                 return tags;
+            }
+
+            if (!_started)
+            {
+                // 首个关键帧之前不做输出：浏览器拿到没有参考帧的 P 帧只能丢弃，
+                // 画面会停在绿屏，等设备下一个 I 帧才恢复。宁可不出帧，减少无效流量。
+                if (!keyFrame)
+                {
+                    return tags;
+                }
+                _started = true;
             }
 
             var body = new byte[bodyLen];

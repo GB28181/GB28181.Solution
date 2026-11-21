@@ -368,6 +368,7 @@ ON CONFLICT(channel_id) DO UPDATE SET
   status       = excluded.status,
   longitude    = excluded.longitude,
   latitude     = excluded.latitude,
+  deleted      = 0,
   updated_at   = excluded.updated_at;";
 
                         cmd.Parameters.Add("$cid", SqliteType.Text);
@@ -410,6 +411,68 @@ ON CONFLICT(channel_id) DO UPDATE SET
             });
         }
 
+        /// <summary>
+        /// 目录完整刷新后，把该设备名下已不在目录中的通道标记为已删除（deleted=1，不做物理删除）。
+        /// 保留行是为了留住别名/封面等人工维护信息，通道重新出现在目录里时 UpsertChannels 会把 deleted 复位为 0。
+        /// <paramref name="keepIds"/> 必须是「一次完整目录」里出现的全部通道编码：
+        /// 分页目录只有所有分页都到齐才可调用，否则会把后续分页里的通道误标为删除。
+        /// 返回本次被标记删除的通道编码。
+        /// </summary>
+        internal static List<string> MarkChannelsDeleted(string deviceId, ICollection<string> keepIds)
+        {
+            var removed = new List<string>();
+            if (string.IsNullOrWhiteSpace(deviceId) || keepIds == null || keepIds.Count == 0)
+            {
+                return removed;
+            }
+
+            string id = deviceId.Trim();
+            var keep = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string cid in keepIds)
+            {
+                if (!string.IsNullOrEmpty(cid)) { keep.Add(cid); }
+            }
+
+            GbDatabase.Ensure();
+            SqliteWriteQueue.Run(GbDatabase.ConnStr, conn =>
+            {
+                var stale = new List<string>();
+                using (SqliteCommand cmd = conn.CreateCommand())
+                {
+                    cmd.CommandText = "SELECT channel_id FROM gb_channel WHERE device_id = $id AND deleted = 0;";
+                    cmd.Parameters.AddWithValue("$id", id);
+                    using (SqliteDataReader reader = cmd.ExecuteReader())
+                    {
+                        while (reader.Read())
+                        {
+                            string cid = reader.IsDBNull(0) ? null : reader.GetString(0);
+                            if (!string.IsNullOrEmpty(cid) && !keep.Contains(cid))
+                            {
+                                stale.Add(cid);
+                            }
+                        }
+                    }
+                }
+                if (stale.Count == 0) { return; }
+
+                using (SqliteTransaction tx = conn.BeginTransaction())
+                using (SqliteCommand del = conn.CreateCommand())
+                {
+                    del.Transaction = tx;
+                    del.CommandText = "UPDATE gb_channel SET deleted = 1 WHERE channel_id = $cid;";
+                    SqliteParameter p = del.Parameters.Add("$cid", SqliteType.Text);
+                    foreach (string cid in stale)
+                    {
+                        p.Value = cid;
+                        del.ExecuteNonQuery();
+                    }
+                    tx.Commit();
+                }
+                removed.AddRange(stale);
+            });
+            return removed;
+        }
+
         /// <summary>某台设备已写入的通道数（目录缓存是内存态，重启后用它兜底）</summary>
         internal static int CountChannels(string deviceId)
         {
@@ -417,7 +480,7 @@ ON CONFLICT(channel_id) DO UPDATE SET
             using (SqliteConnection conn = GbDatabase.Open())
             using (SqliteCommand cmd = conn.CreateCommand())
             {
-                cmd.CommandText = "SELECT COUNT(*) FROM gb_channel WHERE device_id = $id;";
+                cmd.CommandText = "SELECT COUNT(*) FROM gb_channel WHERE device_id = $id AND deleted = 0;";
                 cmd.Parameters.AddWithValue("$id", deviceId);
                 object value = cmd.ExecuteScalar();
                 return value == null || value == DBNull.Value ? 0 : Convert.ToInt32(value);
@@ -439,7 +502,7 @@ SELECT c.channel_id, c.device_id,
        IFNULL(c.alias, ''),
        IFNULL((SELECT k.updated_at FROM gb_channel_cover k WHERE k.channel_id = c.channel_id), '')
 FROM gb_channel c
-WHERE $id = '' OR c.device_id = $id
+WHERE c.deleted = 0 AND ($id = '' OR c.device_id = $id)
 ORDER BY c.device_id, name, c.channel_id;";
                 cmd.Parameters.AddWithValue("$id", deviceId ?? "");
 
@@ -502,7 +565,7 @@ ORDER BY c.device_id, name, c.channel_id;";
             using (SqliteConnection conn = GbDatabase.Open())
             using (SqliteCommand cmd = conn.CreateCommand())
             {
-                cmd.CommandText = "SELECT device_id FROM gb_channel WHERE channel_id = $id;";
+                cmd.CommandText = "SELECT device_id FROM gb_channel WHERE channel_id = $id AND deleted = 0;";
                 cmd.Parameters.AddWithValue("$id", channelId.Trim());
                 object value = cmd.ExecuteScalar();
                 return value == null || value == DBNull.Value ? "" : value.ToString();
@@ -604,7 +667,7 @@ ON CONFLICT(channel_id) DO UPDATE SET
                 using (SqliteConnection conn = GbDatabase.Open())
                 using (SqliteCommand cmd = conn.CreateCommand())
                 {
-                    cmd.CommandText = "SELECT device_id FROM gb_channel WHERE channel_id = $c LIMIT 1;";
+                    cmd.CommandText = "SELECT device_id FROM gb_channel WHERE channel_id = $c AND deleted = 0 LIMIT 1;";
                     cmd.Parameters.AddWithValue("$c", channelId.Trim());
                     object value = cmd.ExecuteScalar();
                     if (value != null && value != DBNull.Value)
@@ -633,7 +696,7 @@ ON CONFLICT(channel_id) DO UPDATE SET
             using (SqliteConnection conn = GbDatabase.Open())
             using (SqliteCommand cmd = conn.CreateCommand())
             {
-                cmd.CommandText = "SELECT COUNT(*), COALESCE(MAX(updated_at), '') FROM gb_channel;";
+                cmd.CommandText = "SELECT COUNT(*), COALESCE(MAX(updated_at), '') FROM gb_channel WHERE deleted = 0;";
                 using (SqliteDataReader reader = cmd.ExecuteReader())
                 {
                     if (!reader.Read()) { return new ChannelStats(); }
@@ -653,7 +716,7 @@ ON CONFLICT(channel_id) DO UPDATE SET
             using (SqliteConnection conn = GbDatabase.Open())
             using (SqliteCommand cmd = conn.CreateCommand())
             {
-                cmd.CommandText = "SELECT device_id, COUNT(*) FROM gb_channel GROUP BY device_id;";
+                cmd.CommandText = "SELECT device_id, COUNT(*) FROM gb_channel WHERE deleted = 0 GROUP BY device_id;";
                 using (SqliteDataReader reader = cmd.ExecuteReader())
                 {
                     while (reader.Read())

@@ -7,6 +7,7 @@ namespace GB28181.Server.WebAdmin.Security
     /// <summary>
     /// 控制台接口鉴权：/admin/api/* 未登录一律 401（登录/登出/当前用户等 auth 接口除外，
     /// 它们自己判断登录态）。公开契约 /open/v1/* 不受影响。
+    /// 已登录 = 控制台会话有效，或携带有效的物联后台登录 Cookie（WebAdminSessionBridge）。
     /// </summary>
     public sealed class ConsoleAuthMiddleware
     {
@@ -31,6 +32,10 @@ namespace GB28181.Server.WebAdmin.Security
             if (context.Request.Cookies.TryGetValue(UserStore.CookieName, out string token))
             {
                 user = UserStore.GetSessionUser(token);
+            }
+            if (user == null)
+            {
+                user = WebAdminSessionBridge.TryGetUser(context);
             }
 
             if (user == null)

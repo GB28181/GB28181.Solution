@@ -36,6 +36,8 @@ services:
       - "--device-id=${DEVICE_ID}"
       - "--device-name=${DEVICE_NAME}"
       - "--address=${ADDRESS}"
+      - "--longitude=${LONGITUDE:-116.397128}"
+      - "--latitude=${LATITUDE:-39.916527}"
       - "--channels=${CHANNELS}"
       - "--media-ip=${MEDIA_IP}"
       - "--media-port=${MEDIA_PORT}"

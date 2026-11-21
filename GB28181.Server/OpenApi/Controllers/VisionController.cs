@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Encodings.Web;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using GB28181.Logger4Net;
@@ -34,10 +36,17 @@ namespace GB28181.Server.OpenApi.Controllers
 
         private readonly ISIPServiceDirector _sip;
         private readonly VisionTaskManager _manager;
+        private readonly VideoVision.Detection.VisionInferencePool _pool;
 
         // 每个通道已建立的识别点播会话（供保活 / LLM 抓帧 / 停止清理）
         private static readonly Dictionary<string, LiveCtx> _live = new Dictionary<string, LiveCtx>();
         private static readonly object _liveLock = new object();
+
+        // 人脸匹配明细落库用：中文不转 \uXXXX，便于识别记录按人员姓名检索
+        private static readonly JsonSerializerOptions FaceMatchJsonOptions = new JsonSerializerOptions
+        {
+            Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+        };
 
         // 每个通道最近的 LLM 识别结果（上限 30 条）
         private static readonly Dictionary<string, List<VisionLlmResult>> _llmResults = new Dictionary<string, List<VisionLlmResult>>();
@@ -48,10 +57,12 @@ namespace GB28181.Server.OpenApi.Controllers
         private static readonly object _sceneLock = new object();
         private const int SceneShotMax = 40;
 
-        public VisionController(ISIPServiceDirector sip, VisionTaskManager manager)
+        public VisionController(ISIPServiceDirector sip, VisionTaskManager manager,
+            VideoVision.Detection.VisionInferencePool pool)
         {
             _sip = sip;
             _manager = manager;
+            _pool = pool ?? throw new ArgumentNullException(nameof(pool));
         }
 
         private class LiveCtx
@@ -61,7 +72,14 @@ namespace GB28181.Server.OpenApi.Controllers
             public string SessionId;
             public int Sequence;
             public Timer KeepTimer;
+            /// <summary>为「临时截图」建立的会话：用完不立刻停，保留一小段时间给后续截图复用。</summary>
+            public bool TempSession;
+            /// <summary>临时会话的延迟释放定时器。</summary>
+            public Timer ReleaseTimer;
         }
+
+        /// <summary>临时截图会话的空闲保留时长：期间再次截图/识别直接复用，不再等设备出 I 帧。</summary>
+        private static readonly TimeSpan TempLiveGrace = TimeSpan.FromSeconds(120);
 
         private class SceneShot
         {
@@ -173,6 +191,7 @@ namespace GB28181.Server.OpenApi.Controllers
                 if (task != null)
                 {
                     task.Completed += OnVisionTaskCompleted;
+                    task.EventsWithSnapshot += OnVisionEvents;
                 }
                 logger.Info($"Vision.Start: gbid={gbid} ssrc={ssrcHex} url={play.FlvUrl}");
 
@@ -237,6 +256,7 @@ namespace GB28181.Server.OpenApi.Controllers
                     error = task.Error,
                     metrics = task.Metrics,
                     targets = boxes,
+                    recentEvents = task.RecentEvents,
                     snapshotAvailable = task.LatestSnapshot != null
                 });
             }
@@ -263,6 +283,48 @@ namespace GB28181.Server.OpenApi.Controllers
                     return NotFound("暂无快照（任务未运行或尚未产生画面）");
                 }
                 return File(snap, "image/jpeg");
+            }
+            catch (Exception ex)
+            {
+                return BadRequest(ex.Message);
+            }
+        }
+
+        /// <summary>查询业务事件（区域进入/离开/滞留、越线），按时间倒序；记录带 id 与是否有联动截图。</summary>
+        [HttpGet("events")]
+        public RespResultData Events(string deviceId, string kind = "", int limit = 50, int offset = 0)
+        {
+            try
+            {
+                var result = GB28181.Server.Data.VisionEventRepository.Query(deviceId, kind, limit, offset);
+                return RespResult.Sucess(new
+                {
+                    total = result.Total,
+                    events = result.Records
+                });
+            }
+            catch (Exception ex)
+            {
+                return RespResult.Faild(ex.Message);
+            }
+        }
+
+        /// <summary>获取事件联动截图（事件发生当帧画面）。</summary>
+        [HttpGet("event-snapshot")]
+        public IActionResult EventSnapshot(long id)
+        {
+            try
+            {
+                if (id <= 0)
+                {
+                    return BadRequest("缺少 eventId");
+                }
+                byte[] jpeg = GB28181.Server.Data.VisionEventRepository.GetSnapshot(id);
+                if (jpeg == null)
+                {
+                    return NotFound("该事件无联动截图");
+                }
+                return File(jpeg, "image/jpeg");
             }
             catch (Exception ex)
             {
@@ -737,6 +799,65 @@ namespace GB28181.Server.OpenApi.Controllers
                 var ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
                 StoreSceneShot(gbid, def.Key, prep.Jpeg, capture.jpeg, ts);
 
+                // 人脸场景：Haar 检出的人脸与「人脸库」做 1:N 比对，结果随接口返回并写入识别记录
+                List<FaceMatchResult> faceMatches = null;
+                if (def.Key == "face" && faces != null && faces.Count > 0)
+                {
+                    try
+                    {
+                        using (var matchMat = OpenCvSharp.Cv2.ImDecode(prep.Jpeg, OpenCvSharp.ImreadModes.Color))
+                        {
+                            if (matchMat != null && !matchMat.Empty())
+                            {
+                                faceMatches = FaceLibraryMatcher.Match(matchMat, faces);
+                            }
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        logger.Warn("人脸库比对失败: " + ex.Message);
+                    }
+
+                    try
+                    {
+                        string engineText = llmUsed ? (localFirst ? "opencv+llm" : "llm") : "opencv";
+                        string matchesJson = faceMatches == null
+                            ? "[]"
+                            : System.Text.Json.JsonSerializer.Serialize(faceMatches.Select(m => new
+                            {
+                                name = m.Name,
+                                code = m.Code,
+                                department = m.Department,
+                                similarity = m.Similarity,
+                                matched = m.Matched
+                            }), FaceMatchJsonOptions);
+                        int matchedCount = faceMatches == null ? 0 : faceMatches.Count(m => m.Matched);
+                        FaceRepository.SaveFaceRecord(gbid, faces.Count, matchedCount, matchesJson, prep.Jpeg, engineText);
+                    }
+                    catch (Exception ex)
+                    {
+                        logger.Warn("人脸识别记录保存失败: " + ex.Message);
+                    }
+                }
+
+                // 车牌场景识别成功后写入「车牌识别记录」，供停车场模块查询与进出登记
+                if (def.Key == "plate" && data is System.Text.Json.Nodes.JsonObject plateObj)
+                {
+                    try
+                    {
+                        var plates = plateObj["plates"] as System.Text.Json.Nodes.JsonArray;
+                        if (plates != null && plates.Count > 0)
+                        {
+                            GB28181.Server.Data.ParkingRepository.SavePlateRecords(gbid, plates, prep.Jpeg,
+                                llmUsed ? (localFirst ? "opencv+llm" : "llm") : "opencv");
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        logger.Warn("车牌识别记录保存失败: " + ex.Message);
+                    }
+                }
+
                 long localMs = local?.CostMs ?? 0;
                 return RespResult.Sucess(new
                 {
@@ -752,6 +873,7 @@ namespace GB28181.Server.OpenApi.Controllers
                     error,
                     note,
                     faces,
+                    matches = faceMatches,
                     faceCount = faces == null ? (int?)null : faces.Count,
                     costMs = llmUsed ? costMs : localMs,
                     localMs,
@@ -762,6 +884,64 @@ namespace GB28181.Server.OpenApi.Controllers
                     scale = Math.Round(prep.Scale, 2),
                     cropped = prep.Cropped
                 });
+            }
+            catch (Exception ex)
+            {
+                return RespResult.Faild(ex.Message);
+            }
+        }
+
+        /// <summary>
+        /// 对上传图片做一次目标检测（人数识别页面「上传图片测试」用）：不依赖设备在线，返回目标框与计数。
+        /// </summary>
+        [HttpPost("detect-image")]
+        public RespResultData DetectImage([FromBody] VisionDetectImageRequest req)
+        {
+            try
+            {
+                byte[] jpeg = DecodeBase64Image(req?.ImageBase64);
+                if (jpeg == null)
+                {
+                    return RespResult.Faild("图片 Base64 解码失败", ResponseCode.DATA_ERROR);
+                }
+
+                using (var mat = OpenCvSharp.Cv2.ImDecode(jpeg, OpenCvSharp.ImreadModes.Color))
+                {
+                    if (mat.Empty())
+                    {
+                        return RespResult.Faild("图片解码失败（仅支持 jpg/png）", ResponseCode.DATA_ERROR);
+                    }
+
+                    var settings = VisionConfigStore.Load();
+                    var det = settings.Detection ?? new VisionDetectionSettings();
+                    var options = new DetectionOptions
+                    {
+                        ModelPath = det.ModelPath,
+                        ConfidenceThreshold = req.Confidence > 0 ? (float)req.Confidence : det.Confidence,
+                        NmsIoUThreshold = det.NmsIoU,
+                        InputSize = det.InputSize > 0 ? det.InputSize : 640,
+                        ClassFilter = det.ClassFilter
+                    };
+
+                    long startTs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                    var boxes = _pool.Run(options, detector => detector.Detect(mat, options));
+                    return RespResult.Sucess(new
+                    {
+                        width = mat.Width,
+                        height = mat.Height,
+                        count = boxes.Count,
+                        costMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - startTs,
+                        targets = boxes.Select(b => new
+                        {
+                            className = b.ClassName,
+                            confidence = b.Confidence,
+                            x = b.X,
+                            y = b.Y,
+                            width = b.Width,
+                            height = b.Height
+                        })
+                    });
+                }
             }
             catch (Exception ex)
             {
@@ -805,11 +985,35 @@ namespace GB28181.Server.OpenApi.Controllers
          * 内部：抓帧 / 场景快照缓存
          * ============================================================ */
 
-        /// <summary>抓取该通道当前帧：复用识别任务/已有点播流，否则临时点播（用完即释放）。</summary>
+        /// <summary>
+        /// 抓取该通道当前帧。
+        /// 先查有没有可复用的推流（识别任务 / 预览页 / 其它客户端正在播放），有就直接借用现有点播会话，
+        /// 不重复向设备发 INVITE，也不会打断正在播放的客户端；确实没有才临时点播（保留一小段时间复用）。
+        /// </summary>
         private async Task<(bool ok, byte[] jpeg, string error)> CaptureFrameAsync(string gbid)
         {
-            string ssrcHex = GetLiveSsrc(gbid);
+            string ssrcHex = null;
             bool tempLive = false;
+
+            // 1) Vision 自己登记的会话（识别任务，或上一次截图留下的临时会话）
+            LiveCtx known = GetLiveCtx(gbid);
+            if (known != null && !string.IsNullOrEmpty(known.SsrcHex))
+            {
+                CancelLiveRelease(gbid); // 复用期间取消待释放，避免抓到一半被停流
+                // 临时会话可能是设备已停推流 / 媒体服务重启后的死流，先确认媒体服务器上还有这路流
+                bool? alive = known.TempSession ? await StreamExistsAsync(known.SsrcHex) : true;
+                if (alive == false)
+                {
+                    logger.Info($"Vision 抓帧：临时截图会话已无推流，重新点播 gbid={gbid} ssrc={known.SsrcHex}");
+                    StopLive(gbid);
+                }
+                else
+                {
+                    ssrcHex = known.SsrcHex;
+                }
+            }
+
+            // 2) 借用平台其它会话（预览页 / 客户端正在播放），或重新点播
             if (string.IsNullOrEmpty(ssrcHex))
             {
                 var ms = await MediaServerStore.GetActiveAsync();
@@ -817,32 +1021,66 @@ namespace GB28181.Server.OpenApi.Controllers
                 {
                     return (false, null, "流媒体服务器未配置收流地址");
                 }
-                var (ok, msg, ssrc, sessionId, _) = StartLiveInternal(gbid,
-                    RtpReceiveIp.Choose(ms, ms.MediaIp,
-                        _sip.GetTargetMonitorService(gbid)?.RemoteEndPoint?.ToHost()), ms.RtpPort);
-                if (!ok)
+                string recvIp = RtpReceiveIp.Choose(ms, ms.MediaIp,
+                    _sip.GetTargetMonitorService(gbid)?.RemoteEndPoint?.ToHost());
+
+                for (int attempt = 1; attempt <= 2 && string.IsNullOrEmpty(ssrcHex); attempt++)
                 {
-                    return (false, null, "抓帧点播失败：" + msg);
+                    var (ok, msg, ssrc, sessionId, _) = StartLiveInternal(gbid, recvIp, ms.RtpPort);
+                    if (!ok)
+                    {
+                        return (false, null, "抓帧点播失败：" + msg);
+                    }
+                    string hex = ssrc.ToString("X8");
+                    // 「复用已有会话」= 预览页/识别任务/客户端正在播的流，只借用，不登记也不负责释放
+                    bool reused = msg != null && msg.IndexOf("复用", StringComparison.Ordinal) >= 0;
+                    if (!reused)
+                    {
+                        ssrcHex = hex;
+                        tempLive = true;
+                        RegisterLive(gbid, hex, sessionId, 0, tempSession: true);
+                        break;
+                    }
+                    // 借用的会话可能已经推不出流（客户端直接关页面没点停止）：结束它，下一轮重新协商
+                    if (await StreamExistsAsync(hex) == false)
+                    {
+                        logger.Info($"Vision 抓帧：复用的会话已无推流，结束并重新点播 gbid={gbid} ssrc={hex}");
+                        ReleaseSession(gbid, sessionId);
+                        continue;
+                    }
+                    ssrcHex = hex;
                 }
-                ssrcHex = ssrc.ToString("X8");
-                RegisterLive(gbid, ssrcHex, sessionId, 0);
-                tempLive = true;
+                if (string.IsNullOrEmpty(ssrcHex))
+                {
+                    return (false, null, "抓帧点播失败：同通道没有可用的流");
+                }
             }
             try
             {
-                // 刚点播时首帧/关键帧可能还没到，流媒体会先回 500，这里重试几次再判失败
+                // 内置流媒体在单次请求内会等到首个关键帧（H.265 通道要等设备 I 帧 + ffmpeg 转出 H.264，
+                // 实测 10s 级）。刚点播时流还没注册进媒体服务，会立刻回 404，新会话给足等待预算；
+                // 其它失败（确实没有关键帧 / ffmpeg 不可用）重试也无益，直接报错
+                int streamWaitMs = tempLive ? 10000 : 2000;
+                long deadline = Environment.TickCount64 + streamWaitMs;
                 MediaCapability.SnapResult snap = null;
-                for (int attempt = 1; attempt <= 3; attempt++)
+                while (true)
                 {
-                    snap = await MediaCapability.CaptureSnapshotAsync(ssrcHex, 5000);
+                    snap = await MediaCapability.CaptureSnapshotAsync(ssrcHex, 15000);
                     if (snap.Success && snap.Image != null)
                     {
                         return (true, snap.Image, null);
                     }
-                    if (attempt < 3)
+                    if (snap.Message == null || snap.Message.IndexOf("流不存在", StringComparison.Ordinal) < 0
+                        || Environment.TickCount64 >= deadline)
                     {
-                        await Task.Delay(800);
+                        break;
                     }
+                    await Task.Delay(500);
+                }
+                // 登记的临时会话已被预览页/设备停掉时会一直复用死流：清掉登记，下次重新点播
+                if (snap != null && snap.Message != null && snap.Message.IndexOf("流不存在", StringComparison.Ordinal) >= 0)
+                {
+                    ClearStaleTempSession(gbid);
                 }
                 return (false, null, "抓帧失败：" + (snap == null ? "未知原因" : snap.Message));
             }
@@ -852,10 +1090,9 @@ namespace GB28181.Server.OpenApi.Controllers
             }
             finally
             {
-                if (tempLive)
-                {
-                    StopLive(gbid); // 临时点播无论成功失败都释放
-                }
+                // 临时截图会话不立刻停流：空闲 TempLiveGrace 后再释放，
+                // 期间再次截图/识别直接复用（毫秒级），不用重新等设备出 I 帧
+                ScheduleLiveRelease(gbid);
             }
         }
 
@@ -977,15 +1214,22 @@ namespace GB28181.Server.OpenApi.Controllers
             return (true, "OK", ssrc, sessionId, sequence);
         }
 
-        /// <summary>登记点播会话并启动保活（15 秒间隔刷新）。</summary>
-        private void RegisterLive(string gbid, string ssrcHex, string sessionId, int sequence)
+        /// <summary>登记点播会话并启动保活（15 秒间隔刷新）。tempSession=true 表示只为截图临时点播，可延迟释放。</summary>
+        private void RegisterLive(string gbid, string ssrcHex, string sessionId, int sequence, bool tempSession = false)
         {
             lock (_liveLock)
             {
                 StopLiveNoLock(gbid); // 清理旧会话
                 string key = gbid + "," + sessionId;
                 _sip.SetKeepAlive(key, 0);
-                var ctx = new LiveCtx { Gbid = gbid, SsrcHex = ssrcHex, SessionId = sessionId, Sequence = sequence };
+                var ctx = new LiveCtx
+                {
+                    Gbid = gbid,
+                    SsrcHex = ssrcHex,
+                    SessionId = sessionId,
+                    Sequence = sequence,
+                    TempSession = tempSession
+                };
                 ctx.KeepTimer = new Timer(_ =>
                 {
                     try
@@ -1018,6 +1262,27 @@ namespace GB28181.Server.OpenApi.Controllers
             }
         }
 
+        /// <summary>
+        /// 业务事件回调（检测线程触发）：事件异步落库 + 联动截图（取事件批次第一条关联）。
+        /// 异常只记日志，绝不阻塞检测。
+        /// </summary>
+        private static void OnVisionEvents(string key, IReadOnlyList<VideoVision.Models.VisionEvent> events,
+            byte[] snapshotJpeg)
+        {
+            try
+            {
+                var ids = GB28181.Server.Data.VisionEventRepository.Save(key, events);
+                if (snapshotJpeg != null && ids.Count > 0)
+                {
+                    GB28181.Server.Data.VisionEventRepository.SaveSnapshot(ids[0], snapshotJpeg);
+                }
+            }
+            catch (Exception ex)
+            {
+                logger.Warn("Vision 事件入库异常: " + ex.Message);
+            }
+        }
+
         /// <summary>结束点播会话并停止保活。</summary>
         private void StopLive(string gbid)
         {
@@ -1034,6 +1299,7 @@ namespace GB28181.Server.OpenApi.Controllers
                 return;
             }
             ctx.KeepTimer?.Dispose();
+            ctx.ReleaseTimer?.Dispose();
             _live.Remove(gbid);
             try
             {
@@ -1048,11 +1314,112 @@ namespace GB28181.Server.OpenApi.Controllers
             }
         }
 
-        private static string GetLiveSsrc(string gbid)
+        private static LiveCtx GetLiveCtx(string gbid)
         {
             lock (_liveLock)
             {
-                return _live.TryGetValue(gbid, out var ctx) ? ctx.SsrcHex : null;
+                return _live.TryGetValue(gbid, out var ctx) ? ctx : null;
+            }
+        }
+
+        /// <summary>
+        /// 查这路流是否还在流媒体服务器上（= 设备还在推流，或还有客户端在播）。
+        /// 返回 null 表示当前流媒体类型不支持查询（按「未知」处理，不据此停流）。
+        /// </summary>
+        private static async Task<bool?> StreamExistsAsync(string ssrcHex)
+        {
+            try
+            {
+                var streams = await MediaServerStore.ListStreamsAsync();
+                if (streams == null || !streams.Success || streams.Streams == null)
+                {
+                    return null;
+                }
+                return streams.Streams.Any(x =>
+                    string.Equals(x.Stream, ssrcHex, StringComparison.OrdinalIgnoreCase));
+            }
+            catch (Exception ex)
+            {
+                logger.Warn("Vision 查询媒体流列表异常: " + ex.Message);
+                return null;
+            }
+        }
+
+        /// <summary>结束一条未登记到 _live 的点播会话（借用前校验发现已无流时清理）。</summary>
+        private void ReleaseSession(string gbid, string sessionId)
+        {
+            try
+            {
+                if (_sip.Stop(gbid, sessionId))
+                {
+                    PlaySessionRecorder.RecordStop(sessionId, "BYE");
+                }
+            }
+            catch (Exception ex)
+            {
+                logger.Warn("Vision 结束点播会话异常: " + ex.Message);
+            }
+            try
+            {
+                _sip.RemoveLiveSession(gbid, sessionId);
+                _sip.RemoveKeepAlive(gbid + "," + sessionId);
+            }
+            catch (Exception ex)
+            {
+                logger.Warn("Vision 清理点播会话异常: " + ex.Message);
+            }
+        }
+
+        /// <summary>
+        /// 临时截图会话不立刻停流：空闲 TempLiveGrace 后再释放，期间再次截图直接复用（毫秒级）。
+        /// 只对「为截图临时建立的会话」生效，预览页 / 识别任务持有的会话不受影响。
+        /// </summary>
+        private void ScheduleLiveRelease(string gbid)
+        {
+            lock (_liveLock)
+            {
+                if (!_live.TryGetValue(gbid, out var ctx) || !ctx.TempSession)
+                {
+                    return;
+                }
+                ctx.ReleaseTimer?.Dispose();
+                ctx.ReleaseTimer = new Timer(_ =>
+                {
+                    try
+                    {
+                        logger.Info($"Vision 截图会话空闲超时，释放点播: gbid={gbid}");
+                        StopLive(gbid);
+                    }
+                    catch (Exception ex)
+                    {
+                        logger.Warn("Vision 延迟释放点播异常: " + ex.Message);
+                    }
+                }, null, TempLiveGrace, Timeout.InfiniteTimeSpan);
+            }
+        }
+
+        /// <summary>取消待执行的延迟释放（复用一个即将被释放的会话前调用）。</summary>
+        private void CancelLiveRelease(string gbid)
+        {
+            lock (_liveLock)
+            {
+                if (_live.TryGetValue(gbid, out var ctx) && ctx.ReleaseTimer != null)
+                {
+                    ctx.ReleaseTimer.Dispose();
+                    ctx.ReleaseTimer = null;
+                }
+            }
+        }
+
+        /// <summary>清掉已失效的截图会话登记（流已不存在），避免后续一直复用死流。</summary>
+        private void ClearStaleTempSession(string gbid)
+        {
+            lock (_liveLock)
+            {
+                if (_live.TryGetValue(gbid, out var ctx) && ctx.TempSession)
+                {
+                    StopLiveNoLock(gbid);
+                }
             }
         }
     }
@@ -1105,6 +1472,16 @@ namespace GB28181.Server.OpenApi.Controllers
 
         /// <summary>附加识别指令（可为空）</summary>
         public string Prompt { get; set; }
+    }
+
+    /// <summary>单张图片目标检测请求（上传图片测试）。</summary>
+    public class VisionDetectImageRequest
+    {
+        /// <summary>图片（Base64 或 data URL）</summary>
+        public string ImageBase64 { get; set; }
+
+        /// <summary>置信度阈值（0 表示用系统配置默认值）</summary>
+        public double Confidence { get; set; }
     }
 
     /// <summary>场景识别执行请求。</summary>

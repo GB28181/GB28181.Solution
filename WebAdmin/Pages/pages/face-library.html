@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8" />
+    <title>人脸库</title>
+    <link rel="stylesheet" href="../assets/css/admin.css" />
+    <style>
+        .face-photo {
+            width: 46px; height: 46px; border-radius: 6px; object-fit: cover;
+            background: #e2e8f0; display: block;
+        }
+        .face-photo-empty {
+            width: 46px; height: 46px; border-radius: 6px; background: #eef2f7;
+            display: flex; align-items: center; justify-content: center; color: #94a3b8; font-size: 12px;
+        }
+        .face-name { font-weight: 600; }
+        .muted { color: var(--text-secondary); font-size: 12px; }
+        .photo-row { display: flex; align-items: center; gap: 12px; }
+        .photo-preview {
+            width: 96px; height: 96px; border-radius: 8px; object-fit: cover;
+            background: #eef2f7; border: 1px dashed #cbd5e1;
+        }
+        .photo-tip { font-size: 12px; color: var(--text-secondary); line-height: 1.7; }
+    </style>
+</head>
+<body>
+
+<div class="toolbar">
+    <div class="form-item">
+        <label>姓名 / 编号 / 部门</label>
+        <input type="text" id="keyword" class="w-220" placeholder="输入关键字" />
+    </div>
+    <button class="btn btn-primary" id="btnSearch">查询</button>
+    <button class="btn btn-plain" id="btnReset">重置</button>
+    <div class="grow"></div>
+    <button class="btn btn-primary" id="btnAdd">+ 新增人员</button>
+</div>
+
+<div class="alert info">
+    <div>
+        人脸库保存人员信息与登记照片。上传照片后系统会自动检测并提取人脸特征，
+        「人脸识别」识别到的人脸会自动与这里的人员比对，并在识别记录中显示匹配人员信息。
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-head">
+        <div class="card-title">人员列表 <span class="sub">先登记的人员排在前面</span></div>
+        <span class="pill" id="listHint">加载中…</span>
+    </div>
+    <div class="table-wrap">
+        <table class="data">
+            <thead>
+            <tr>
+                <th class="nowrap">照片</th>
+                <th class="nowrap">姓名</th>
+                <th class="nowrap">编号</th>
+                <th class="nowrap">部门</th>
+                <th>备注</th>
+                <th class="nowrap">更新时间</th>
+                <th class="nowrap">操作</th>
+            </tr>
+            </thead>
+            <tbody id="tbody">
+            <tr><td colspan="7" class="empty">加载中…</td></tr>
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<div class="modal-mask" id="editMask">
+    <div class="modal-card">
+        <div class="modal-head" id="editTitle">新增人员</div>
+        <div class="modal-body">
+            <input type="hidden" id="fId" />
+            <div class="field">
+                <label>姓名 *</label>
+                <input type="text" id="fName" maxlength="60" placeholder="如 张三" />
+            </div>
+            <div class="field">
+                <label>编号</label>
+                <input type="text" id="fCode" maxlength="40" placeholder="工号 / 卡号，可选" />
+            </div>
+            <div class="field">
+                <label>部门</label>
+                <input type="text" id="fDepartment" maxlength="80" placeholder="可选" />
+            </div>
+            <div class="field">
+                <label>备注</label>
+                <input type="text" id="fRemark" maxlength="300" placeholder="可选" />
+            </div>
+            <div class="field">
+                <label>登记照片</label>
+                <div class="photo-row">
+                    <img class="photo-preview" id="fPreview" alt="照片预览" style="display:none;" />
+                    <div>
+                        <input type="file" id="fPhoto" accept="image/*" />
+                        <div class="photo-tip">建议上传清晰正面照（jpg/png，≤8MB）；<br/>保存时自动提取人脸特征，编辑时不选照片则沿用原照片。</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div class="modal-foot">
+            <button class="btn btn-plain" id="btnCancel">取消</button>
+            <button class="btn btn-primary" id="btnSave">保存</button>
+        </div>
+    </div>
+</div>
+
+<script src="../assets/common/js/jquery-1.12.4.js"></script>
+<script src="../config/appsettings.js"></script>
+<script src="../assets/js/api.js"></script>
+<script src="../assets/js/page.js"></script>
+<script>
+    $(function () {
+        var rows = [];
+        var photoData = '';
+
+        function load() {
+            var kw = $.trim($('#keyword').val());
+            $('#listHint').text('加载中…');
+            GB.Api.facePersons(kw).done(function (rep) {
+                rows = (rep && rep.records) || [];
+                $('#listHint').text('共 ' + ((rep && rep.total) || rows.length) + ' 人');
+                render();
+            }).fail(function (xhr) {
+                GB.fail(xhr, '人脸库加载失败');
+            });
+        }
+
+        function render() {
+            if (!rows.length) {
+                $('#tbody').html('<tr><td colspan="7" class="empty">人脸库还没有人员，点右上角「新增人员」登记</td></tr>');
+                return;
+            }
+            var html = '';
+            rows.forEach(function (r) {
+                var photo = r.hasPhoto
+                    ? '<img class="face-photo" src="' + GB.Api.facePersonPhotoUrl(r.id, r.updatedAt) +
+                      '" onclick="window.open(this.src)" alt="照片" />'
+                    : '<div class="face-photo-empty">无</div>';
+                html += '<tr>' +
+                    '<td>' + photo + '</td>' +
+                    '<td class="face-name">' + GB.esc(r.name || '') + '</td>' +
+                    '<td>' + GB.esc(r.code || '—') + '</td>' +
+                    '<td>' + GB.esc(r.department || '—') + '</td>' +
+                    '<td class="muted">' + GB.esc(r.remark || '') + '</td>' +
+                    '<td class="muted">' + GB.esc(r.updatedAt || '') + '</td>' +
+                    '<td>' +
+                    '<button class="btn btn-plain btn-edit" data-id="' + r.id + '">编辑</button> ' +
+                    '<button class="btn btn-danger btn-del" data-id="' + r.id + '">删除</button>' +
+                    '</td></tr>';
+            });
+            $('#tbody').html(html);
+        }
+
+        function openEdit(row) {
+            photoData = '';
+            $('#fId').val(row ? row.id : '');
+            $('#editTitle').text(row ? '编辑人员' : '新增人员');
+            $('#fName').val(row ? row.name : '');
+            $('#fCode').val(row ? row.code : '');
+            $('#fDepartment').val(row ? row.department : '');
+            $('#fRemark').val(row ? row.remark : '');
+            $('#fPhoto').val('');
+            if (row && row.hasPhoto) {
+                $('#fPreview').attr('src', GB.Api.facePersonPhotoUrl(row.id, row.updatedAt)).show();
+            } else {
+                $('#fPreview').hide().attr('src', '');
+            }
+            $('#editMask').addClass('show');
+        }
+
+        function closeEdit() { $('#editMask').removeClass('show'); }
+
+        $('#btnSearch').on('click', load);
+        $('#btnReset').on('click', function () { $('#keyword').val(''); load(); });
+        $('#keyword').on('keydown', function (e) { if (e.keyCode === 13) { load(); } });
+        $('#btnAdd').on('click', function () { openEdit(null); });
+        $('#btnCancel').on('click', closeEdit);
+
+        $('#tbody').on('click', '.btn-edit', function () {
+            var id = parseInt($(this).data('id'), 10);
+            var row = null;
+            rows.forEach(function (r) { if (r.id === id) { row = r; } });
+            if (row) { openEdit(row); }
+        });
+
+        $('#tbody').on('click', '.btn-del', function () {
+            var id = parseInt($(this).data('id'), 10);
+            if (!confirm('确定删除该人员？删除后不再参与人脸比对。')) { return; }
+            GB.Api.facePersonDelete(id).done(function (rep) {
+                if (rep && rep.success === false) { GB.toast(rep.message || '删除失败'); return; }
+                GB.toast('已删除');
+                load();
+            }).fail(function (xhr) { GB.fail(xhr, '删除失败'); });
+        });
+
+        $('#fPhoto').on('change', function () {
+            var f = this.files && this.files[0];
+            if (!f) { return; }
+            if (f.type && f.type.indexOf('image/') !== 0) { GB.toast('请选择图片文件'); this.value = ''; return; }
+            if (f.size > 8 * 1024 * 1024) { GB.toast('照片过大（超过 8MB），请压缩后再试'); this.value = ''; return; }
+            var reader = new FileReader();
+            reader.onload = function () {
+                photoData = reader.result;
+                $('#fPreview').attr('src', photoData).show();
+            };
+            reader.onerror = function () { GB.toast('照片读取失败'); };
+            reader.readAsDataURL(f);
+        });
+
+        $('#btnSave').on('click', function () {
+            var name = $.trim($('#fName').val());
+            if (!name) { GB.toast('请填写姓名'); $('#fName').focus(); return; }
+            if (!photoData && !$('#fId').val()) { GB.toast('新增人员需要上传登记照片'); return; }
+
+            var body = {
+                id: parseInt($('#fId').val(), 10) || 0,
+                name: name,
+                code: $.trim($('#fCode').val()),
+                department: $.trim($('#fDepartment').val()),
+                remark: $.trim($('#fRemark').val()),
+                photo: photoData
+            };
+            var $btn = $(this).prop('disabled', true).text('保存中…');
+            GB.Api.facePersonSave(body).done(function (rep) {
+                if (!rep || rep.success === false) {
+                    GB.toast((rep && rep.message) || '保存失败');
+                    return;
+                }
+                closeEdit();
+                GB.toast('已保存');
+                load();
+            }).fail(function (xhr) {
+                GB.fail(xhr, '保存失败');
+            }).always(function () {
+                $btn.prop('disabled', false).text('保存');
+            });
+        });
+
+        load();
+    });
+</script>
+</body>
+</html>

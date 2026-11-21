@@ -15,6 +15,13 @@ namespace GB28181.Servers
         SIPEndPoint RemoteEndPoint { get; set; }
 
         /// <summary>
+        /// 通道节点所属的父设备编码（设备节点为 null）。
+        /// 通道节点没有自己的 REGISTER，终点必须跟随父设备刷新；否则设备重注册/隧道端口变化后
+        /// 通道上缓存的是过期地址，点播 INVITE 会发到已失效的端口。
+        /// </summary>
+        string ParentDeviceId { get; set; }
+
+        /// <summary>
         /// 设备重新注册后调用：对上次进程遗留、仍挂在设备侧的实时会话补发 BYE。
         /// </summary>
         void RestorePendingSessions();
@@ -43,7 +50,12 @@ namespace GB28181.Servers
         /// </summary>
         /// <param name="ucommand">控制命令</param>
         /// <param name="dwSpeed">速度</param>
-        void PtzContrl(PTZCommand ucommand, int dwSpeed);
+        /// <param name="targetDeviceId">
+        /// 报文中要下发的目标编码（通道编码）。通道节点尚未建立时用父设备节点发送，
+        /// 但仍要以通道编码作为 DeviceID，否则多通道设备的云台指令会落到设备本身。
+        /// 为空时使用节点自身的 DeviceId。
+        /// </param>
+        void PtzContrl(PTZCommand ucommand, int dwSpeed, string targetDeviceId = null);
 
         /// <summary>
         /// 设备状态查询
@@ -103,12 +115,15 @@ namespace GB28181.Servers
         /// </summary>
         /// <param name="zoom"></param>
         /// <param name="isIn"></param>
-        void DragZoomContrl(DragZoomSet zoom, bool isIn);
+        /// <param name="targetDeviceId">报文目标编码（通道编码）；为空时用节点自身 DeviceId</param>
+        void DragZoomContrl(DragZoomSet zoom, bool isIn, string targetDeviceId = null);
 
         /// <summary>
         /// 看守位设置 ture：开启 false：关闭
         /// </summary>
-        void HomePositionControl(bool isEnabled);
+        /// <param name="isEnabled"></param>
+        /// <param name="targetDeviceId">报文目标编码（通道编码）；为空时用节点自身 DeviceId</param>
+        void HomePositionControl(bool isEnabled, string targetDeviceId = null);
 
         /// <summary>
         /// 停止/开始录像
@@ -141,7 +156,8 @@ namespace GB28181.Servers
         /// <summary>
         /// 设备预置位查询
         /// </summary>
-        void DevicePresetQuery();
+        /// <param name="targetDeviceId">报文目标编码（通道编码）；为空时用节点自身 DeviceId</param>
+        void DevicePresetQuery(string targetDeviceId = null);
 
 
         void AudioPublishNotify();
@@ -153,7 +169,8 @@ namespace GB28181.Servers
         void MobilePositionQueryRequest(int interval, bool isStop);
 
         //强制关键帧命令请求
-        void MakeKeyFrameRequest();
+        /// <param name="targetDeviceId">报文目标编码（通道编码）；为空时用节点自身 DeviceId</param>
+        void MakeKeyFrameRequest(string targetDeviceId = null);
     }
 
     /// <summary>

@@ -5,6 +5,106 @@
     <title>视频内容识别</title>
     <link rel="stylesheet" href="../assets/css/admin.css" />
     <link rel="stylesheet" href="../assets/css/vision.css" />
+    <style>
+        /* ---------- AI 图片内容识别：预览区固定高度 + 左右分栏 ---------- */
+        .ai-work {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) 420px;
+            gap: 14px;
+            align-items: start;
+        }
+        @media (max-width: 1080px) { .ai-work { grid-template-columns: 1fr; } }
+
+        /* 预览框（图片/截图）：固定高度，图片等比缩放进框内，不再按原始尺寸把页面撑长 */
+        .ai-preview {
+            position: relative;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            height: min(60vh, 520px);
+            background: #0b1220;
+            border-radius: 8px;
+            overflow: hidden;
+        }
+        .ai-preview img {
+            display: block;
+            max-width: 100%;
+            max-height: 100%;
+            object-fit: contain;
+        }
+        .ai-preview-empty {
+            padding: 0 16px;
+            text-align: center;
+            font-size: 13px;
+            line-height: 1.9;
+            color: #64748b;
+        }
+        .ai-preview-empty .ic { display: block; font-size: 26px; margin-bottom: 4px; color: #334155; }
+
+        .ai-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+        .ai-actions.top { margin-top: 10px; }
+        .ai-meta {
+            margin-top: 8px;
+            font-size: 12px;
+            line-height: 1.75;
+            color: var(--text-secondary);
+            word-break: break-all;
+        }
+
+        /* 右侧设置面板 */
+        .ai-panel {
+            padding: 12px 14px;
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            background: #fff;
+        }
+        .ai-panel + .ai-panel { margin-top: 10px; }
+        .ai-panel-title {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            margin-bottom: 10px;
+            font-size: 13px;
+            font-weight: 600;
+            color: #0f172a;
+        }
+        .ai-panel-title::before {
+            content: '';
+            width: 3px;
+            height: 12px;
+            border-radius: 2px;
+            background: #60a5fa;
+        }
+        .ai-field + .ai-field { margin-top: 10px; }
+        .ai-field > label {
+            display: block;
+            margin-bottom: 5px;
+            font-size: 12.5px;
+            color: var(--text-secondary);
+        }
+        .ai-field select, .ai-field textarea { width: 100%; box-sizing: border-box; }
+        .ai-field textarea {
+            min-height: 84px;
+            padding: 7px 9px;
+            line-height: 1.6;
+            font-family: inherit;
+            resize: vertical;
+        }
+        .ai-panel .ai-actions { margin-top: 12px; }
+
+        /* 右列：识别设置 + 识别结果上下排列 */
+        .ai-right { display: flex; flex-direction: column; gap: 10px; }
+        .ai-right .ai-panel + .ai-panel { margin-top: 0; }
+        .ai-result-panel { display: flex; flex-direction: column; }
+        /* 识别结果：内容超长时内部滚动 */
+        .ai-result {
+            min-height: 96px;
+            max-height: 46vh;
+            overflow: auto;
+            font-size: 13px;
+            line-height: 1.85;
+        }
+    </style>
 </head>
 <body>
 
@@ -46,6 +146,19 @@
         <div>
             <div class="scene-name">人数识别</div>
             <div class="scene-desc">实时人数、进出统计、拥挤度</div>
+            <span class="scene-tag">OpenCV + YOLO</span>
+        </div>
+    </div>
+    <div class="scene-card" data-scene="intrusion">
+        <div class="scene-icon ic-intrusion">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 3l7 3v5.5c0 4.2-2.9 7.6-7 8.5-4.1-.9-7-4.3-7-8.5V6z"/>
+                <path d="M12 9v4M12 16h.01"/>
+            </svg>
+        </div>
+        <div>
+            <div class="scene-name">区域入侵识别</div>
+            <div class="scene-desc">画面上划定区域，人员或物体进入立即提醒</div>
             <span class="scene-tag">OpenCV + YOLO</span>
         </div>
     </div>
@@ -100,43 +213,49 @@
         <span class="pill off" id="aiPill">未识别</span>
     </div>
     <div class="card-body">
-        <div class="scene-work">
-            <!-- 左：原始图片 -->
-            <div>
-                <div class="scene-view" id="aiView">
+        <div class="ai-work">
+            <!-- 左：图片预览与操作 -->
+            <div class="ai-left">
+                <div class="ai-preview" id="aiView">
                     <img id="aiImg" alt="待识别图片" style="display:none;" />
-                    <div class="scene-view-empty" id="aiEmpty">
+                    <div class="ai-preview-empty" id="aiEmpty">
+                        <span class="ic">🖼</span>
                         上传图片，或点「截图识别」抓取当前通道画面
                     </div>
                 </div>
-                <div class="controls" style="margin-top:10px;margin-bottom:0;">
+                <div class="ai-actions top">
                     <button class="btn btn-plain" id="btnAiUpload">上传图片</button>
                     <input type="file" id="aiFile" accept="image/*" style="display:none;" />
                     <button class="btn btn-plain" id="btnAiSnap">截图识别</button>
                     <button class="btn btn-plain" id="btnAiClear">清除</button>
                 </div>
-                <div class="scene-meta" id="aiMeta"></div>
+                <div class="ai-meta" id="aiMeta"></div>
             </div>
-            <!-- 右：提示词与操作 -->
-            <div>
-                <div class="form-item">
-                    <label>识别模型</label>
-                    <select id="aiModel" class="w-260"><option value="">加载中…</option></select>
+            <!-- 右：识别设置 + 识别结果 -->
+            <div class="ai-right">
+                <div class="ai-panel">
+                    <div class="ai-panel-title">识别设置</div>
+                    <div class="ai-field">
+                        <label>识别模型</label>
+                        <select id="aiModel"><option value="">加载中…</option></select>
+                    </div>
+                    <div class="ai-field">
+                        <label>提示词（要识别什么内容）</label>
+                        <textarea id="aiPrompt" rows="3">识别出所有内容</textarea>
+                    </div>
+                    <div class="ai-actions">
+                        <button class="btn btn-primary" id="btnAiRun">开始识别</button>
+                        <button class="btn btn-plain" id="btnAiRaw">原始输出</button>
+                    </div>
+                    <div class="ai-meta" id="aiChannel"></div>
                 </div>
-                <div class="form-item" style="margin-top:8px;">
-                    <label>提示词（要识别什么内容）</label>
-                    <textarea id="aiPrompt" class="w-260" rows="3"
-                              style="width:260px;min-height:78px;resize:vertical;padding:6px 8px;line-height:1.6;font-family:inherit;">识别出所有内容</textarea>
+                <div class="ai-panel ai-result-panel">
+                    <div class="ai-panel-title">识别结果</div>
+                    <div class="ai-result" id="aiResult"><div class="empty">尚无识别结果</div></div>
+                    <pre class="scene-raw" id="aiRaw" style="display:none;"></pre>
                 </div>
-                <div class="controls" style="margin-top:10px;margin-bottom:0;">
-                    <button class="btn btn-primary" id="btnAiRun">开始识别</button>
-                    <button class="btn btn-plain" id="btnAiRaw">原始输出</button>
-                </div>
-                <div class="scene-meta" id="aiChannel"></div>
             </div>
         </div>
-        <div class="scene-result" id="aiResult"><div class="empty">尚无识别结果</div></div>
-        <pre class="scene-raw" id="aiRaw" style="display:none;"></pre>
     </div>
 </div>
 

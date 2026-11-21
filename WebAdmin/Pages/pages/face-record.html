@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8" />
+    <title>人脸识别记录</title>
+    <link rel="stylesheet" href="../assets/css/admin.css" />
+    <style>
+        .pager { display: flex; align-items: center; gap: 8px; justify-content: flex-end; padding: 12px 16px; }
+        .pager .info { font-size: 13px; color: var(--text-secondary); margin-right: 6px; }
+        .muted { color: var(--text-secondary); font-size: 12px; }
+        .person-chip {
+            display: inline-block; margin: 1px 4px 1px 0; padding: 1px 8px; border-radius: 10px;
+            background: #ecfdf5; color: #047857; font-size: 12px; line-height: 20px;
+        }
+        .person-chip.unknown { background: #f1f5f9; color: #64748b; }
+        .person-chip .sim { color: #10b981; font-weight: 600; margin-left: 4px; }
+    </style>
+</head>
+<body>
+
+<div class="toolbar">
+    <div class="form-item">
+        <label>人员 / 设备 / 通道</label>
+        <input type="text" id="keyword" class="w-220" placeholder="姓名、编号或设备编码" />
+    </div>
+    <button class="btn btn-primary" id="btnSearch">查询</button>
+    <button class="btn btn-plain" id="btnReset">重置</button>
+</div>
+
+<div class="alert info">
+    <div>
+        每次「人脸识别」识别到人脸后自动写一条记录，并展示与人脸库比对的结果（姓名、编号、部门、相似度）。
+        人员信息在「人脸管理 → 人脸库」维护。
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-head">
+        <div class="card-title">识别记录 <span class="sub">最新的在前</span></div>
+        <span class="pill" id="listHint">加载中…</span>
+    </div>
+    <div class="table-wrap">
+        <table class="data">
+            <thead>
+            <tr>
+                <th class="nowrap">识别时间</th>
+                <th>匹配人员</th>
+                <th class="nowrap">人脸数</th>
+                <th class="nowrap">设备 / 通道</th>
+                <th class="nowrap">引擎</th>
+                <th class="nowrap">截图</th>
+                <th class="nowrap">操作</th>
+            </tr>
+            </thead>
+            <tbody id="tbody">
+            <tr><td colspan="7" class="empty">加载中…</td></tr>
+            </tbody>
+        </table>
+    </div>
+    <div class="pager">
+        <span class="info" id="pageInfo">—</span>
+        <select id="pageSize" class="w-120">
+            <option value="20" selected>每页 20 条</option>
+            <option value="50">每页 50 条</option>
+            <option value="100">每页 100 条</option>
+        </select>
+        <button class="btn btn-plain" id="btnPrev">上一页</button>
+        <button class="btn btn-plain" id="btnNext">下一页</button>
+    </div>
+</div>
+
+<script src="../assets/common/js/jquery-1.12.4.js"></script>
+<script src="../config/appsettings.js"></script>
+<script src="../assets/js/api.js"></script>
+<script src="../assets/js/page.js"></script>
+<script>
+    $(function () {
+        var state = { page: 1, pageSize: 20, total: 0 };
+
+        function renderPager() {
+            var pages = Math.max(1, Math.ceil(state.total / state.pageSize));
+            $('#pageInfo').text('第 ' + state.page + ' / ' + pages + ' 页，共 ' + state.total + ' 条');
+            $('#btnPrev').prop('disabled', state.page <= 1);
+            $('#btnNext').prop('disabled', state.page >= pages);
+        }
+
+        function parseMatches(text) {
+            if (!text) { return []; }
+            try {
+                var arr = JSON.parse(text);
+                return Array.isArray(arr) ? arr : [];
+            } catch (e) { return []; }
+        }
+
+        function renderMatches(r) {
+            var list = parseMatches(r.matches);
+            var matched = list.filter(function (m) { return m && m.matched; });
+            if (!matched.length) {
+                var unknown = list.length ? list.length : (r.faceCount || 0);
+                return '<span class="person-chip unknown">未匹配（' + unknown + ' 张脸）</span>';
+            }
+            var html = '';
+            matched.forEach(function (m) {
+                var sim = (m.similarity === undefined || m.similarity === null) ? '' :
+                    '<span class="sim">' + Math.round(Number(m.similarity)) + '%</span>';
+                var extra = [];
+                if (m.code) { extra.push(m.code); }
+                if (m.department) { extra.push(m.department); }
+                html += '<span class="person-chip">' + GB.esc(m.name || '已登记人员') +
+                    (extra.length ? '（' + GB.esc(extra.join(' · ')) + '）' : '') + sim + '</span>';
+            });
+            var unmatched = list.length - matched.length;
+            if (unmatched > 0) {
+                html += '<span class="person-chip unknown">另有 ' + unmatched + ' 张未匹配</span>';
+            }
+            return html;
+        }
+
+        function load() {
+            var kw = $.trim($('#keyword').val());
+            $('#tbody').html('<tr><td colspan="7" class="empty">加载中…</td></tr>');
+            GB.Api.faceRecords(kw, state.pageSize, (state.page - 1) * state.pageSize).done(function (rep) {
+                var rows = (rep && rep.records) || [];
+                state.total = (rep && rep.total) || 0;
+                $('#listHint').text('共 ' + state.total + ' 条');
+                if (!rows.length) {
+                    $('#tbody').html('<tr><td colspan="7" class="empty">暂无人脸识别记录</td></tr>');
+                    renderPager();
+                    return;
+                }
+
+                var html = '';
+                rows.forEach(function (r) {
+                    var where = [r.deviceName || r.deviceId || '', r.channelName || r.channelId || '']
+                        .filter(function (x) { return !!x; }).join(' / ');
+                    var shot = r.hasSnapshot
+                        ? '<a href="' + GB.Api.faceRecordSnapshotUrl(r.id) +
+                          '" target="_blank" class="btn btn-plain" style="padding:0 8px;line-height:22px;">查看</a>'
+                        : '<span class="muted">无</span>';
+                    html += '<tr>' +
+                        '<td class="nowrap">' + GB.esc(r.recognizedAt || '') + '</td>' +
+                        '<td>' + renderMatches(r) + '</td>' +
+                        '<td>' + (r.faceCount || 0) + '</td>' +
+                        '<td class="muted">' + GB.esc(where || '—') + '</td>' +
+                        '<td class="muted">' + GB.esc(r.engine || '') + '</td>' +
+                        '<td>' + shot + '</td>' +
+                        '<td><button class="btn btn-danger btn-del" data-id="' + r.id + '">删除</button></td>' +
+                        '</tr>';
+                });
+                $('#tbody').html(html);
+                renderPager();
+            }).fail(function (xhr) {
+                GB.fail(xhr, '识别记录加载失败');
+            });
+        }
+
+        $('#btnSearch').on('click', function () { state.page = 1; load(); });
+        $('#btnReset').on('click', function () {
+            $('#keyword').val('');
+            state.page = 1;
+            load();
+        });
+        $('#keyword').on('keydown', function (e) { if (e.keyCode === 13) { state.page = 1; load(); } });
+        $('#pageSize').on('change', function () {
+            state.pageSize = parseInt($(this).val(), 10) || 20;
+            state.page = 1;
+            load();
+        });
+        $('#btnPrev').on('click', function () { if (state.page > 1) { state.page--; load(); } });
+        $('#btnNext').on('click', function () {
+            var pages = Math.max(1, Math.ceil(state.total / state.pageSize));
+            if (state.page < pages) { state.page++; load(); }
+        });
+
+        $('#tbody').on('click', '.btn-del', function () {
+            var id = parseInt($(this).data('id'), 10);
+            if (!confirm('确定删除该条识别记录？')) { return; }
+            GB.Api.faceRecordDelete(id).done(function (rep) {
+                if (rep && rep.success === false) { GB.toast(rep.message || '删除失败'); return; }
+                GB.toast('已删除');
+                load();
+            }).fail(function (xhr) { GB.fail(xhr, '删除失败'); });
+        });
+
+        load();
+    });
+</script>
+</body>
+</html>

@@ -15,6 +15,9 @@ namespace GB28181.BuiltInMedia
     /// <summary>一路内置媒体流：负责 PS 解复用、帧组装、缓存关键帧并分发给 WebRTC/FLV/HLS 会话，同时落盘录像。</summary>
     internal sealed class BuiltInStream
     {
+        /// <summary>流建立后多久内收到的关键帧算「从码流起点接入」（完整可信），超过则视为 GOP 中间接入</summary>
+        private const int KeyFrameTrustWindowMs = 3000;
+
         private readonly object _sync = new object();
         private readonly PsVideoDemuxer _demuxer = new PsVideoDemuxer();
         private readonly H264FrameAssembler _assembler = new H264FrameAssembler();
@@ -28,6 +31,10 @@ namespace GB28181.BuiltInMedia
 
         private readonly long _createTicks = Environment.TickCount64;
         private byte[] _lastKeyFrame;
+        /// <summary>已收到的关键帧数量：只有第 2 个及之后的关键帧才可能是完整的</summary>
+        private int _keyFrameCount;
+        /// <summary>上次向设备请求关键帧的时间（毫秒）：多个观看端同时打开时不必重复发 SIP</summary>
+        private long _lastKeyFrameRequestTicks;
         private AudioChunk _lastAudio;
         private AudioChunk _lastAac;
         private volatile byte _audioFormat;
@@ -121,6 +128,7 @@ namespace GB28181.BuiltInMedia
                     lock (_sync)
                     {
                         _lastKeyFrame = null;
+                        _keyFrameCount = 0;
                     }
                 }
                 EnsureTranscoder().Feed(es);
@@ -183,7 +191,21 @@ namespace GB28181.BuiltInMedia
             {
                 if (isKeyFrame)
                 {
-                    _lastKeyFrame = frame;
+                    _keyFrameCount++;
+                    // 流刚建立时收到的第一个关键帧是设备从码流起点推过来的，完整、可解码；
+                    // 若流已经跑了一段时间才遇到第一个关键帧，说明观看端是从 GOP 中间接入的，
+                    // 这一帧可能缺前面的 slice（补发会让浏览器解码失败、停在绿屏），不缓存。
+                    // 后一种情况由会话建立时的「请求设备关键帧」负责尽快拿到新的完整 I 帧。
+                    bool fromStreamStart = Environment.TickCount64 - _createTicks <= KeyFrameTrustWindowMs;
+                    if (_keyFrameCount >= 2 || fromStreamStart)
+                    {
+                        _lastKeyFrame = frame;
+                    }
+                    else
+                    {
+                        _log.Debug("内置流媒体：流 " + Name + " 收到首个关键帧，" + frame.Length
+                                   + " 字节（流已运行 " + AliveSeconds + " 秒，可能是 GOP 中间接入的残缺帧，暂不缓存）");
+                    }
                 }
                 sessions = _sessions.Values.ToArray();
                 flvSessions = _flvSessions.Values.ToArray();
@@ -194,7 +216,7 @@ namespace GB28181.BuiltInMedia
 
             foreach (var s in sessions)
             {
-                s.Enqueue(frame);
+                s.Enqueue(frame, isKeyFrame);
             }
             foreach (var s in flvSessions)
             {
@@ -304,10 +326,29 @@ namespace GB28181.BuiltInMedia
             }
         }
 
-        /// <summary>截图：把最近一个关键帧解码成 JPEG；失败（无关键帧/ffmpeg 不可用/超时）返回 null。</summary>
+        /// <summary>
+        /// 截图：把最近一个关键帧解码成 JPEG；失败（无关键帧/ffmpeg 不可用/超时）返回 null。
+        /// timeoutMs 是「等关键帧」的上限（与 ZLM getSnap 的 timeout 语义一致）：
+        /// H.265 通道要先等设备 I 帧、再等 ffmpeg 转出首个 H.264 关键帧，实测 10s 级，
+        /// 不能一发现缓存为空就返回失败。
+        /// </summary>
         public byte[] CaptureSnapshot(ILog log, int timeoutMs = 4000)
         {
-            return SnapshotCapturer.Capture(GetLastKeyFrame(), log, timeoutMs);
+            int waitMs = Math.Max(1000, Math.Min(timeoutMs, 20000));
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            byte[] keyFrame = GetLastKeyFrame();
+            while ((keyFrame == null || keyFrame.Length == 0) && sw.ElapsedMilliseconds < waitMs)
+            {
+                Thread.Sleep(100);
+                keyFrame = GetLastKeyFrame();
+            }
+
+            if (keyFrame == null || keyFrame.Length == 0)
+            {
+                return null;
+            }
+
+            return SnapshotCapturer.Capture(keyFrame, log, waitMs);
         }
 
         /// <summary>最近一帧音频（供新观看者开播即有声），无音频时返回 null。</summary>
@@ -334,6 +375,7 @@ namespace GB28181.BuiltInMedia
             {
                 _sessions[session.Id] = session;
             }
+            RequestDeviceKeyFrame();
         }
 
         public void RemoveSession(Guid id)
@@ -350,6 +392,7 @@ namespace GB28181.BuiltInMedia
             {
                 _flvSessions[session.Id] = session;
             }
+            RequestDeviceKeyFrame();
         }
 
         public void RemoveFlvSession(Guid id)
@@ -366,6 +409,7 @@ namespace GB28181.BuiltInMedia
             {
                 _wsFlvSessions[session.Id] = session;
             }
+            RequestDeviceKeyFrame();
         }
 
         public void RemoveWsSession(Guid id)
@@ -398,7 +442,29 @@ namespace GB28181.BuiltInMedia
                 _hls = created;
             }
             created.Start();
+            RequestDeviceKeyFrame();
             return created;
+        }
+
+        /// <summary>
+        /// 请设备立即产生一个关键帧（GB28181 DeviceControl/IFameCmd=Send）。
+        /// 新观看端接入时流往往已在 GOP 中间，只靠设备自己的 I 帧间隔要等半个 GOP（常见 3~12 秒），
+        /// 期间浏览器只能显示绿屏；主动要一个 I 帧通常 1 秒内就能出画。
+        /// 同一路流 3 秒内只请求一次，多个观看端同时打开时不重复发 SIP。
+        /// </summary>
+        internal void RequestDeviceKeyFrame()
+        {
+            long now = Environment.TickCount64;
+            long last = Interlocked.Read(ref _lastKeyFrameRequestTicks);
+            if (now - last < 3000)
+            {
+                return;
+            }
+            if (Interlocked.CompareExchange(ref _lastKeyFrameRequestTicks, now, last) != last)
+            {
+                return;
+            }
+            BuiltInStreamRegistry.RequestKeyFrame(Name);
         }
 
         /// <summary>切片器自行退出时摘除引用（由切片器自己调用，不再回调 Dispose）。</summary>
@@ -475,6 +541,31 @@ namespace GB28181.BuiltInMedia
         /// 由宿主（GB28181.Server）启动时注入，用于按设备/通道/日期分目录落盘。
         /// </summary>
         internal static Func<string, string> StreamSubDirResolver;
+
+        /// <summary>
+        /// 关键帧请求器：入参是流名（SSRC 8 位十六进制），返回是否已向设备发出请求。
+        /// 由宿主（GB28181.Server）启动时注入，内部按 SSRC 反查通道编码后下发
+        /// GB28181 DeviceControl/IFameCmd=Send，让设备立刻产生一个 I 帧。
+        /// </summary>
+        internal static Func<string, bool> KeyFrameRequester;
+
+        /// <summary>请求设备立即产生关键帧；未注入实现时静默跳过。</summary>
+        internal static void RequestKeyFrame(string streamName)
+        {
+            var requester = KeyFrameRequester;
+            if (requester == null || string.IsNullOrEmpty(streamName))
+            {
+                return;
+            }
+            try
+            {
+                requester(streamName);
+            }
+            catch
+            {
+                // 关键帧请求只是加速首帧，失败不影响正常播放，不能影响收流线程
+            }
+        }
 
         /// <summary>配置录像目录（由服务启动时注入；目录缺省时取 AppContext.BaseDirectory/recordings）。</summary>
         public void Configure(ILog log, Func<string> recordDirResolver)

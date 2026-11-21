@@ -39,6 +39,10 @@ public static class ResponseCode
     public const string REPEAT = "409";
     public const string REPEAT_MSG = "数据重复";
 
+    /// <summary>设备当前不可用（已注册但离线，指令无法下发）</summary>
+    public const string UNAVAILABLE = "503";
+    public const string UNAVAILABLE_MSG = "设备当前不可用";
+
     /// <summary>服务器内部错误</summary>
     public const string System_ERROR = "500";
     public const string System_ERROR_MSG = "服务器内部错误";

@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8" />
+    <title>进出记录</title>
+    <link rel="stylesheet" href="../assets/css/admin.css" />
+    <style>
+        .pager { display: flex; align-items: center; gap: 8px; justify-content: flex-end; padding: 12px 16px; }
+        .pager .info { font-size: 13px; color: var(--text-secondary); margin-right: 6px; }
+        .plate-no { font-weight: 600; letter-spacing: .5px; }
+        .muted { color: var(--text-secondary); font-size: 12px; }
+        .money { color: #b45309; font-weight: 600; }
+    </style>
+</head>
+<body>
+
+<div class="toolbar">
+    <div class="form-item">
+        <label>车牌号</label>
+        <input type="text" id="plate" class="w-160" placeholder="如 粤B12345" />
+    </div>
+    <div class="form-item">
+        <label>方向</label>
+        <select id="directionSel" class="w-120">
+            <option value="">全部</option>
+            <option value="in">入场</option>
+            <option value="out">出场</option>
+        </select>
+    </div>
+    <div class="form-item">
+        <label>起</label>
+        <input type="date" id="startDate" class="w-160" />
+    </div>
+    <div class="form-item">
+        <label>止</label>
+        <input type="date" id="endDate" class="w-160" />
+    </div>
+    <button class="btn btn-primary" id="btnSearch">查询</button>
+    <button class="btn btn-plain" id="btnReset">重置</button>
+    <button class="btn btn-primary" id="btnIn">登记入场</button>
+    <button class="btn btn-plain" id="btnOut">登记出场</button>
+</div>
+
+<div class="alert info">
+    <div>
+        进出记录登记时自动判定：车牌在月保有效期内按「月保」处理；否则按「临保」处理，
+        入场自动创建临保停放单，出场自动结算并关闭停放单。
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-head">
+        <div class="card-title">进出记录 <span class="sub">最新的在前</span></div>
+        <span class="pill" id="listHint">加载中…</span>
+    </div>
+    <div class="table-wrap">
+        <table class="data">
+            <thead>
+            <tr>
+                <th class="nowrap">时间</th>
+                <th class="nowrap">车牌号</th>
+                <th class="nowrap">方向</th>
+                <th class="nowrap">车辆类型</th>
+                <th class="nowrap">设备 / 通道</th>
+                <th class="nowrap">费用</th>
+                <th>备注</th>
+                <th class="nowrap">操作</th>
+            </tr>
+            </thead>
+            <tbody id="tbody">
+            <tr><td colspan="8" class="empty">加载中…</td></tr>
+            </tbody>
+        </table>
+    </div>
+    <div class="pager">
+        <span class="info" id="pageInfo">—</span>
+        <select id="pageSize" class="w-120">
+            <option value="20" selected>每页 20 条</option>
+            <option value="50">每页 50 条</option>
+            <option value="100">每页 100 条</option>
+        </select>
+        <button class="btn btn-plain" id="btnPrev">上一页</button>
+        <button class="btn btn-plain" id="btnNext">下一页</button>
+    </div>
+</div>
+
+<div class="modal-mask" id="addMask">
+    <div class="modal-card">
+        <div class="modal-head" id="addTitle">登记入场</div>
+        <div class="modal-body">
+            <div class="field">
+                <label>车牌号 *</label>
+                <input type="text" id="fPlate" maxlength="20" placeholder="如 粤B12345" />
+            </div>
+            <div class="field">
+                <label>方向</label>
+                <select id="fDirection">
+                    <option value="in">入场</option>
+                    <option value="out">出场</option>
+                </select>
+            </div>
+            <div class="field">
+                <label>时间</label>
+                <input type="datetime-local" id="fTime" />
+            </div>
+            <div class="field">
+                <label>车辆类型</label>
+                <select id="fType">
+                    <option value="">自动判定（推荐）</option>
+                    <option value="monthly">月保</option>
+                    <option value="temp">临保</option>
+                    <option value="unknown">未知</option>
+                </select>
+            </div>
+            <div class="field">
+                <label>费用（出场结算时填写）</label>
+                <input type="number" id="fFee" min="0" step="0.01" value="0" />
+            </div>
+            <div class="field">
+                <label>备注</label>
+                <input type="text" id="fRemark" placeholder="可选" />
+            </div>
+        </div>
+        <div class="modal-foot">
+            <button class="btn btn-plain" id="btnCancel">取消</button>
+            <button class="btn btn-primary" id="btnSave">确认登记</button>
+        </div>
+    </div>
+</div>
+
+<script src="../assets/common/js/jquery-1.12.4.js"></script>
+<script src="../config/appsettings.js"></script>
+<script src="../assets/js/api.js"></script>
+<script src="../assets/js/page.js"></script>
+<script>
+    $(function () {
+        var state = { page: 1, pageSize: 20, total: 0 };
+
+        function nowInput() {
+            var t = new Date();
+            var p = function (n) { return (n < 10 ? '0' : '') + n; };
+            return t.getFullYear() + '-' + p(t.getMonth() + 1) + '-' + p(t.getDate()) + 'T' +
+                p(t.getHours()) + ':' + p(t.getMinutes());
+        }
+
+        function typeText(type) {
+            if (type === 'monthly') { return '<span class="pill brand">月保</span>'; }
+            if (type === 'temp') { return '<span class="pill">临保</span>'; }
+            return '<span class="pill off">未知</span>';
+        }
+
+        function renderPager() {
+            var pages = Math.max(1, Math.ceil(state.total / state.pageSize));
+            $('#pageInfo').text('第 ' + state.page + ' / ' + pages + ' 页，共 ' + state.total + ' 条');
+            $('#btnPrev').prop('disabled', state.page <= 1);
+            $('#btnNext').prop('disabled', state.page >= pages);
+        }
+
+        function load() {
+            var params = [];
+            var plate = $.trim($('#plate').val());
+            var dir = $('#directionSel').val();
+            if (plate) { params.push('plate=' + encodeURIComponent(plate)); }
+            if (dir) { params.push('direction=' + dir); }
+            if ($('#startDate').val()) { params.push('startDate=' + $('#startDate').val()); }
+            if ($('#endDate').val()) { params.push('endDate=' + $('#endDate').val()); }
+            params.push('limit=' + state.pageSize);
+            params.push('offset=' + (state.page - 1) * state.pageSize);
+
+            $('#tbody').html('<tr><td colspan="8" class="empty">加载中…</td></tr>');
+            GB.Api.adminGet('/parking/access?' + params.join('&')).done(function (rep) {
+                var rows = (rep && rep.records) || [];
+                state.total = (rep && rep.total) || 0;
+                $('#listHint').text('共 ' + state.total + ' 条');
+                if (!rows.length) {
+                    $('#tbody').html('<tr><td colspan="8" class="empty">暂无进出记录</td></tr>');
+                    renderPager();
+                    return;
+                }
+                var html = '';
+                rows.forEach(function (r) {
+                    var dir = r.direction === 'out'
+                        ? '<span class="pill on">出场</span>'
+                        : '<span class="pill brand">入场</span>';
+                    var dev = r.deviceName || r.deviceId || '—';
+                    var ch = r.channelName || r.channelId || '';
+                    html += '<tr data-id="' + r.id + '">' +
+                        '<td class="nowrap">' + GB.esc(r.accessTime || '') + '</td>' +
+                        '<td class="nowrap plate-no">' + GB.esc(r.plateNo || '') + '</td>' +
+                        '<td class="nowrap">' + dir + '</td>' +
+                        '<td class="nowrap">' + typeText(r.vehicleType) + '</td>' +
+                        '<td class="nowrap">' + GB.esc(dev) + (ch && ch !== dev ? '<div class="muted">' + GB.esc(ch) + '</div>' : '') + '</td>' +
+                        '<td class="nowrap money">' + (Number(r.fee) || 0).toFixed(2) + '</td>' +
+                        '<td>' + GB.esc(r.remark || '') + '</td>' +
+                        '<td class="actions nowrap">' +
+                        '<button class="btn btn-plain pa-del" data-id="' + r.id + '">删除</button>' +
+                        '</td>' +
+                        '</tr>';
+                });
+                $('#tbody').html(html);
+                renderPager();
+            }).fail(function (xhr) {
+                $('#tbody').html('<tr><td colspan="8" class="empty">' + GB.esc(GB.Api.errText(xhr, '读取进出记录失败')) + '</td></tr>');
+                renderPager();
+            });
+        }
+
+        function openAdd(direction) {
+            $('#fPlate').val('');
+            $('#fDirection').val(direction || 'in');
+            $('#fTime').val(nowInput());
+            $('#fType').val('');
+            $('#fFee').val('0');
+            $('#fRemark').val('');
+            $('#addTitle').text(direction === 'out' ? '登记出场' : '登记入场');
+            $('#addMask').addClass('show');
+            setTimeout(function () { $('#fPlate').focus(); }, 50);
+        }
+
+        function closeAdd() { $('#addMask').removeClass('show'); }
+
+        function save() {
+            var plate = $.trim($('#fPlate').val());
+            if (!plate) { GB.toast('请填写车牌号'); $('#fPlate').focus(); return; }
+            var time = $('#fTime').val();
+            if (time) { time = String(time).replace('T', ' ') + (time.length === 16 ? ':00' : ''); }
+            var body = {
+                plateNo: plate,
+                direction: $('#fDirection').val(),
+                accessTime: time,
+                vehicleType: $('#fType').val(),
+                fee: Number($('#fFee').val()) || 0,
+                deviceId: '',
+                deviceName: '',
+                channelId: '',
+                channelName: '',
+                remark: $.trim($('#fRemark').val())
+            };
+            var $btn = $('#btnSave').prop('disabled', true).text('提交中…');
+            GB.Api.adminPost('/parking/access', body).done(function (rep) {
+                if (rep && rep.success === false) { GB.toast(rep.message || '登记失败'); return; }
+                closeAdd();
+                GB.toast('已登记');
+                if (state.page !== 1) { state.page = 1; }
+                load();
+            }).fail(function (xhr) {
+                GB.fail(xhr, '登记进出');
+            }).always(function () {
+                $btn.prop('disabled', false).text('确认登记');
+            });
+        }
+
+        $('#btnSearch').on('click', function () { state.page = 1; load(); });
+        $('#btnReset').on('click', function () {
+            $('#plate').val('');
+            $('#directionSel').val('');
+            $('#startDate').val('');
+            $('#endDate').val('');
+            state.page = 1;
+            load();
+        });
+        $('#plate').on('keydown', function (e) { if (e.keyCode === 13) { state.page = 1; load(); } });
+        $('#directionSel').on('change', function () { state.page = 1; load(); });
+        $('#pageSize').on('change', function () {
+            state.pageSize = parseInt($(this).val(), 10) || 20;
+            state.page = 1;
+            load();
+        });
+        $('#btnPrev').on('click', function () { if (state.page > 1) { state.page--; load(); } });
+        $('#btnNext').on('click', function () { state.page++; load(); });
+
+        $('#btnIn').on('click', function () { openAdd('in'); });
+        $('#btnOut').on('click', function () { openAdd('out'); });
+        $('#btnCancel').on('click', closeAdd);
+        $('#btnSave').on('click', save);
+        $('#addMask').on('click', function (e) { if (e.target === this) { closeAdd(); } });
+
+        $('#tbody').on('click', '.pa-del', function (e) {
+            e.stopPropagation();
+            var id = $(this).data('id');
+            if (!confirm('确定删除该进出记录？（不会回滚临保停放单）')) { return; }
+            GB.Api.adminDelete('/parking/access/' + id).done(function (rep) {
+                if (rep && rep.success === false) { GB.toast(rep.message || '删除失败'); return; }
+                GB.toast('已删除');
+                load();
+            }).fail(function (xhr) { GB.fail(xhr, '删除进出记录'); });
+        });
+
+        load();
+    });
+</script>
+</body>
+</html>

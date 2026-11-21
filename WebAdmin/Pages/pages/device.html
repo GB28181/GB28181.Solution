@@ -156,6 +156,11 @@
         .kv .v.mono { font-family: Consolas, Monaco, monospace; font-size: 12px; }
         .bar { margin-top: 1px; height: 5px; border-radius: 3px; background: #eef2f7; overflow: hidden; }
         .bar i { display: block; height: 100%; border-radius: 3px; background: linear-gradient(90deg, #60a5fa, #2563eb); }
+        /* 全部通道在线时整条变绿 */
+        .bar i.full { background: linear-gradient(90deg, #34d399, #10b981); }
+        /* 通道状态未同步（目录未拉取）时的占位条 */
+        .bar.unknown i { background: #e2e8f0; }
+        .ch-on { color: #10b981; font-weight: 600; }
         .dev-acts {
             display: flex; justify-content: flex-end; gap: 5px;
             margin-top: 9px; padding-top: 9px;
@@ -250,6 +255,8 @@
         .dialog-tip { color: var(--text-secondary); font-size: 12px; }
         .dialog-foot { padding: 10px 16px; border-top: 1px solid var(--border); display: flex; justify-content: flex-end; gap: 8px; }
         .dialog-foot .btn + .btn { margin-left: 0; }
+        /* 设备信息弹窗要放省市区 / 位置 / 经纬度，放宽一些 */
+        #devMask .dialog { width: 520px; }
     </style>
 </head>
 <body>
@@ -343,7 +350,22 @@
                 <label>标签</label>
                 <input type="text" id="eTags" placeholder="多个标签用逗号分隔，如 虚拟设备,测试" />
             </div>
-            <div class="dialog-tip">标签会显示在设备列表；模拟器生成的设备可标为「虚拟设备」。</div>
+            <div class="row">
+                <label>省市区</label>
+                <input type="text" id="eProvince" placeholder="省" maxlength="30" />
+                <input type="text" id="eCity" placeholder="市" maxlength="30" />
+                <input type="text" id="eDistrict" placeholder="区/县" maxlength="30" />
+            </div>
+            <div class="row">
+                <label>安装位置</label>
+                <input type="text" id="eAddress" placeholder="如 园区北门岗亭" maxlength="120" />
+            </div>
+            <div class="row">
+                <label>经纬度</label>
+                <input type="text" id="eLongitude" placeholder="经度（WGS84）如 120.5924" />
+                <input type="text" id="eLatitude" placeholder="纬度（WGS84）如 31.3036" />
+            </div>
+            <div class="dialog-tip">标签会显示在设备列表；经纬度按 WGS84 填写，设备会以摄像头标识显示在「设备位置」地图上。</div>
         </div>
         <div class="dialog-foot">
             <button class="btn btn-plain" id="eCancel">取消</button>
@@ -370,7 +392,6 @@
             lastFolder: 'all',   // 从通道视图返回时恢复
             expanded: {},        // 展开的目录 key（默认全部收起）
             keyword: '',
-            maxChannels: 1,
             timer: null,
             tick: 0,
             loading: false,
@@ -553,10 +574,13 @@
             var brief = state.chanBrief[id] || {};
             var ver = r.effectiveVersion ? ('GB/T 28181-' + r.effectiveVersion) : '—';
             var addr = r.remoteEp ? ('sip://' + r.remoteEp) : '—';
-            var ch = r.channelCount || 0;
-            var pct = Math.max(6, Math.round(ch / state.maxChannels * 100));
+            var st = channelStats(id);
+            var ch = st.total || r.channelCount || 0;     // 通道总数：优先通道目录，未加载时退回注册上报值
+            // 在线通道数：设备离线时整机记为 0；通道目录未加载时为未知
+            var on = st.total ? (r.online ? st.online : 0) : null;
+            var pct = (ch && on !== null) ? Math.round(on / ch * 100) : 0;
             var beat = r.lastKeepalive || '—';
-            var reg = r.lastRegister || r.firstRegister || '—';
+            var reg = r.onlineSince || '—';
 
             return '<div class="dev-card ' + (r.online ? 'online' : 'offline') + '" data-id="' + GB.esc(id) + '">' +
                 '<div class="dev-head">' +
@@ -574,10 +598,15 @@
                     '<div class="kv"><span class="k">型号</span><span class="v">' + GB.esc(brief.model || '未上报') + '</span></div>' +
                     '<div class="kv"><span class="k">国标版本</span><span class="v">' + GB.esc(ver) + '</span></div>' +
                     '<div class="kv"><span class="k">地址</span><span class="v mono">' + GB.esc(addr) + '</span></div>' +
-                    '<div class="kv"><span class="k">通道数量</span><span class="v">' + ch + '</span></div>' +
-                    '<div class="bar"><i style="width:' + pct + '%"></i></div>' +
+                    '<div class="kv"><span class="k">通道数量</span><span class="v">' + ch +
+                        (on === null ? '' : ' <span class="ch-on">在线 ' + on + '</span>') + '</span></div>' +
+                    '<div class="bar' + (on === null ? ' unknown' : '') + '" title="' + (on === null
+                        ? '通道状态未同步，先在通道列表刷新目录后显示在线比例'
+                        : '在线通道 ' + on + '/' + ch + '（' + pct + '%）') + '"><i class="' +
+                        (pct >= 100 && on !== null ? 'full' : '') + '" style="width:' +
+                        (on === null ? 100 : pct) + '%"></i></div>' +
                     '<div class="kv"><span class="k">最近心跳</span><span class="v" title="' + GB.esc(beat) + '">' + GB.esc(beat) + '</span></div>' +
-                    '<div class="kv"><span class="k">注册时间</span><span class="v" title="' + GB.esc(reg) + '">' + GB.esc(reg) + '</span></div>' +
+                    '<div class="kv"><span class="k">上线时间</span><span class="v" title="' + GB.esc(reg) + '">' + GB.esc(reg) + '</span></div>' +
                 '</div>' +
                 '<div class="dev-acts">' +
                     '<button type="button" class="icon-btn g" data-act="channels" title="查看通道">▶</button>' +
@@ -615,6 +644,17 @@
         function channelOnline(status) {
             var s = String(status == null ? '' : status).trim().toLowerCase();
             return s === 'on' || s === 'online' || s === '0' || s === 'true';
+        }
+
+        /** 某设备的通道总数与在线数（用于卡片上的在线比例条） */
+        function channelStats(deviceId) {
+            var total = 0, online = 0;
+            state.channels.forEach(function (c) {
+                if (c.deviceId !== deviceId) { return; }
+                total++;
+                if (channelOnline(c.status)) { online++; }
+            });
+            return { total: total, online: online };
         }
 
         /** 通道卡片快照区：有封面图就显示封面，否则保留占位 */
@@ -685,9 +725,6 @@
             state.loading = true;
             $.getJSON('/admin/api/devices').done(function (rep) {
                 state.rows = (rep && rep.devices) || [];
-                var max = 1;
-                state.rows.forEach(function (r) { if ((r.channelCount || 0) > max) { max = r.channelCount; } });
-                state.maxChannels = max;
                 render();
             }).fail(function (xhr) {
                 if (!silent) { GB.toast(GB.Api.errText(xhr, '读取设备列表失败')); }
@@ -915,6 +952,12 @@
             fillLocationSelect(row.locationId);
             $('#eTags').val(row.tags || '');
             $('#eForm').val(row.deviceForm === 'virtual' ? 'virtual' : 'normal');
+            $('#eProvince').val(row.province || '');
+            $('#eCity').val(row.city || '');
+            $('#eDistrict').val(row.district || '');
+            $('#eAddress').val(row.address || '');
+            $('#eLongitude').val(row.longitude == null ? '' : row.longitude);
+            $('#eLatitude').val(row.latitude == null ? '' : row.latitude);
             $('#devMask').addClass('show');
             setTimeout(function () { $('#eAlias').focus(); }, 50);
         }
@@ -922,14 +965,32 @@
         function closeEdit() { $('#devMask').removeClass('show'); }
 
         $('#eCancel').on('click', closeEdit);
+        /* 坐标留空表示不下发到地图；非法或只填一个时提示 */
+        function parseCoord(v, min, max) {
+            v = $.trim(v || '');
+            if (!v) { return null; }
+            var n = Number(v);
+            if (!isFinite(n) || n < min || n > max) { return NaN; }
+            return n;
+        }
         $('#eSave').on('click', function () {
             var id = $('#eDeviceId').val();
             var locVal = $('#eLocation').val();
+            var lon = parseCoord($('#eLongitude').val(), -180, 180);
+            var lat = parseCoord($('#eLatitude').val(), -90, 90);
+            if (isNaN(lon) || isNaN(lat)) { GB.toast('经纬度格式不正确'); return; }
+            if ((lon === null) !== (lat === null)) { GB.toast('经度和纬度需要同时填写'); return; }
             var body = {
                 alias: $.trim($('#eAlias').val()),
                 locationId: locVal ? parseInt(locVal, 10) : null,
                 tags: $.trim($('#eTags').val()),
-                deviceForm: $('#eForm').val()
+                deviceForm: $('#eForm').val(),
+                province: $.trim($('#eProvince').val()),
+                city: $.trim($('#eCity').val()),
+                district: $.trim($('#eDistrict').val()),
+                address: $.trim($('#eAddress').val()),
+                longitude: lon,
+                latitude: lat
             };
             var $btn = $(this).prop('disabled', true).text('保存中…');
             GB.Api.adminPost('/devices/' + encodeURIComponent(id) + '/profile', body)

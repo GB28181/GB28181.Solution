@@ -100,8 +100,8 @@ VALUES ($device, $time, $priority, $method, $type, $desc, $lng, $lat, $created);
         {
             string id = (deviceId ?? "").Trim();
             string filter = @"WHERE ($device = '' OR device_id = $device
-      OR device_id IN (SELECT channel_id FROM gb_channel WHERE device_id = $device)
-      OR device_id = (SELECT device_id FROM gb_channel WHERE channel_id = $device))
+      OR device_id IN (SELECT channel_id FROM gb_channel WHERE device_id = $device AND deleted = 0)
+      OR device_id = (SELECT device_id FROM gb_channel WHERE channel_id = $device AND deleted = 0))
   AND ($type = '' OR alarm_type = $type OR method = $type)
   AND ($kw = '' OR description LIKE $kw OR device_id LIKE $kw OR alarm_type LIKE $kw OR method LIKE $kw)";
             string kw = string.IsNullOrWhiteSpace(keyword) ? "" : "%" + keyword.Trim() + "%";

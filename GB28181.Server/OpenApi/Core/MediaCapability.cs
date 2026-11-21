@@ -50,10 +50,10 @@ namespace GB28181.Server.OpenApi.Core
     {
         private static readonly ILog logger = LogManager.GetLogger("RpcServer");
 
-        /// <summary>能力调用用的 HttpClient（截图允许稍长的等待，8 秒）</summary>
+        /// <summary>能力调用用的 HttpClient（截图要等关键帧，H.265 通道转码首帧可达 10s 级，留 20 秒余量）</summary>
         private static readonly HttpClient _http = new HttpClient
         {
-            Timeout = TimeSpan.FromSeconds(8)
+            Timeout = TimeSpan.FromSeconds(20)
         };
 
         /// <summary>统一截图返回：成功时 Image 为图片字节（builtin 为 JPEG / zlm 为 PNG 或 JPEG），ImageUrl 可能同时给出。</summary>
@@ -148,7 +148,7 @@ namespace GB28181.Server.OpenApi.Core
         /// 截图能力（统一入口）。
         /// </summary>
         /// <param name="streamName">流名（内置流媒体 / ZLM 均为 SSRC 的十六进制大写）。</param>
-        /// <param name="timeoutMs">超时毫秒（默认 4000，上限 10000）。</param>
+        /// <param name="timeoutMs">超时毫秒（默认 4000，上限 15000；内置流媒体用它等待首个关键帧）。</param>
         /// <returns>统一返回：Success=false 时 Message 说明原因（未配置服务器 / 类型不支持 / 流不存在 / 超时等）。</returns>
         public static async Task<SnapResult> CaptureSnapshotAsync(string streamName, int timeoutMs = 4000)
         {
@@ -338,7 +338,7 @@ namespace GB28181.Server.OpenApi.Core
 
         private static int NormalizeTimeout(int timeoutMs)
         {
-            return Math.Max(1000, Math.Min(timeoutMs, 10000));
+            return Math.Max(1000, Math.Min(timeoutMs, 15000));
         }
 
         /// <summary>解析内置流媒体的 JSON 错误体（{code,msg}），取 msg。</summary>

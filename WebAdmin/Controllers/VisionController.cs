@@ -22,6 +22,15 @@ public sealed class VisionController : ControllerBase
     [HttpGet("/pages/vision-people.html")]
     public IActionResult People() => _pages.Get("pages/vision-people.html");
 
+    [HttpGet("/pages/vision-intrusion.html")]
+    public IActionResult Intrusion() => _pages.Get("pages/vision-intrusion.html");
+
+    [HttpGet("/pages/face-library.html")]
+    public IActionResult FaceLibrary() => _pages.Get("pages/face-library.html");
+
+    [HttpGet("/pages/face-record.html")]
+    public IActionResult FaceRecord() => _pages.Get("pages/face-record.html");
+
     [HttpGet("/pages/vision-face.html")]
     public IActionResult Face() => _pages.Get("pages/vision-face.html");
 

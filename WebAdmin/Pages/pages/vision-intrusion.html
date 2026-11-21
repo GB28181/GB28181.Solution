@@ -1,0 +1,515 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8" />
+    <title>区域入侵识别</title>
+    <link rel="stylesheet" href="../assets/css/admin.css" />
+    <link rel="stylesheet" href="../assets/css/vision.css" />
+    <style>
+        .canvas-wrap { max-width: min(100%, calc(58vh * 16 / 9)); margin: 0 auto; }
+        .alert-bar {
+            display: none; align-items: center; gap: 8px;
+            margin: 10px 0 0; padding: 9px 12px; border-radius: 8px;
+            background: #fef2f2; border: 1px solid #fecaca; color: #b91c1c;
+            font-size: 13px; font-weight: 600;
+        }
+        .alert-bar.show { display: flex; }
+        .alert-bar .time { margin-left: auto; font-weight: 400; color: #ef4444; }
+        .draw-tip { font-size: 12px; color: var(--text-secondary); margin-left: 6px; }
+    </style>
+</head>
+<body>
+
+<div class="toolbar" style="margin-bottom:12px;">
+    <button class="btn btn-plain" id="btnBack">← 返回识别入口</button>
+    <div class="form-item">
+        <label>设备编码</label>
+        <input type="text" id="deviceId" class="w-220" readonly />
+    </div>
+    <div class="form-item">
+        <label>通道</label>
+        <input type="text" id="channelId" class="w-220" readonly />
+    </div>
+    <div class="grow"></div>
+    <span class="pill" id="taskPill">未运行</span>
+</div>
+
+<div class="vision-split">
+    <div class="card">
+        <div class="card-head">
+            <div class="card-title">实时画面 <span class="sub" id="liveSub">先在画面上划定区域，再开始识别</span></div>
+            <span class="pill" id="livePill">未开始</span>
+        </div>
+        <div class="card-body">
+            <div class="controls">
+                <button class="btn btn-plain" id="btnRegion">划定区域</button>
+                <button class="btn btn-plain" id="btnClearZone">清除区域</button>
+                <span class="draw-tip" id="drawTip">区域内有人或物体进入时触发提醒</span>
+                <div class="grow"></div>
+                <button class="btn btn-primary" id="btnStart">开始识别</button>
+                <button class="btn btn-danger" id="btnStop" disabled>停止</button>
+            </div>
+            <div class="canvas-wrap" id="canvasWrap">
+                <canvas id="cv" width="640" height="360"></canvas>
+                <div class="placeholder" id="cvPlaceholder">尚未开始识别<br/>点「划定区域」后在画面上依次点击围出检测范围</div>
+            </div>
+            <div class="alert-bar" id="alertBar">
+                <span id="alertText">检测到区域入侵</span>
+                <span class="time" id="alertTime"></span>
+            </div>
+        </div>
+    </div>
+    <div class="vision-right">
+    <div class="card">
+        <div class="card-head"><div class="card-title">实时指标</div></div>
+        <div class="card-body">
+            <div class="metrics">
+                <div class="metric"><b id="mRegion">0</b><span>区域内目标</span></div>
+                <div class="metric"><b id="mAlerts">0</b><span>累计告警</span></div>
+                <div class="metric"><b id="mFps">0</b><span>FPS</span></div>
+            </div>
+            <div class="form-item">
+                <label>检测目标</label>
+                <select id="selTarget" class="w-120">
+                    <option value="person" selected>仅人</option>
+                    <option value="person+vehicle">人 + 车辆</option>
+                    <option value="all">全部物体</option>
+                </select>
+            </div>
+            <div class="form-item" style="margin-top:10px;">
+                <label>置信度</label>
+                <input type="number" id="inpConf" min="0.1" max="0.95" step="0.05" value="0.5" class="w-120" />
+                <label style="margin-left:14px;">检测间隔</label>
+                <select id="selSample" class="w-120">
+                    <option value="1">每帧</option>
+                    <option value="2" selected>每2帧</option>
+                    <option value="3">每3帧</option>
+                    <option value="5">每5帧</option>
+                </select>
+            </div>
+            <p class="text-secondary" style="font-size:12px;margin-top:8px;">
+                只有中心点进入划定区域并且稳定停留（约 0.5 秒）才判定为进入，避免误报；
+                目标离开区域、页面刷新或重新开始识别后再次进入会重新触发提醒。
+            </p>
+        </div>
+    </div>
+    <div class="card">
+        <div class="card-head">
+            <div class="card-title">检测目标</div>
+            <span class="pill" id="targetPill">0 个</span>
+        </div>
+        <div class="card-body" style="max-height:36vh; overflow:auto;">
+            <table class="table">
+                <thead>
+                    <tr><th>#</th><th>类别</th><th>置信度</th><th>X</th><th>Y</th><th>宽</th><th>高</th></tr>
+                </thead>
+                <tbody id="targetBody"><tr><td colspan="7" class="empty">尚未开始识别</td></tr></tbody>
+            </table>
+        </div>
+    </div>
+    <div class="card">
+        <div class="card-head">
+            <div class="card-title">入侵告警</div>
+            <span class="pill" id="alertPill">0 条</span>
+        </div>
+        <div class="card-body" style="max-height:32vh; overflow:auto;">
+            <table class="table">
+                <thead>
+                    <tr><th>时间</th><th>目标</th><th>跟踪</th><th>规则</th><th>画面</th></tr>
+                </thead>
+                <tbody id="alertBody"><tr><td colspan="5" class="empty">尚无入侵告警</td></tr></tbody>
+            </table>
+        </div>
+    </div>
+    </div>
+</div>
+
+<script src="../assets/common/js/jquery-1.12.4.js"></script>
+<script src="../config/appsettings.js"></script>
+<script src="../assets/js/api.js"></script>
+<script src="../assets/js/page.js"></script>
+<script>
+$(function () {
+    var deviceId = GB.qs('deviceid') || '';
+    var channelId = GB.qs('channel') || deviceId;   // 识别按通道进行
+    var running = false;
+    var snapTimer = null;
+    var statusTimer = null;
+    var eventsTimer = null;
+    var zone = null;              // { enableRegion, region: [{x,y}...] }
+    var drawMode = false;
+    var regionPts = [];
+
+    $('#deviceId').val(deviceId || '—');
+    $('#channelId').val(channelId || '—');
+    $('#btnBack').on('click', function () {
+        var arr = ['deviceid=' + encodeURIComponent(deviceId)];
+        if (channelId && channelId !== deviceId) { arr.push('channel=' + encodeURIComponent(channelId)); }
+        GB.nav('/pages/videovision.html?' + arr.join('&'));
+    });
+
+    function data(rep) { return rep && rep.respCode === '200' ? rep.data : null; }
+    function fail(rep, tag) {
+        var msg = (rep && rep.respMsg) || '请求失败';
+        GB.toast(tag ? tag + '：' + msg : msg);
+    }
+
+    /* ---------------- Canvas 区域绘制 ---------------- */
+    var cv = document.getElementById('cv');
+    var ctx = cv.getContext('2d');
+    var snapBuf = document.createElement('canvas');
+    snapBuf.width = cv.width;
+    snapBuf.height = cv.height;
+    var snapBufCtx = snapBuf.getContext('2d');
+    var hasSnap = false;
+
+    function drawCanvas(baseImg) {
+        ctx.clearRect(0, 0, cv.width, cv.height);
+        if (baseImg) { ctx.drawImage(baseImg, 0, 0, cv.width, cv.height); }
+        else { ctx.fillStyle = '#111'; ctx.fillRect(0, 0, cv.width, cv.height); }
+
+        if (zone && zone.enableRegion && zone.region && zone.region.length >= 3) {
+            drawRegion(zone.region, 'rgba(220,38,38,0.18)', '#ef4444');
+        }
+        if (drawMode && regionPts.length) {
+            drawRegion(regionPts, 'rgba(220,38,38,0.18)', '#ef4444');
+            var last = regionPts[regionPts.length - 1];
+            ctx.fillStyle = '#f0f0f0';
+            ctx.beginPath();
+            ctx.arc(last.x * cv.width, last.y * cv.height, 5, 0, Math.PI * 2);
+            ctx.fill();
+        }
+    }
+
+    function drawRegion(pts, fill, stroke) {
+        ctx.beginPath();
+        ctx.moveTo(pts[0].x * cv.width, pts[0].y * cv.height);
+        for (var i = 1; i < pts.length; i++) {
+            ctx.lineTo(pts[i].x * cv.width, pts[i].y * cv.height);
+        }
+        ctx.closePath();
+        ctx.fillStyle = fill;
+        ctx.fill();
+        ctx.strokeStyle = stroke;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+    }
+
+    $('#cv').on('click', function (e) {
+        if (!drawMode) { return; }
+        var rect = cv.getBoundingClientRect();
+        var nx = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+        var ny = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+        regionPts.push({ x: nx, y: ny });
+        if (regionPts.length >= 3) {
+            var first = regionPts[0];
+            if (Math.abs(nx - first.x) < 0.05 && Math.abs(ny - first.y) < 0.05) {
+                regionPts.pop();
+            }
+            if (regionPts.length >= 3) {
+                zone = { enableRegion: true, region: regionPts.slice() };
+                regionPts = [];
+                drawMode = false;
+                $('#btnRegion').removeClass('btn-primary').addClass('btn-plain').text('重划区域');
+                GB.toast('区域已设置，区域内有人或物体进入会提醒');
+            }
+        }
+        redrawCanvas();
+    });
+
+    $('#btnRegion').on('click', function () {
+        if (running) { GB.toast('请先「停止」识别，再重新划定区域'); return; }
+        drawMode = true;
+        regionPts = [];
+        GB.toast('在画面上依次点击围成区域，最后点击起点附近闭合');
+        redrawCanvas();
+    });
+
+    $('#btnClearZone').on('click', function () {
+        if (running) { GB.toast('请先「停止」识别，再清除区域'); return; }
+        zone = null; regionPts = []; drawMode = false;
+        $('#btnRegion').removeClass('btn-primary').addClass('btn-plain').text('划定区域');
+        redrawCanvas();
+        GB.toast('已清除区域');
+    });
+
+    /* ---------------- 快照刷新 ---------------- */
+    var snapImg = new Image();
+    snapImg.decoding = 'async';
+    var snapLoading = false;
+
+    function loadSnapshotForCanvas() {
+        if (!running) { drawCanvas(null); return; }
+        if (snapLoading) { return; }
+        if (drawMode) { scheduleSnapshot(600); return; }
+        snapLoading = true;
+        snapImg.onload = function () {
+            snapLoading = false;
+            snapBufCtx.drawImage(snapImg, 0, 0, snapBuf.width, snapBuf.height);
+            hasSnap = true;
+            redrawCanvas();
+            scheduleSnapshot(400);
+        };
+        snapImg.onerror = function () {
+            snapLoading = false;
+            scheduleSnapshot(1500);
+        };
+        snapImg.src = GB.Api.visionSnapshotUrl(channelId) + '&t=' + Date.now();
+    }
+
+    function scheduleSnapshot(delay) {
+        if (!running) { return; }
+        if (snapTimer) { clearTimeout(snapTimer); }
+        snapTimer = setTimeout(function () { snapTimer = null; loadSnapshotForCanvas(); }, delay);
+    }
+
+    function redrawCanvas() { drawCanvas(hasSnap ? snapBuf : null); }
+
+    /* ---------------- 检测目标类型 → COCO 类别 ---------------- */
+    var CLASS_GROUPS = {
+        'person': [0],
+        'person+vehicle': [0, 1, 2, 3, 5, 7],
+        'all': (function () { var a = []; for (var i = 0; i < 80; i++) { a.push(i); } return a; })()
+    };
+
+    function buildZone() {
+        if (!zone || !zone.enableRegion || !zone.region || zone.region.length < 3) { return null; }
+        return { enableLine: false, enableRegion: true, region: zone.region };
+    }
+
+    /* ---------------- 开始 / 停止 ---------------- */
+    var audioCtx = null;
+
+    $('#btnStart').on('click', function () {
+        if (running) { return; }
+        if (!channelId) { GB.toast('缺少通道编码，请从通道详情页进入'); return; }
+        if (!buildZone()) { GB.toast('请先在画面上划定检测区域'); return; }
+
+        // 用户点击后创建音频上下文，后续告警提示音才允许播放
+        try {
+            if (!audioCtx && window.AudioContext) { audioCtx = new AudioContext(); }
+            if (audioCtx && audioCtx.state === 'suspended') { audioCtx.resume(); }
+        } catch (e) { }
+
+        var $btn = $(this).prop('disabled', true).text('启动中…');
+        var group = $('#selTarget').val() || 'person';
+        GB.Api.visionStart({
+            deviceId: channelId,
+            confidence: parseFloat($('#inpConf').val()) || 0.5,
+            sampleEvery: parseInt($('#selSample').val(), 10) || 2,
+            zone: buildZone(),
+            classFilter: CLASS_GROUPS[group] || CLASS_GROUPS['person']
+        }).done(function (rep) {
+            var d = data(rep);
+            if (!d) { fail(rep, '启动识别失败'); $btn.prop('disabled', false).text('开始识别'); return; }
+            running = true;
+            setTaskState('running', '运行中');
+            $('#btnStart').prop('disabled', true).text('开始识别');
+            $('#btnStop').prop('disabled', false);
+            $('#btnRegion').prop('disabled', true);
+            $('#btnClearZone').prop('disabled', true);
+            $('#cvPlaceholder').hide();
+            $('#livePill').text('运行中').removeClass('on off').addClass('on');
+            eventsInited = false;   // 重新开始后不复报历史事件
+            startPolling();
+            GB.toast('区域入侵识别已启动');
+        }).fail(function (xhr) {
+            GB.fail(xhr, '启动识别失败');
+            $btn.prop('disabled', false).text('开始识别');
+        });
+    });
+
+    $('#btnStop').on('click', function () {
+        GB.Api.visionStop(channelId).done(function (rep) {
+            if (!data(rep)) { fail(rep, '停止失败'); return; }
+            running = false;
+            stopPolling();
+            setTaskState('stopped', '已停止');
+            $('#btnStart').prop('disabled', false);
+            $('#btnStop').prop('disabled', true);
+            $('#btnRegion').prop('disabled', false);
+            $('#btnClearZone').prop('disabled', false);
+            $('#cvPlaceholder').show();
+            $('#livePill').text('已停止').removeClass('on off').addClass('off');
+            GB.toast('识别已停止');
+        }).fail(function (xhr) { GB.fail(xhr, '停止失败'); });
+    });
+
+    function setTaskState(cls, text) {
+        var $p = $('#taskPill').removeClass('on off brand').text(text);
+        if (cls === 'running') { $p.addClass('on'); }
+        if (cls === 'stopped') { $p.addClass('off'); }
+    }
+
+    /* ---------------- 轮询 ---------------- */
+    function startPolling() {
+        stopPolling();
+        statusTimer = setInterval(pollStatus, 2000);
+        eventsTimer = setInterval(loadEvents, 3000);
+        pollStatus();
+        loadEvents();
+        loadSnapshotForCanvas();
+    }
+    function stopPolling() {
+        if (statusTimer) { clearInterval(statusTimer); statusTimer = null; }
+        if (eventsTimer) { clearInterval(eventsTimer); eventsTimer = null; }
+        if (snapTimer) { clearTimeout(snapTimer); snapTimer = null; }
+        snapLoading = false;
+    }
+
+    var targetsSig = '';
+    function pollStatus() {
+        GB.Api.visionStatus(channelId).done(function (rep) {
+            var d = data(rep);
+            if (!d) {
+                if (running) { onTaskGone('已停止', ''); }
+                return;
+            }
+            if (d.status === 'error') {
+                onTaskGone('已结束', d.error || '识别任务异常结束');
+                return;
+            }
+            var m = d.metrics || {};
+            $('#mRegion').text(m.regionCount || 0);
+            $('#mFps').text(Math.round(m.fps || 0));
+            renderTargets(d.targets || []);
+        }).fail(function () { /* 轮询失败忽略 */ });
+    }
+
+    function onTaskGone(text, reason) {
+        running = false;
+        stopPolling();
+        setTaskState('stopped', text);
+        $('#btnStart').prop('disabled', false);
+        $('#btnStop').prop('disabled', true);
+        $('#btnRegion').prop('disabled', false);
+        $('#btnClearZone').prop('disabled', false);
+        $('#cvPlaceholder').show();
+        $('#livePill').text(text).removeClass('on off').addClass('off');
+        if (reason) { GB.toast('识别任务已结束：' + reason); }
+    }
+
+    function renderTargets(targets) {
+        var sig = targets.length + '|' + JSON.stringify(targets);
+        if (sig === targetsSig) { return; }
+        targetsSig = sig;
+        $('#targetPill').text(targets.length + ' 个');
+        if (!targets.length) {
+            $('#targetBody').html('<tr><td colspan="7" class="empty">当前画面未检测到目标</td></tr>');
+            return;
+        }
+        var html = '';
+        targets.forEach(function (b, i) {
+            html += '<tr><td>' + (i + 1) + '</td><td>' + GB.esc(b.className || '') +
+                '</td><td>' + (b.confidence || 0).toFixed(2) +
+                '</td><td>' + Math.round(b.x) + '</td><td>' + Math.round(b.y) +
+                '</td><td>' + Math.round(b.width) + '</td><td>' + Math.round(b.height) + '</td></tr>';
+        });
+        $('#targetBody').html(html);
+    }
+
+    /* ---------------- 入侵告警 ---------------- */
+    var eventsInited = false;
+    var lastEventId = 0;
+    var alertCount = 0;
+    var alertTimer = null;
+
+    function loadEvents() {
+        GB.Api.visionEvents(channelId, '', 50).done(function (rep) {
+            var d = rep && rep.respCode === '200' ? rep.data : null;
+            var list = (d && d.events) ? d.events : [];
+            list = list.slice().sort(function (a, b) { return (a.id || 0) - (b.id || 0); });
+
+            if (!eventsInited) {
+                eventsInited = true;
+                lastEventId = list.length ? (list[list.length - 1].id || 0) : 0;
+                renderAlerts(list.filter(isEntered));
+                return;
+            }
+
+            var fresh = list.filter(function (e) { return (e.id || 0) > lastEventId; });
+            if (!fresh.length) { return; }
+            lastEventId = fresh[fresh.length - 1].id || lastEventId;
+
+            var entered = fresh.filter(isEntered);
+            if (entered.length) {
+                entered.forEach(raiseAlert);
+                renderAlerts(list.filter(isEntered));
+            }
+        }).fail(function () { /* 轮询失败忽略 */ });
+    }
+
+    function isEntered(e) { return e && (e.kind === 'Entered' || e.kind === 0); }
+
+    function raiseAlert(e) {
+        alertCount++;
+        $('#mAlerts').text(alertCount);
+        var name = e.className || '目标';
+        var tip = '检测到区域入侵：' + name + (e.trackId != null ? ' #' + e.trackId : '');
+        $('#alertText').text('⚠ ' + tip);
+        $('#alertTime').text(e.timestampMs ? new Date(e.timestampMs).toLocaleTimeString('zh-CN', { hour12: false }) : '');
+        $('#alertBar').addClass('show');
+        if (alertTimer) { clearTimeout(alertTimer); }
+        alertTimer = setTimeout(function () { $('#alertBar').removeClass('show'); }, 6000);
+        GB.toast('⚠ ' + tip);
+        beep();
+    }
+
+    function beep() {
+        try {
+            if (!audioCtx) { return; }
+            var o = audioCtx.createOscillator();
+            var g = audioCtx.createGain();
+            o.type = 'sine';
+            o.frequency.value = 880;
+            g.gain.setValueAtTime(0.0001, audioCtx.currentTime);
+            g.gain.exponentialRampToValueAtTime(0.25, audioCtx.currentTime + 0.02);
+            g.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + 0.45);
+            o.connect(g);
+            g.connect(audioCtx.destination);
+            o.start();
+            o.stop(audioCtx.currentTime + 0.5);
+        } catch (e) { }
+    }
+
+    function renderAlerts(entered) {
+        entered = (entered || []).slice().sort(function (a, b) { return (b.id || 0) - (a.id || 0); });
+        $('#alertPill').text(entered.length + ' 条');
+        if (!entered.length) {
+            $('#alertBody').html('<tr><td colspan="5" class="empty">尚无入侵告警</td></tr>');
+            return;
+        }
+        var html = '';
+        entered.slice(0, 50).forEach(function (e) {
+            var t = e.timestampMs ? new Date(e.timestampMs).toLocaleTimeString('zh-CN', { hour12: false }) : '';
+            var shot = (e.hasSnapshot && e.id)
+                ? '<a href="' + GB.Api.visionEventSnapshotUrl(e.id) + '" target="_blank" class="btn btn-plain" style="padding:0 6px;line-height:20px;">图</a>'
+                : '';
+            html += '<tr><td>' + GB.esc(t) + '</td><td>' + GB.esc(e.className || '') +
+                '</td><td>' + (e.trackId != null ? '#' + e.trackId : '') +
+                '</td><td>' + GB.esc(e.ruleType === 'line' ? (e.ruleId || '警戒线') : (e.ruleId || '检测区域')) +
+                '</td><td>' + shot + '</td></tr>';
+        });
+        $('#alertBody').html(html);
+    }
+
+    /* ---------------- 打开页面时同步已有任务 ---------------- */
+    if (channelId) {
+        GB.Api.visionStatus(channelId).done(function (rep) {
+            var d = data(rep);
+            if (!d || d.status !== 'running') { return; }
+            running = true;
+            setTaskState('running', '运行中');
+            $('#btnStart').prop('disabled', true);
+            $('#btnStop').prop('disabled', false);
+            $('#btnRegion').prop('disabled', true);
+            $('#btnClearZone').prop('disabled', true);
+            $('#cvPlaceholder').hide();
+            $('#livePill').text('运行中').removeClass('on off').addClass('on');
+            startPolling();
+        });
+    }
+});
+</script>
+</body>
+</html>

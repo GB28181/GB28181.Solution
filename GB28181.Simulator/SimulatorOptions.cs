@@ -64,6 +64,9 @@ namespace GB28181.Simulator
         /// <summary>SSRC（十进制字符串）。流媒体服务器用它的十六进制当流名，固定后播放地址才稳定</summary>
         public string Ssrc { get; set; } = "0100000001";
         public string Address { get; set; } = "测试安装地址";
+        /// <summary>安装坐标（WGS84）。留空表示目录里不报经纬度，平台地图不显示该设备</summary>
+        public double? Longitude { get; set; }
+        public double? Latitude { get; set; }
         public string Manufacturer { get; set; } = "SwallowSim";
         public string Model { get; set; } = "SW-SIM-IPC";
         public string Firmware { get; set; } = "2.0.0";

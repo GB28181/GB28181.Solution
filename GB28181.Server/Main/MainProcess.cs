@@ -98,6 +98,8 @@ namespace GB28181.Server.Main
                     _mainSipService.OnAlarmReceived += messageCenter.OnAlarmReceived;
                     // 报警逐条入库，供设备详情「预警信息」页面按设备/通道查询
                     _mainSipService.OnAlarmReceived += AlarmRecordRepository.Save;
+                    // 报警自动建客服工单（同设备同类型 10 分钟内不重复）
+                    _mainSipService.OnAlarmReceived += WorkOrderRepository.CreateFromAlarm;
                     //_mainSipService.OnRecordInfoReceived += messageHandler.OnRecordInfoReceived;
                     _mainSipService.OnDeviceStatusReceived += messageCenter.OnDeviceStatusReceived;
                     _mainSipService.OnDeviceInfoReceived += messageCenter.OnDeviceInfoReceived;

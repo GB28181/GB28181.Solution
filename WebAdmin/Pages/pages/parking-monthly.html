@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8" />
+    <title>月保车辆</title>
+    <link rel="stylesheet" href="../assets/css/admin.css" />
+    <style>
+        .plate-no { font-weight: 600; letter-spacing: .5px; }
+        .muted { color: var(--text-secondary); font-size: 12px; }
+    </style>
+</head>
+<body>
+
+<div class="toolbar">
+    <div class="form-item">
+        <label>关键字</label>
+        <input type="text" id="keyword" class="w-220" placeholder="车牌 / 车主 / 电话 / 车位" />
+    </div>
+    <button class="btn btn-primary" id="btnSearch">查询</button>
+    <button class="btn btn-plain" id="btnReset">重置</button>
+    <button class="btn btn-primary" id="btnAdd">新增月保</button>
+</div>
+
+<div class="alert info">
+    <div>月保车辆在有效期内进出停车场自动按「月保」处理，不生成临保停放单。有效期留空表示长期有效。</div>
+</div>
+
+<div class="card">
+    <div class="card-head">
+        <div class="card-title">月保车辆 <span class="sub">车牌唯一</span></div>
+        <span class="pill" id="listHint">加载中…</span>
+    </div>
+    <div class="table-wrap">
+        <table class="data">
+            <thead>
+            <tr>
+                <th class="nowrap">车牌号</th>
+                <th class="nowrap">车主</th>
+                <th class="nowrap">电话</th>
+                <th class="nowrap">车位号</th>
+                <th class="nowrap">有效期</th>
+                <th class="nowrap">状态</th>
+                <th>备注</th>
+                <th class="nowrap">操作</th>
+            </tr>
+            </thead>
+            <tbody id="tbody">
+            <tr><td colspan="8" class="empty">加载中…</td></tr>
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<div class="modal-mask" id="editMask">
+    <div class="modal-card">
+        <div class="modal-head" id="editTitle">新增月保</div>
+        <div class="modal-body">
+            <div class="field">
+                <label>车牌号 *</label>
+                <input type="text" id="fPlate" maxlength="20" placeholder="如 粤B12345" />
+            </div>
+            <div class="field">
+                <label>车主</label>
+                <input type="text" id="fOwner" maxlength="60" />
+            </div>
+            <div class="field">
+                <label>联系电话</label>
+                <input type="text" id="fPhone" maxlength="30" />
+            </div>
+            <div class="field">
+                <label>车位号</label>
+                <input type="text" id="fSpace" maxlength="30" />
+            </div>
+            <div class="field">
+                <label>有效期（留空表示长期有效）</label>
+                <div style="display:flex;gap:8px;align-items:center;">
+                    <input type="date" id="fFrom" />
+                    <span class="muted">至</span>
+                    <input type="date" id="fTo" />
+                </div>
+            </div>
+            <div class="field">
+                <label>状态</label>
+                <select id="fEnabled">
+                    <option value="1">启用</option>
+                    <option value="0">停用</option>
+                </select>
+            </div>
+            <div class="field">
+                <label>备注</label>
+                <textarea id="fRemark" rows="2"></textarea>
+            </div>
+        </div>
+        <div class="modal-foot">
+            <button class="btn btn-plain" id="btnCancel">取消</button>
+            <button class="btn btn-primary" id="btnSave">保存</button>
+        </div>
+    </div>
+</div>
+
+<script src="../assets/common/js/jquery-1.12.4.js"></script>
+<script src="../config/appsettings.js"></script>
+<script src="../assets/js/api.js"></script>
+<script src="../assets/js/page.js"></script>
+<script>
+    $(function () {
+        var state = { id: 0 };
+
+        function load() {
+            var kw = $.trim($('#keyword').val());
+            var url = '/parking/monthly' + (kw ? '?keyword=' + encodeURIComponent(kw) : '');
+            $('#tbody').html('<tr><td colspan="8" class="empty">加载中…</td></tr>');
+            GB.Api.adminGet(url).done(function (rep) {
+                var rows = (rep && rep.records) || [];
+                $('#listHint').text('共 ' + rows.length + ' 条');
+                if (!rows.length) {
+                    $('#tbody').html('<tr><td colspan="8" class="empty">暂无月保车辆</td></tr>');
+                    return;
+                }
+                var html = '';
+                rows.forEach(function (v) {
+                    var range = (v.validFrom || '长期') + ' ~ ' + (v.validTo || '长期');
+                    var status = v.enabled ? '<span class="pill on">启用</span>' : '<span class="pill off">停用</span>';
+                    html += '<tr data-id="' + v.id + '">' +
+                        '<td class="nowrap plate-no">' + GB.esc(v.plateNo) + '</td>' +
+                        '<td class="nowrap">' + GB.esc(v.owner || '—') + '</td>' +
+                        '<td class="nowrap">' + GB.esc(v.phone || '—') + '</td>' +
+                        '<td class="nowrap">' + GB.esc(v.spaceNo || '—') + '</td>' +
+                        '<td class="nowrap">' + GB.esc(range) + '</td>' +
+                        '<td class="nowrap">' + status + '</td>' +
+                        '<td>' + GB.esc(v.remark || '') + '</td>' +
+                        '<td class="actions nowrap">' +
+                        '<button class="btn btn-plain pm-edit" data-id="' + v.id + '">编辑</button>' +
+                        '<button class="btn btn-plain pm-del" data-id="' + v.id + '">删除</button>' +
+                        '</td>' +
+                        '</tr>';
+                });
+                $('#tbody').html(html);
+                state.rows = rows;
+            }).fail(function (xhr) {
+                $('#tbody').html('<tr><td colspan="8" class="empty">' + GB.esc(GB.Api.errText(xhr, '读取月保车辆失败')) + '</td></tr>');
+            });
+        }
+
+        function openEdit(v) {
+            state.id = v ? v.id : 0;
+            $('#editTitle').text(v ? '编辑月保车辆' : '新增月保');
+            $('#fPlate').val(v ? v.plateNo : '');
+            $('#fOwner').val(v ? v.owner : '');
+            $('#fPhone').val(v ? v.phone : '');
+            $('#fSpace').val(v ? v.spaceNo : '');
+            $('#fFrom').val(v ? v.validFrom : '');
+            $('#fTo').val(v ? v.validTo : '');
+            $('#fEnabled').val(v && !v.enabled ? '0' : '1');
+            $('#fRemark').val(v ? v.remark : '');
+            $('#editMask').addClass('show');
+            setTimeout(function () { $('#fPlate').focus(); }, 50);
+        }
+
+        function closeEdit() { $('#editMask').removeClass('show'); }
+
+        function save() {
+            var plate = $.trim($('#fPlate').val());
+            if (!plate) { GB.toast('请填写车牌号'); $('#fPlate').focus(); return; }
+            var body = {
+                id: state.id,
+                plateNo: plate,
+                owner: $.trim($('#fOwner').val()),
+                phone: $.trim($('#fPhone').val()),
+                spaceNo: $.trim($('#fSpace').val()),
+                validFrom: $('#fFrom').val(),
+                validTo: $('#fTo').val(),
+                remark: $.trim($('#fRemark').val()),
+                enabled: $('#fEnabled').val() === '1'
+            };
+            var $btn = $('#btnSave').prop('disabled', true).text('保存中…');
+            GB.Api.adminPost('/parking/monthly', body).done(function (rep) {
+                if (rep && rep.success === false) { GB.toast(rep.message || '保存失败'); return; }
+                closeEdit();
+                GB.toast('已保存');
+                load();
+            }).fail(function (xhr) {
+                GB.fail(xhr, '保存月保车辆');
+            }).always(function () {
+                $btn.prop('disabled', false).text('保存');
+            });
+        }
+
+        $('#btnSearch').on('click', load);
+        $('#btnReset').on('click', function () { $('#keyword').val(''); load(); });
+        $('#keyword').on('keydown', function (e) { if (e.keyCode === 13) { load(); } });
+        $('#btnAdd').on('click', function () { openEdit(null); });
+        $('#btnCancel').on('click', closeEdit);
+        $('#btnSave').on('click', save);
+        $('#editMask').on('click', function (e) { if (e.target === this) { closeEdit(); } });
+
+        $('#tbody').on('click', '.pm-edit', function (e) {
+            e.stopPropagation();
+            var id = $(this).data('id');
+            var v = (state.rows || []).filter(function (x) { return x.id === id; })[0];
+            openEdit(v || null);
+        });
+        $('#tbody').on('click', '.pm-del', function (e) {
+            e.stopPropagation();
+            var id = $(this).data('id');
+            if (!confirm('确定删除该月保车辆？')) { return; }
+            GB.Api.adminDelete('/parking/monthly/' + id).done(function (rep) {
+                if (rep && rep.success === false) { GB.toast(rep.message || '删除失败'); return; }
+                GB.toast('已删除');
+                load();
+            }).fail(function (xhr) { GB.fail(xhr, '删除月保车辆'); });
+        });
+
+        load();
+    });
+</script>
+</body>
+</html>

@@ -71,6 +71,14 @@ namespace GB28181.Servers.SIPMessages
         public ConcurrentDictionary<string, ISIPMonitorCore> NodeMonitorService => _nodeMonitorService;
 
         /// <summary>
+        /// 每台设备最近一次已处理「重新上线」的时间。
+        /// 心跳/注册在重连后 30 秒内会持续满足 JustCameOnline，用它做一次去重，
+        /// 避免每一帧心跳都触发一轮会话清理。
+        /// </summary>
+        private readonly ConcurrentDictionary<string, DateTime> _lastReconnectHandled =
+            new ConcurrentDictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>
         /// 本地sip终结点
         /// </summary>
         public SIPEndPoint LocalEP { get; set; }
@@ -157,6 +165,11 @@ namespace GB28181.Servers.SIPMessages
         /// 避免复用检查命中已经死掉的会话（表现为再次点播黑屏）。
         /// </summary>
         public event Action<string, string> OnLiveSessionClosed;
+        /// <summary>
+        /// 设备离线后重新上线（REGISTER / 心跳触发的离线→在线跃变）。
+        /// 参数：设备编码。由 SIPServiceDirector 订阅，用于清理死会话复用缓存。
+        /// </summary>
+        public event Action<string> OnDeviceReconnected;
         /// <summary>
         /// 响应状态码接收
         /// </summary>
@@ -294,16 +307,16 @@ namespace GB28181.Servers.SIPMessages
         {
             try
             {
-                //logger.Debug("PtzControl started.");
-
-                foreach (var item in _nodeMonitorService.ToArray())
+                // 精确匹配只对“已登记的节点编码”有效：通道节点还没建（重启后未查目录）时
+                // 这里会匹配不到。上层接口应走 ISIPServiceDirector.PtzControl（会回落到父设备，
+                // 并用通道编码作为报文 DeviceID）；这里保留给底层直连调用，同时把丢弃原因记日志，
+                // 避免再次出现“接口成功但设备没收到指令”的静默失败。
+                if (_nodeMonitorService.TryGetValue(deviceId, out ISIPMonitorCore monitor) && monitor != null)
                 {
-                    if (item.Key.Equals(deviceId))
-                    {
-                        item.Value.PtzContrl(ptzcmd, dwSpeed);
-                    }
+                    monitor.PtzContrl(ptzcmd, dwSpeed);
+                    return;
                 }
-                //logger.Debug("PtzControl halted.");
+                logger.Warn("PtzControl: 节点不存在，指令未下发: " + deviceId);
             }
             catch (Exception excp)
             {
@@ -314,17 +327,12 @@ namespace GB28181.Servers.SIPMessages
         {
             try
             {
-                //logger.Debug("DeviceStateQuery started.");
-
-                foreach (var item in _nodeMonitorService.ToArray())
+                if (_nodeMonitorService.TryGetValue(deviceId, out ISIPMonitorCore monitor) && monitor != null)
                 {
-                    if (item.Key.Equals(deviceId))
-                    {
-                        item.Value.DeviceStateQuery();
-                    }
+                    monitor.DeviceStateQuery();
+                    return;
                 }
-
-                //logger.Debug("DeviceStateQuery halted.");
+                logger.Warn("DeviceStateQuery: 节点不存在，指令未下发: " + deviceId);
             }
             catch (Exception excp)
             {
@@ -652,8 +660,17 @@ namespace GB28181.Servers.SIPMessages
 
                 if (response.Header.CSeqMethod == SIPMethodsEnum.SUBSCRIBE)
                 {
-                    //订阅消息
-                    _nodeMonitorService[response.Header.To.ToURI.User].Subscribe(response);
+                    // 订阅消息：To 可能是通道编码（订阅节点尚未建立）或节点已被清理，
+                    // 直接用索引器会抛 KeyNotFoundException 打断整个 SIP 响应回调。
+                    if (_nodeMonitorService.TryGetValue(response.Header.To.ToURI.User, out ISIPMonitorCore subMonitor)
+                        && subMonitor != null)
+                    {
+                        subMonitor.Subscribe(response);
+                    }
+                    else
+                    {
+                        logger.Warn("SUBSCRIBE 应答找不到对应节点，忽略: " + response.Header.To.ToURI.User);
+                    }
                 }
                 else if (response.Header.ContentType.ToLower() == SIPHeader.ContentTypes.Application_SDP)
                 {
@@ -784,29 +801,85 @@ namespace GB28181.Servers.SIPMessages
         private void EnsureNodeMonitor(string deviceId, SIPEndPoint remoteEP)
         {
             if (string.IsNullOrEmpty(deviceId) || remoteEP == null) { return; }
+            bool reconnected = false;
             try
             {
                 ISIPMonitorCore existing;
                 if (_nodeMonitorService.TryGetValue(deviceId, out existing))
                 {
                     if (existing != null) { existing.RemoteEndPoint = remoteEP; }
-                    return;
+                    SyncChannelEndpoints(deviceId, remoteEP);
                 }
-                var newMonitor = new SIPMonitorCore(this, _transport, _sipAccountStorage)
+                else
                 {
-                    RemoteEndPoint = remoteEP,
-                    DeviceId = deviceId
-                };
-                if (_nodeMonitorService.TryAdd(deviceId, newMonitor))
+                    var newMonitor = new SIPMonitorCore(this, _transport, _sipAccountStorage)
+                    {
+                        RemoteEndPoint = remoteEP,
+                        DeviceId = deviceId
+                    };
+                    if (_nodeMonitorService.TryAdd(deviceId, newMonitor))
+                    {
+                        logger.Debug("EnsureNodeMonitor: add " + deviceId + " @" + remoteEP.ToHost());
+                        // 设备重新上线后，先释放上次进程遗留的会话
+                        newMonitor.RestorePendingSessions();
+                    }
+                    SyncChannelEndpoints(deviceId, remoteEP);
+                }
+
+                // 离线→在线跃变：摄像头重启 / 断网恢复后，设备侧会话已经没了，
+                // 平台缓存里的“可复用会话”必须作废，否则新点播会拿到一个没有媒体的流名。
+                // 30 秒窗口内只处理一次，避免心跳重复触发。
+                if (DeviceCommRegistry.JustCameOnline(deviceId, TimeSpan.FromSeconds(30)))
                 {
-                    logger.Debug("EnsureNodeMonitor: add " + deviceId + " @" + remoteEP.ToHost());
-                    // 设备重新上线后，先释放上次进程遗留的会话
-                    newMonitor.RestorePendingSessions();
+                    DateTime now = DateTime.Now;
+                    DateTime lastHandled;
+                    if (!_lastReconnectHandled.TryGetValue(deviceId, out lastHandled)
+                        || (now - lastHandled).TotalSeconds > 30)
+                    {
+                        _lastReconnectHandled[deviceId] = now;
+                        reconnected = true;
+                    }
                 }
             }
             catch (Exception ex)
             {
                 logger.Warn("EnsureNodeMonitor " + deviceId + ": " + ex.Message);
+            }
+
+            if (reconnected)
+            {
+                // 清理可能涉及目录反查与 BYE 发送，放到线程池，不能占用 SIP 收包线程
+                System.Threading.Tasks.Task.Run(() =>
+                {
+                    try
+                    {
+                        OnDeviceReconnected?.Invoke(deviceId);
+                    }
+                    catch (Exception ex)
+                    {
+                        logger.Warn("OnDeviceReconnected " + deviceId + ": " + ex.Message);
+                    }
+                });
+            }
+        }
+
+        /// <summary>
+        /// 把父设备的最新注册终点同步给它名下的通道节点。
+        ///
+        /// 通道节点（目录里 131/132/134/137 类型会被当作 Device 建节点）自己没有 REGISTER，
+        /// 终点只在目录应答时赋值一次。设备经 frp/NAT/隧道接入时，每次重建映射的来源端口都会变，
+        /// 通道节点就会一直往已失效的端口发 INVITE：设备收不到，平台等满 25 秒报
+        /// 「等待设备响应失败或超时」(408)，而设备心跳/目录查询却一切正常。
+        /// </summary>
+        private void SyncChannelEndpoints(string deviceId, SIPEndPoint remoteEP)
+        {
+            foreach (var kv in _nodeMonitorService)
+            {
+                if (string.Equals(kv.Value?.ParentDeviceId, deviceId, StringComparison.OrdinalIgnoreCase)
+                    && kv.Value.RemoteEndPoint != remoteEP)
+                {
+                    kv.Value.RemoteEndPoint = remoteEP;
+                }
             }
         }
 
@@ -868,23 +941,60 @@ namespace GB28181.Servers.SIPMessages
                     //logger.Debug("CatalogHandle: DevCataType=" + devCata);
                     if (devCata == DevCataType.Device)
                     {
-                        if (!_nodeMonitorService.ContainsKey(catalogItem.DeviceID))
+                        // 摄像机/通道（131/132/134/137）也会被当作 Device 建节点，但它们没有自己的 REGISTER：
+                        // 终点必须取父设备（注册设备）的最新地址，不能沿用本次目录报文的来源地址。
+                        // 经 frp/NAT/隧道接入时映射端口每次重建都会变，用旧端口发 INVITE 设备收不到（408）。
+                        string parentId = catalogItem.ParentID;
+                        if (string.IsNullOrEmpty(parentId)
+                            || string.Equals(parentId, catalogItem.DeviceID, StringComparison.OrdinalIgnoreCase))
                         {
-                            //remoteEP.Port = _LocalSipAccount.RemotePort;
-                            var newMonitor = new SIPMonitorCore(this, _transport, _sipAccountStorage)
-                            {
-                                RemoteEndPoint = remoteEP,
-                                DeviceId = catalogItem.DeviceID
-                            };
-                            if (_nodeMonitorService.TryAdd(catalogItem.DeviceID, newMonitor))
-                            {
-                                // 上次进程遗留的点播会话，设备侧还挂着：补发 BYE 释放，避免新点播被拒
-                                newMonitor.RestorePendingSessions();
-                            }
-                            logger.Debug("CatalogHandle: nodeMonitorService.Count=" + _nodeMonitorService.Count);
-                            logger.Debug("CatalogHandle: nodeMonitorService.TryAdd DeviceId=" + catalogItem.DeviceID);
+                            parentId = null;
+                        }
+                        SIPEndPoint monitorEP = remoteEP;
+                        if (parentId != null
+                            && _nodeMonitorService.TryGetValue(parentId, out ISIPMonitorCore parentMonitor)
+                            && parentMonitor.RemoteEndPoint != null)
+                        {
+                            monitorEP = parentMonitor.RemoteEndPoint;
+                        }
+                        else if (!string.IsNullOrEmpty(catalog.DeviceID)
+                            && !string.Equals(catalog.DeviceID, catalogItem.DeviceID, StringComparison.OrdinalIgnoreCase)
+                            && _nodeMonitorService.TryGetValue(catalog.DeviceID, out ISIPMonitorCore ownerMonitor)
+                            && ownerMonitor.RemoteEndPoint != null)
+                        {
+                            // 部分设备（海康常见）把通道 ParentID 报成平台编码，平台编码并不在
+                            // NodeMonitorService 里。此时按本次目录应答的 DeviceID（发起查询的注册设备）认父，
+                            // 否则通道节点的 ParentDeviceId 永远匹配不上，父设备换端口后通道仍用旧地址。
+                            parentId = catalog.DeviceID;
+                            monitorEP = ownerMonitor.RemoteEndPoint;
                         }
 
+                        if (_nodeMonitorService.TryGetValue(catalogItem.DeviceID, out ISIPMonitorCore existedMonitor))
+                        {
+                            // 已存在（重复上报目录）：只跟随父设备刷新终点，不重建节点
+                            if (existedMonitor != null)
+                            {
+                                // 目录里偶尔会漏报 ParentID：保留上一次已解析出的父设备，
+                                // 否则通道终点不再跟随父设备刷新（换端口后又回到 408）。
+                                if (parentId != null) { existedMonitor.ParentDeviceId = parentId; }
+                                if (parentId != null) { existedMonitor.RemoteEndPoint = monitorEP; }
+                            }
+                            return;
+                        }
+
+                        var newMonitor = new SIPMonitorCore(this, _transport, _sipAccountStorage)
+                        {
+                            RemoteEndPoint = monitorEP,
+                            DeviceId = catalogItem.DeviceID,
+                            ParentDeviceId = parentId
+                        };
+                        if (_nodeMonitorService.TryAdd(catalogItem.DeviceID, newMonitor))
+                        {
+                            // 上次进程遗留的点播会话，设备侧还挂着：补发 BYE 释放，避免新点播被拒
+                            newMonitor.RestorePendingSessions();
+                        }
+                        logger.Debug("CatalogHandle: nodeMonitorService.Count=" + _nodeMonitorService.Count);
+                        logger.Debug("CatalogHandle: nodeMonitorService.TryAdd DeviceId=" + catalogItem.DeviceID);
                     }
                     //   CommandType cmdType = i == 0 ? CommandType.Play : CommandType.Playback;
                 });
@@ -982,10 +1092,22 @@ namespace GB28181.Servers.SIPMessages
             MediaStatus mediaStatus = MediaStatus.Instance.Read(request.Body);
             if (mediaStatus != null && mediaStatus.CmdType == CommandType.MediaStatus)
             {
-                _nodeMonitorService[request.Header.From.FromURI.User].ByeVideoReq();
+                // From 可能是通道编码，服务重启后通道节点也可能还没建：
+                // 直接索引会抛 KeyNotFoundException，且会中断下面的会话清理通知。
+                string mediaFrom = request.Header.From == null ? null : request.Header.From.FromURI.User;
+                if (!string.IsNullOrEmpty(mediaFrom)
+                    && _nodeMonitorService.TryGetValue(mediaFrom, out ISIPMonitorCore mediaMonitor)
+                    && mediaMonitor != null)
+                {
+                    mediaMonitor.ByeVideoReq();
+                }
+                else
+                {
+                    logger.Warn("MediaStatus: 找不到对应节点，跳过本地 BYE 清理: " + mediaFrom);
+                }
                 // 设备结束推流（实时/回放/下载）：通知平台清理会话复用缓存与保活表。
                 // MediaStatus 没有 SessionID 字段，按整设备清理。
-                OnLiveSessionClosed?.Invoke(request.Header.From.FromURI.User, null);
+                OnLiveSessionClosed?.Invoke(mediaFrom, null);
                 //取值121表示历史媒体文件发送结束（回放结束/下载结束）
                 //NotifyType未找到相关文档标明所有该类型值，暂时只处理121
                 if (mediaStatus.NotifyType.Equals("121"))

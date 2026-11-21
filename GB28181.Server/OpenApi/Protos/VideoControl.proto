@@ -110,6 +110,9 @@ message StartLiveRequest {
 	string gbid = 3;
 	string ipaddr = 4;
 	int32 port = 5;
+	// 码流类型：0=主码流（默认，不下发额外 SDP 属性），1=子码流，2=第三码流…
+	// 非 0 时 INVITE SDP 追加 a=streamprofile / a=streamnumber（兼容大华 / 海康）。
+	int32 stream_profile = 6;
 }
 message StartLiveReply {
 	Header hdr = 1;

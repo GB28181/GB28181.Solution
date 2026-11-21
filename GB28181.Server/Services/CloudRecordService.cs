@@ -304,7 +304,7 @@ WHERE ssrc IS NOT NULL AND ssrc <> 0 ORDER BY started_at DESC;";
             using (SqliteConnection conn = GbDatabase.Open())
             using (SqliteCommand cmd = conn.CreateCommand())
             {
-                cmd.CommandText = "SELECT channel_id, device_id, name FROM gb_channel;";
+                cmd.CommandText = "SELECT channel_id, device_id, name FROM gb_channel WHERE deleted = 0;";
                 using (SqliteDataReader reader = cmd.ExecuteReader())
                 {
                     while (reader.Read())

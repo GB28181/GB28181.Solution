@@ -94,6 +94,10 @@
         pollIntervalMs: 10000,
 
         /* 传输协议：0=TCP, 1=UDP */
-        transProto: 1
+        transProto: 1,
+
+        /* 百度地图（WebGL）浏览器端 AK，「设备位置」页面用于加载地图。
+         * 与 Project_gps_map/GpsMap 使用同一个 Key，如遇域名白名单限制请到百度地图开放平台补充。 */
+        baiduMapAk: 'E4805d16520de693a3fe707cdc962045'
     };
 })();

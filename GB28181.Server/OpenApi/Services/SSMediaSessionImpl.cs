@@ -130,7 +130,8 @@ namespace GB28181.Service.Protos.Video
                     });
                 }
 
-                var reqeustProcessResult = _sipServiceDirector.RealVideoReq(request.Gbid, new int[] { request.Port }, request.Ipaddr);
+                var reqeustProcessResult = _sipServiceDirector.RealVideoReq(request.Gbid, new int[] { request.Port },
+                    request.Ipaddr, request.StreamProfile);
                 if (reqeustProcessResult == null)
                 {
                     _sipServiceDirector.AbortLiveSession(request.Gbid);

@@ -4,6 +4,7 @@
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>disable</Nullable>
     <RootNamespace>VideoVision</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <Description>GB28181 视频内容识别模块（VideoVision）：YOLO 检测、ByteTrack 跟踪、虚拟线/ROI 计数、AI 大模型识别</Description>
   </PropertyGroup>
 

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Text;
 
 namespace GB28181.Simulator
@@ -18,6 +19,12 @@ namespace GB28181.Simulator
         /// <summary>目录响应（Catalog）：一台设备下的全部通道</summary>
         public static string Catalog(DeviceOptions device, string sn, string encodingName)
         {
+            // 有配置安装坐标才下发，平台会把 Longitude/Latitude 落到通道表，供「设备位置」地图打点
+            string coord = device.Longitude.HasValue && device.Latitude.HasValue
+                ? "    <Longitude>" + device.Longitude.Value.ToString("F6", CultureInfo.InvariantCulture) + "</Longitude>\n" +
+                  "    <Latitude>" + device.Latitude.Value.ToString("F6", CultureInfo.InvariantCulture) + "</Latitude>\n"
+                : "";
+
             var items = new StringBuilder();
             foreach (var channel in device.Channels)
             {
@@ -35,6 +42,7 @@ namespace GB28181.Simulator
                     "    <RegisterWay>1</RegisterWay>\n" +
                     "    <Secrecy>0</Secrecy>\n" +
                     "    <Status>ON</Status>\n" +
+                    coord +
                     "  </Item>\n");
             }
 

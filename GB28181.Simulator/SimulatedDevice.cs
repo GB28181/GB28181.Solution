@@ -350,8 +350,27 @@ namespace GB28181.Simulator
                     break;
 
                 case "DeviceControl":
-                    Log.Info(_tag, "收到设备控制指令（云台 / 布防撤防 / 重启等），已回 200 OK");
-                    break;
+                    {
+                        // 平台在观看端接入后会请求关键帧（IFameCmd=Send），
+                        // 预置码流文件只有文件头是 I 帧，回到起点即可立刻给出一帧完整画面
+                        string iFrameCmd = message.StringElement(_encoding, "IFameCmd");
+                        var streamer = _streamer;
+                        if (string.Equals(iFrameCmd, "Send", StringComparison.OrdinalIgnoreCase))
+                        {
+                            if (streamer != null)
+                            {
+                                streamer.Seek(0);
+                                Log.Info(_tag, "收到关键帧请求（IFameCmd=Send），已回到最近的关键帧");
+                            }
+                            else
+                            {
+                                Log.Info(_tag, "收到关键帧请求，但当前没有进行中的媒体会话");
+                            }
+                            break;
+                        }
+                        Log.Info(_tag, "收到设备控制指令（云台 / 布防撤防 / 重启等），已回 200 OK");
+                        break;
+                    }
 
                 default:
                     Log.Info(_tag, "未识别的 CmdType，仅回 200 OK");

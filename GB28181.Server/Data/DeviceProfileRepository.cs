@@ -24,6 +24,15 @@ namespace GB28181.Server.Data
         public string Tags { get; set; }
         /// <summary>设备形态：normal=普通设备，virtual=虚拟设备</summary>
         public string Form { get; set; }
+        /// <summary>安装地：省 / 市 / 区（县）</summary>
+        public string Province { get; set; }
+        public string City { get; set; }
+        public string District { get; set; }
+        /// <summary>安装位置（详细地址）</summary>
+        public string Address { get; set; }
+        /// <summary>安装坐标，WGS84（GB/T 28181 约定），地图页渲染时再转换为百度 BD09</summary>
+        public double? Longitude { get; set; }
+        public double? Latitude { get; set; }
     }
 
     /// <summary>
@@ -200,7 +209,9 @@ VALUES($p, $n, $o, $t, $t); SELECT last_insert_rowid();";
             using (SqliteConnection conn = GbDatabase.Open())
             using (SqliteCommand cmd = conn.CreateCommand())
             {
-                cmd.CommandText = "SELECT device_id, alias, location_id, tags, device_form FROM gb_device;";
+                cmd.CommandText = @"SELECT device_id, alias, location_id, tags, device_form,
+       province, city, district, address, longitude, latitude
+FROM gb_device;";
                 using (SqliteDataReader reader = cmd.ExecuteReader())
                 {
                     while (reader.Read())
@@ -213,7 +224,13 @@ VALUES($p, $n, $o, $t, $t); SELECT last_insert_rowid();";
                             Alias = reader.IsDBNull(1) ? "" : reader.GetString(1),
                             LocationId = reader.IsDBNull(2) ? (long?)null : reader.GetInt64(2),
                             Tags = reader.IsDBNull(3) ? "" : reader.GetString(3),
-                            Form = reader.IsDBNull(4) ? "" : reader.GetString(4)
+                            Form = reader.IsDBNull(4) ? "" : reader.GetString(4),
+                            Province = reader.IsDBNull(5) ? "" : reader.GetString(5),
+                            City = reader.IsDBNull(6) ? "" : reader.GetString(6),
+                            District = reader.IsDBNull(7) ? "" : reader.GetString(7),
+                            Address = reader.IsDBNull(8) ? "" : reader.GetString(8),
+                            Longitude = reader.IsDBNull(9) ? (double?)null : reader.GetDouble(9),
+                            Latitude = reader.IsDBNull(10) ? (double?)null : reader.GetDouble(10)
                         };
                     }
                 }
@@ -221,8 +238,9 @@ VALUES($p, $n, $o, $t, $t); SELECT last_insert_rowid();";
             return map;
         }
 
-        /// <summary>更新设备的名称 / 所属位置 / 标签 / 设备形态（只动这四列，不影响注册状态）。</summary>
-        internal static void UpdateProfile(string deviceId, string alias, long? locationId, string tags, string form)
+        /// <summary>更新设备的名称 / 所属位置 / 标签 / 设备形态 / 安装地与坐标（只动这些列，不影响注册状态）。</summary>
+        internal static void UpdateProfile(string deviceId, string alias, long? locationId, string tags, string form,
+            string province, string city, string district, string address, double? longitude, double? latitude)
         {
             if (string.IsNullOrWhiteSpace(deviceId)) { throw new ArgumentException("缺少设备编码"); }
             string normalizedForm = string.Equals((form ?? "").Trim(), "virtual", StringComparison.OrdinalIgnoreCase)
@@ -232,12 +250,19 @@ VALUES($p, $n, $o, $t, $t); SELECT last_insert_rowid();";
             {
                 using (SqliteCommand cmd = conn.CreateCommand())
                 {
-                    cmd.CommandText = @"UPDATE gb_device SET alias=$a, location_id=$l, tags=$t, device_form=$f, updated_at=$u
+                    cmd.CommandText = @"UPDATE gb_device SET alias=$a, location_id=$l, tags=$t, device_form=$f,
+       province=$p, city=$c, district=$d, address=$ad, longitude=$lon, latitude=$lat, updated_at=$u
 WHERE device_id=$id;";
                     cmd.Parameters.AddWithValue("$a", (alias ?? "").Trim());
                     cmd.Parameters.AddWithValue("$l", (object)locationId ?? DBNull.Value);
                     cmd.Parameters.AddWithValue("$t", (tags ?? "").Trim());
                     cmd.Parameters.AddWithValue("$f", normalizedForm);
+                    cmd.Parameters.AddWithValue("$p", (province ?? "").Trim());
+                    cmd.Parameters.AddWithValue("$c", (city ?? "").Trim());
+                    cmd.Parameters.AddWithValue("$d", (district ?? "").Trim());
+                    cmd.Parameters.AddWithValue("$ad", (address ?? "").Trim());
+                    cmd.Parameters.AddWithValue("$lon", (object)longitude ?? DBNull.Value);
+                    cmd.Parameters.AddWithValue("$lat", (object)latitude ?? DBNull.Value);
                     cmd.Parameters.AddWithValue("$u", DateTime.Now.ToString(TimeFmt));
                     cmd.Parameters.AddWithValue("$id", deviceId.Trim());
                     cmd.ExecuteNonQuery();
@@ -260,6 +285,7 @@ WHERE device_id=$id;";
        SUM(CASE WHEN name LIKE 'Channel %' THEN 1 ELSE 0 END) AS sim,
        COUNT(*) AS total
 FROM gb_channel
+WHERE deleted = 0
 GROUP BY device_id;";
                 var list = new List<KeyValuePair<string, int>>();
                 using (SqliteDataReader reader = cmd.ExecuteReader())

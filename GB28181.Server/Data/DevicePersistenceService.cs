@@ -42,6 +42,23 @@ namespace GB28181.Server.Data
         /// <summary>点播会话最长存活时间：超过即视为异常残会话，强制收尾</summary>
         private static readonly TimeSpan MaxSessionAge = TimeSpan.FromHours(24);
 
+        /// <summary>分页目录「到齐」后的静默期：期间又有分页到达就顺延，避免把后续分页里的通道误删</summary>
+        private static readonly TimeSpan CatalogSettle = TimeSpan.FromSeconds(10);
+
+        /// <summary>一轮目录累积的最长跨度：超过就丢弃重来（防止跨轮次混拼）</summary>
+        private static readonly TimeSpan CatalogCycleMax = TimeSpan.FromMinutes(10);
+
+        /// <summary>一台设备本轮目录的分页累积结果</summary>
+        private sealed class CatalogSync
+        {
+            public readonly Dictionary<string, Catalog.Item> Items =
+                new Dictionary<string, Catalog.Item>(StringComparer.OrdinalIgnoreCase);
+            public int SumNum;
+            public DateTime FirstPageAt;
+            public DateTime DeleteAt;
+            public bool Complete;
+        }
+
         private sealed class RegistrationEvent
         {
             public string DeviceId;
@@ -69,6 +86,11 @@ namespace GB28181.Server.Data
         private readonly ConcurrentQueue<RegistrationEvent> _registrations = new ConcurrentQueue<RegistrationEvent>();
         private readonly ConcurrentQueue<TraceEvent> _traces = new ConcurrentQueue<TraceEvent>();
         private readonly ConcurrentQueue<Catalog> _catalogs = new ConcurrentQueue<Catalog>();
+
+        /// <summary>设备编码 → 本轮目录的分页累积（判断目录是否已完整，用于差集删除通道）</summary>
+        private readonly Dictionary<string, CatalogSync> _catalogSyncs =
+            new Dictionary<string, CatalogSync>(StringComparer.OrdinalIgnoreCase);
+        private readonly object _catalogSyncLock = new object();
 
         /// <summary>当前仍处于 PLAYING 的会话（sessionId → 会话），用于离线/超时对账</summary>
         private readonly Dictionary<string, ActivePlaySession> _activeSessions =
@@ -260,6 +282,113 @@ namespace GB28181.Server.Data
             {
                 List<Catalog.Item> items = catalog.DeviceList != null ? catalog.DeviceList.Items : null;
                 DeviceRepository.UpsertChannels(catalog.DeviceID, items);
+                TrackCatalogPage(catalog, items);
+            }
+            FlushCatalogDeletions();
+        }
+
+        /// <summary>
+        /// 累积一台设备本轮目录的分页，判断本次目录是否已经完整：
+        /// 设备上报的 SumNum 条通道全部到齐，并且最后一页到达后静默 <see cref="CatalogSettle"/> 无新分页，
+        /// 才按差集删除数据库里已不存在的通道——分页目录未到齐就删除会把后续分页的通道误删。
+        /// </summary>
+        private void TrackCatalogPage(Catalog catalog, List<Catalog.Item> items)
+        {
+            if (catalog == null || string.IsNullOrEmpty(catalog.DeviceID) || items == null || items.Count == 0)
+            {
+                // 空目录（含 SumNum=0）无法与「应答解析失败」区分，不做删除
+                return;
+            }
+
+            DateTime now = DateTime.Now;
+            lock (_catalogSyncLock)
+            {
+                CatalogSync sync;
+                if (!_catalogSyncs.TryGetValue(catalog.DeviceID, out sync)
+                    || now - sync.FirstPageAt > CatalogCycleMax)
+                {
+                    sync = new CatalogSync { FirstPageAt = now };
+                    _catalogSyncs[catalog.DeviceID] = sync;
+                }
+
+                foreach (Catalog.Item item in items)
+                {
+                    if (item != null && !string.IsNullOrEmpty(item.DeviceID))
+                    {
+                        sync.Items[item.DeviceID] = item;
+                    }
+                }
+                if (catalog.SumNum > 0) { sync.SumNum = catalog.SumNum; }
+
+                if (sync.SumNum > 0 && sync.Items.Count >= sync.SumNum)
+                {
+                    sync.Complete = true;
+                    // 静默期内又有分页到达就顺延，给后续分页留足到达时间
+                    sync.DeleteAt = now + CatalogSettle;
+                }
+            }
+        }
+
+        /// <summary>对已完整且过了静默期的目录做差集删除，并同步清理内存侧缓存与通道节点。</summary>
+        private void FlushCatalogDeletions()
+        {
+            var due = new List<KeyValuePair<string, CatalogSync>>();
+            var stale = new List<string>();
+            DateTime now = DateTime.Now;
+            lock (_catalogSyncLock)
+            {
+                foreach (KeyValuePair<string, CatalogSync> kv in _catalogSyncs)
+                {
+                    if (kv.Value.Complete)
+                    {
+                        if (now >= kv.Value.DeleteAt) { due.Add(kv); }
+                    }
+                    else if (now - kv.Value.FirstPageAt > CatalogCycleMax)
+                    {
+                        // 分页始终到不齐（设备把嵌套节点算进 SumNum、目录被截断、设备中途掉线等），
+                        // 本轮不可能再做差集删除，直接丢弃，避免条目常驻内存
+                        stale.Add(kv.Key);
+                    }
+                }
+                foreach (KeyValuePair<string, CatalogSync> kv in due)
+                {
+                    _catalogSyncs.Remove(kv.Key);
+                }
+                foreach (string key in stale)
+                {
+                    _catalogSyncs.Remove(key);
+                }
+            }
+            if (stale.Count > 0)
+            {
+                logger.Debug("目录分页超过 " + CatalogCycleMax.TotalMinutes + " 分钟仍未到齐，已丢弃累积结果："
+                             + string.Join(",", stale));
+            }
+            if (due.Count == 0) { return; }
+
+            foreach (KeyValuePair<string, CatalogSync> kv in due)
+            {
+                string deviceId = kv.Key;
+                CatalogSync sync = kv.Value;
+                try
+                {
+                    List<string> keep = new List<string>(sync.Items.Keys);
+                    // 目录缓存是按页累加的，先按本次完整目录重建，避免已删通道继续出现在接口返回里
+                    if (_director != null)
+                    {
+                        _director.SetCatalogSnapshot(deviceId, new List<Catalog.Item>(sync.Items.Values));
+                    }
+                    List<string> removed = DeviceRepository.MarkChannelsDeleted(deviceId, keep);
+                    if (removed.Count == 0) { continue; }
+
+                    if (_director != null) { _director.RemoveChannelNodes(deviceId, removed); }
+                    logger.Info("目录刷新：设备 " + deviceId + " 的 " + removed.Count
+                                + " 个通道已不在目录中，已标记删除（" + string.Join(",", removed) + "）");
+                }
+                catch (Exception ex)
+                {
+                    logger.Warn("目录差集删除失败（" + deviceId + "）：" + ex.Message);
+                }
             }
         }
 

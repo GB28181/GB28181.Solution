@@ -47,6 +47,13 @@ namespace GB28181.Servers
         ISIPMonitorCore GetTargetMonitorService(string gbid);
 
         /// <summary>
+        /// 设备（或通道所属设备）当前是否在线。
+        /// NodeMonitorService 会一直保留注册过的节点，设备掉线后 GetTargetMonitorService 仍能返回实例，
+        /// 所以「能不能下发指令」必须再用本方法判断，否则会把指令发给已掉线的设备。
+        /// </summary>
+        bool IsDeviceOnline(string gbid);
+
+        /// <summary>
         /// 通道编码 → 所属设备编码 的兜底解析器。
         /// 目录缓存（SIP 上报）在服务重启后是空的，此时按通道编码点播/控制会解析不到设备；
         /// 服务端启动时把「从持久化数据查通道归属」的实现注入进来，缓存未命中时用它兜底。
@@ -116,6 +123,12 @@ namespace GB28181.Servers
 
         //ip/port/protocol/ 
         Task<Tuple<string, int, GB28181.SIPHeader, ProtocolType>> RealVideoReq(string gbid, int[] mediaPort, string receiveIP);
+
+        /// <summary>
+        /// 实时点播（可选码流类型）：streamProfile 0=主码流，1=子码流，2=第三码流…
+        /// 非 0 时 INVITE SDP 追加 a=streamprofile / a=streamnumber，由设备决定是否支持。
+        /// </summary>
+        Task<Tuple<string, int, GB28181.SIPHeader, ProtocolType>> RealVideoReq(string gbid, int[] mediaPort, string receiveIP, int streamProfile);
         Task<Tuple<string, int, GB28181.SIPHeader, ProtocolType>> BackVideoReq(string gbid, int[] mediaPort, string receiveIP, ulong beginTime, ulong endTime);
 
         /// <summary>
@@ -156,6 +169,13 @@ namespace GB28181.Servers
         void ClearLiveSessions(bool sendBye);
 
         /// <summary>
+        /// 只清理某台设备（含其名下所有通道）的实时点播复用缓存与保活记录。
+        /// 摄像头重启 / 主动注销 / 离线后重新上线时调用：设备侧会话已经不存在，
+        /// 继续复用只会让新的点播拿到死流名；sendBye=true 时顺带补发 BYE 释放可能残留的会话。
+        /// </summary>
+        void ClearLiveSessionsOfDevice(string deviceId, bool sendBye);
+
+        /// <summary>
         /// Device Catalog Query
         /// </summary>
         /// <param name="deviceId"></param>
@@ -165,6 +185,18 @@ namespace GB28181.Servers
         /// </summary>
         /// <param name="deviceId"></param>
         void DeviceCatalogSubscribe(string deviceId);
+
+        /// <summary>
+        /// 用一次「完整目录」覆盖该设备的目录缓存（分页目录全部到齐后调用）。
+        /// 常规的目录应答是按页累加进缓存的，设备侧已删除的通道会一直留在缓存里；
+        /// 完整刷新后用它把缓存重建为本次目录的真实内容。
+        /// </summary>
+        void SetCatalogSnapshot(string deviceId, List<Catalog.Item> items);
+
+        /// <summary>
+        /// 删除某设备名下已从目录中消失的通道节点，避免这些节点继续向设备发 INVITE/控制指令。
+        /// </summary>
+        void RemoveChannelNodes(string deviceId, ICollection<string> channelIds);
         /// <summary>
         /// PTZ Control
         /// </summary>

@@ -20,6 +20,39 @@
             border: 1px solid var(--border);
             border-radius: 8px;
             overflow: hidden;
+            transition: width .18s ease;
+        }
+        /* 收起状态：只留一条窄栏 + 展开按钮，默认进入即为收起 */
+        .lw-side.collapsed { width: 34px; }
+        .lw-side.collapsed .lw-side-head { padding: 9px 0; justify-content: center; }
+        .lw-side.collapsed .sd-title,
+        .lw-side.collapsed .lw-side-head .grow,
+        .lw-side.collapsed #btnReload,
+        .lw-side.collapsed .lw-tree { display: none; }
+        .side-toggle {
+            flex: none;
+            width: 20px;
+            height: 20px;
+            padding: 0;
+            line-height: 1;
+            font-size: 13px;
+            border: 1px solid var(--border);
+            border-radius: 4px;
+            background: #f8fafc;
+            color: #64748b;
+            cursor: pointer;
+        }
+        .side-toggle:hover { color: #2563eb; border-color: #bfdbfe; background: #eff6ff; }
+        /* 收起时在窄栏里竖排显示标题，点击窄栏即可展开 */
+        .side-label { display: none; }
+        .lw-side.collapsed .side-label {
+            display: block;
+            margin: 6px auto 0;
+            writing-mode: vertical-rl;
+            letter-spacing: 3px;
+            font-size: 12px;
+            color: #94a3b8;
+            user-select: none;
         }
         .lw-side-head {
             display: flex;
@@ -142,6 +175,15 @@
             cursor: pointer;
         }
         .lw-toolbar .lw-btn:hover { background: #1f2937; }
+        .lw-toolbar .lw-sel {
+            border: 1px solid #2b3444;
+            background: #171d27;
+            color: #cbd5e1;
+            font-size: 12px;
+            padding: 3px 6px;
+            border-radius: 4px;
+            outline: none;
+        }
 
         .wall {
             flex: 1;
@@ -155,6 +197,8 @@
         .wall.n4 { grid-template-columns: repeat(2, 1fr); grid-template-rows: repeat(2, 1fr); }
         .wall.n6 { grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(2, 1fr); }
         .wall.n8 { grid-template-columns: repeat(4, 1fr); grid-template-rows: repeat(2, 1fr); }
+        .wall.n9 { grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(3, 1fr); }
+        .wall.n16 { grid-template-columns: repeat(4, 1fr); grid-template-rows: repeat(4, 1fr); }
 
         .cell {
             position: relative;
@@ -169,6 +213,7 @@
             cursor: pointer;
         }
         .cell.active { border-color: #3b82f6; box-shadow: inset 0 0 0 1px #3b82f6; }
+        .cell.dragover { border-color: #f59e0b; box-shadow: inset 0 0 0 1px #f59e0b; }
         .cell-head {
             position: absolute;
             left: 0;
@@ -219,15 +264,92 @@
         .cell-ph { text-align: center; color: #334155; }
         .cell-ph .logo { font-size: 30px; font-weight: 700; letter-spacing: 3px; color: #1e293b; }
         .cell-ph .sub { margin-top: 6px; font-size: 11.5px; color: #475569; }
+
+        /* 画面下方操作按钮：放大 / 截屏 / 下工单 */
+        .cell-foot {
+            flex: none;
+            display: flex;
+            gap: 2px;
+            padding: 2px 3px;
+            background: #0f1319;
+            border-top: 1px solid #1d2530;
+        }
+        .cell-foot .cf-btn {
+            flex: 1;
+            min-width: 0;
+            border: 1px solid #2b3444;
+            background: #171d27;
+            color: #cbd5e1;
+            font-size: 11px;
+            line-height: 1;
+            padding: 3px 0;
+            border-radius: 3px;
+            cursor: pointer;
+            white-space: nowrap;
+        }
+        .cell-foot .cf-btn:hover:not(:disabled) { background: #1f2937; color: #fff; border-color: #3b4a63; }
+        .cell-foot .cf-btn:disabled { opacity: .35; cursor: not-allowed; }
+        .wall.n9 .cell-foot .cf-btn,
+        .wall.n16 .cell-foot .cf-btn { font-size: 10px; padding: 2px 0; }
+
+        /* 放大预览 */
+        .zoom-mask {
+            display: none;
+            position: fixed;
+            inset: 0;
+            z-index: 2000;
+            background: rgba(0, 0, 0, .88);
+            align-items: center;
+            justify-content: center;
+        }
+        .zoom-mask.show { display: flex; }
+        .zoom-box {
+            position: relative;
+            width: 92vw;
+            height: 88vh;
+            background: #000;
+            border-radius: 6px;
+            overflow: hidden;
+        }
+        .zoom-box video { width: 100%; height: 100%; object-fit: contain; background: #000; }
+        .zoom-bar {
+            position: absolute;
+            left: 0;
+            right: 0;
+            top: 0;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            padding: 8px 12px;
+            font-size: 13px;
+            color: #cbd5e1;
+            background: linear-gradient(rgba(0, 0, 0, .65), rgba(0, 0, 0, 0));
+        }
+        .zoom-bar .grow { flex: 1; }
+
+        /* 下工单弹窗 */
+        .ow-modal { max-width: 720px; }
+        .ow-body { max-height: calc(100vh - 210px); overflow: auto; }
+        .ow-row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+        .ow-device { font-size: 12.5px; color: var(--text-secondary); line-height: 1.6; }
+        .ow-shot img {
+            display: block;
+            max-width: 100%;
+            max-height: 220px;
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            background: #0b0d11;
+        }
     </style>
 </head>
 <body>
 
 <div class="lw">
     <!-- ================= 左侧：设备目录 ================= -->
-    <div class="lw-side">
+    <div class="lw-side" id="sidePanel">
         <div class="lw-side-head">
-            <span>设备目录</span>
+            <button class="side-toggle" id="btnSide" title="收起设备目录">‹</button>
+            <span class="sd-title">设备目录</span>
             <span class="grow"></span>
             <button class="btn btn-plain" id="btnReload">刷新</button>
         </div>
@@ -246,12 +368,80 @@
                 <button data-n="4" class="on">4</button>
                 <button data-n="6">6</button>
                 <button data-n="8">8</button>
+                <button data-n="9">9</button>
+                <button data-n="16">16</button>
             </div>
+            <span>码流</span>
+            <select class="lw-sel" id="streamSel" title="仅对之后点播的画面生效">
+                <option value="0">主码流</option>
+                <option value="1">子码流</option>
+            </select>
             <div class="grow"></div>
             <span id="tipText">先点选画面窗口，再点左侧通道播放</span>
             <button class="lw-btn" id="btnStopAll">全部停止</button>
         </div>
         <div class="wall n4" id="wall"></div>
+    </div>
+</div>
+
+<!-- 放大预览 -->
+<div class="zoom-mask" id="zoomMask">
+    <div class="zoom-box">
+        <video id="zoomVideo" autoplay muted playsinline></video>
+        <div class="zoom-bar">
+            <span id="zoomTitle"></span>
+            <span class="grow"></span>
+            <button class="lw-btn" id="zoomClose">关闭</button>
+        </div>
+    </div>
+</div>
+
+<!-- 下工单 -->
+<div class="modal-mask" id="owMask">
+    <div class="modal-card ow-modal">
+        <div class="modal-head">下工单</div>
+        <div class="modal-body ow-body">
+            <div class="field">
+                <label>工单标题 *</label>
+                <input type="text" id="owTitle" maxlength="100" />
+            </div>
+            <div class="ow-row2">
+                <div class="field">
+                    <label>类型</label>
+                    <select id="owCategory">
+                        <option value="画面异常">画面异常</option>
+                        <option value="设备故障">设备故障</option>
+                        <option value="录像问题">录像问题</option>
+                        <option value="其他">其他</option>
+                    </select>
+                </div>
+                <div class="field">
+                    <label>优先级</label>
+                    <select id="owPriority">
+                        <option value="低">低</option>
+                        <option value="中" selected>中</option>
+                        <option value="高">高</option>
+                        <option value="紧急">紧急</option>
+                    </select>
+                </div>
+            </div>
+            <div class="field">
+                <label>设备 / 通道</label>
+                <div class="ow-device" id="owDevice"></div>
+            </div>
+            <div class="field">
+                <label>问题描述</label>
+                <textarea id="owContent" rows="4" placeholder="描述画面异常、发生时间等信息"></textarea>
+            </div>
+            <div class="field">
+                <label>现场截图（自动截取当前画面）</label>
+                <div class="ow-shot" id="owShot"></div>
+            </div>
+        </div>
+        <div class="modal-foot">
+            <button class="btn btn-plain" id="owCancel">取消</button>
+            <button class="btn btn-primary" id="owSubmit">提交工单</button>
+        </div>
     </div>
 </div>
 
@@ -262,20 +452,34 @@
 <script>
     $(function () {
         var cfg = window.APP_CONFIG || {};
-        var MAX_CELLS = 8;
+        var MAX_CELLS = 16;
+        var LAYOUT_KEY = 'gb_live_wall_layout';
+        var STREAM_KEY = 'gb_live_wall_stream';
+
+        function readInt(key) {
+            try { return parseInt(localStorage.getItem(key), 10); } catch (e) { return NaN; }
+        }
+        function writeInt(key, value) {
+            try { localStorage.setItem(key, String(value)); } catch (e) { }
+        }
 
         var state = {
             devices: [],
             channels: [],
             locations: [],
-            collapsed: {},     // 设备节点折叠状态（默认展开）
-            expanded: { all: true }, // 目录节点展开状态（默认展开「全部设备」）
+            expandedDev: {},   // 设备节点展开状态（默认收起，点击才展开通道）
+            expanded: {},      // 目录节点展开状态（默认全部收起，只显示一级分类）
             devLoaded: false,
             devError: '',
             count: 4,          // 当前窗口数
             active: 0,         // 当前选中窗口下标
             cells: [],         // { channel, pc, session, stream, keep, attempt }
-            ms: null           // 当前流媒体服务器
+            ms: null,          // 当前流媒体服务器
+            zoomIdx: -1,       // 正在放大预览的窗口
+            order: null,       // 下工单中的 { ch, image }
+            stream: 0,         // 码流类型：0=主码流，1=子码流（仅对之后点播生效）
+            streamAuto: false, // 是否由多画面布局自动切换到子码流
+            me: ''             // 当前登录用户显示名（截图水印用）
         };
 
         /* ============================================================
@@ -294,6 +498,11 @@
                     '<video autoplay muted playsinline></video>' +
                     '<div class="cell-ph"><div class="logo">预览</div>' +
                     '<div class="sub">点选本窗口后，点左侧通道播放</div></div>' +
+                    '</div>' +
+                    '<div class="cell-foot">' +
+                    '<button class="cf-btn" data-act="zoom" disabled title="放大当前画面">放大</button>' +
+                    '<button class="cf-btn" data-act="shot" disabled title="截取当前画面并下载">截屏</button>' +
+                    '<button class="cf-btn" data-act="order" disabled title="用当前画面截图创建客服工单">下工单</button>' +
                     '</div>' +
                     '</div>';
             }
@@ -319,6 +528,7 @@
 
         function applyCount(n) {
             state.count = n;
+            writeInt(LAYOUT_KEY, n);
             $('#wall').attr('class', 'wall n' + n);
             for (var i = 0; i < MAX_CELLS; i++) {
                 var visible = i < n;
@@ -343,6 +553,183 @@
             var c = state.cells[idx];
             c.$cell.find('video').toggle(on);
             c.$cell.find('.cell-ph').toggle(!on);
+        }
+
+        /** 窗口有通道时启用「放大 / 截屏 / 下工单」 */
+        function updateFoot(idx) {
+            var c = state.cells[idx];
+            if (!c) { return; }
+            c.$cell.find('.cf-btn').prop('disabled', !c.channel);
+        }
+
+        /* ============================================================
+         * 放大 / 截屏 / 下工单
+         * ============================================================ */
+        function channelName(ch) {
+            return ch ? (ch.name || ch.channelId || '') : '';
+        }
+
+        function deviceNameOf(ch) {
+            if (!ch || !ch.deviceId) { return ''; }
+            for (var i = 0; i < state.devices.length; i++) {
+                if (state.devices[i].deviceId === ch.deviceId) {
+                    return state.devices[i].alias || '';
+                }
+            }
+            return '';
+        }
+
+        /** 从 video 当前帧截图，返回 JPEG dataURL（宽度压到 1280 以内，并叠加设备/时间水印） */
+        function captureFrame(idx) {
+            var c = state.cells[idx];
+            if (!c || !c.video || !c.video.videoWidth) { return ''; }
+            try {
+                var vw = c.video.videoWidth;
+                var vh = c.video.videoHeight;
+                var scale = Math.min(1, 1280 / vw);
+                var w = Math.max(1, Math.round(vw * scale));
+                var h = Math.max(1, Math.round(vh * scale));
+                var cv = document.createElement('canvas');
+                cv.width = w;
+                cv.height = h;
+                var ctx = cv.getContext('2d');
+                ctx.drawImage(c.video, 0, 0, w, h);
+                drawWatermark(ctx, w, h, c.channel);
+                return cv.toDataURL('image/jpeg', 0.82);
+            } catch (e) {
+                return '';
+            }
+        }
+
+        /** 截图水印：底部渐变条 + 设备/通道 + 时间 + 提交人，避免截图脱离上下文 */
+        function drawWatermark(ctx, w, h, ch) {
+            var fs = Math.max(12, Math.round(w / 55));
+            var p = function (n) { return (n < 10 ? '0' : '') + n; };
+            var t = new Date();
+            var dev = deviceNameOf(ch);
+            var line1 = (dev ? dev + ' / ' : '') + channelName(ch);
+            var line2 = t.getFullYear() + '-' + p(t.getMonth() + 1) + '-' + p(t.getDate()) + ' ' +
+                p(t.getHours()) + ':' + p(t.getMinutes()) + ':' + p(t.getSeconds()) +
+                (state.me ? '  提交人 ' + state.me : '');
+            if (line1.length > 60) { line1 = line1.substring(0, 60) + '…'; }
+            if (line2.length > 80) { line2 = line2.substring(0, 80) + '…'; }
+
+            var barH = Math.round(fs * 2.8);
+            var grad = ctx.createLinearGradient(0, h - barH, 0, h);
+            grad.addColorStop(0, 'rgba(0,0,0,0)');
+            grad.addColorStop(1, 'rgba(0,0,0,.72)');
+            ctx.fillStyle = grad;
+            ctx.fillRect(0, h - barH, w, barH);
+
+            ctx.textBaseline = 'bottom';
+            ctx.font = '600 ' + fs + 'px "Microsoft YaHei", sans-serif';
+            ctx.fillStyle = 'rgba(255,255,255,.96)';
+            ctx.fillText(line1, Math.round(fs * 0.7), h - Math.round(fs * 1.6));
+            ctx.font = Math.round(fs * 0.85) + 'px "Microsoft YaHei", sans-serif';
+            ctx.fillStyle = 'rgba(255,255,255,.82)';
+            ctx.fillText(line2, Math.round(fs * 0.7), h - Math.round(fs * 0.5));
+        }
+
+        function openZoom(idx) {
+            var c = state.cells[idx];
+            if (!c || !c.channel) { GB.toast('请先在该窗口播放通道'); return; }
+            if (!c.video.srcObject) { GB.toast('画面还未就绪，请稍后再试'); return; }
+            state.zoomIdx = idx;
+            var zv = document.getElementById('zoomVideo');
+            zv.srcObject = c.video.srcObject;
+            try { zv.play(); } catch (e) { }
+            $('#zoomTitle').text(channelName(c.channel) + ' · 窗口 ' + pad(idx + 1));
+            $('#zoomMask').addClass('show');
+        }
+
+        function closeZoom() {
+            $('#zoomMask').removeClass('show');
+            var zv = document.getElementById('zoomVideo');
+            try { zv.pause(); zv.srcObject = null; } catch (e) { }
+            state.zoomIdx = -1;
+        }
+
+        function shotCell(idx) {
+            var c = state.cells[idx];
+            if (!c || !c.channel) { GB.toast('请先在该窗口播放通道'); return; }
+            var image = captureFrame(idx);
+            if (!image) { GB.toast('画面还未就绪，暂时无法截屏'); return; }
+
+            var t = new Date();
+            var p = function (n) { return (n < 10 ? '0' : '') + n; };
+            var stamp = t.getFullYear() + p(t.getMonth() + 1) + p(t.getDate()) +
+                p(t.getHours()) + p(t.getMinutes()) + p(t.getSeconds());
+            var name = (c.channel.channelId || 'snapshot') + '_' + stamp + '.jpg';
+
+            var a = document.createElement('a');
+            a.href = image;
+            a.download = name;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            GB.toast('截图已保存');
+        }
+
+        function openOrder(idx) {
+            var c = state.cells[idx];
+            if (!c || !c.channel) { GB.toast('请先在该窗口播放通道'); return; }
+
+            var ch = c.channel;
+            var image = captureFrame(idx);
+            state.order = { ch: ch, image: image };
+
+            var dev = deviceNameOf(ch);
+            $('#owTitle').val(channelName(ch) + ' 画面异常');
+            $('#owCategory').val('画面异常');
+            $('#owPriority').val('中');
+            $('#owDevice').text((dev ? dev + ' / ' : '') + channelName(ch) + '（' + (ch.channelId || '') + '）');
+            $('#owContent').val('');
+            if (image) {
+                $('#owShot').html('<img src="' + image + '" alt="当前画面" />');
+            } else {
+                $('#owShot').html('<div class="text-secondary" style="font-size:12px;">当前画面还未就绪，提交时不带截图</div>');
+            }
+            $('#owMask').addClass('show');
+            setTimeout(function () { $('#owTitle').focus().select(); }, 50);
+        }
+
+        function closeOrder() {
+            $('#owMask').removeClass('show');
+            state.order = null;
+        }
+
+        function submitOrder() {
+            if (!state.order) { return; }
+            var title = $.trim($('#owTitle').val());
+            if (!title) { GB.toast('请填写工单标题'); $('#owTitle').focus(); return; }
+
+            var ch = state.order.ch;
+            var body = {
+                title: title,
+                category: $('#owCategory').val(),
+                priority: $('#owPriority').val(),
+                source: '多屏直播',
+                deviceId: ch.deviceId || '',
+                deviceName: deviceNameOf(ch),
+                channelId: ch.channelId || '',
+                channelName: channelName(ch),
+                content: $.trim($('#owContent').val()),
+                image: state.order.image || ''
+            };
+
+            var $btn = $('#owSubmit').prop('disabled', true).text('提交中…');
+            GB.Api.adminPost('/work-orders', body).done(function (rep) {
+                if (rep && rep.success === false) {
+                    GB.toast(rep.message || '工单提交失败');
+                    return;
+                }
+                closeOrder();
+                GB.toast('工单已提交' + (rep && rep.id ? '（#' + rep.id + '）' : ''));
+            }).fail(function (xhr) {
+                GB.fail(xhr, '工单提交');
+            }).always(function () {
+                $btn.prop('disabled', false).text('提交工单');
+            });
         }
 
         /* ============================================================
@@ -435,6 +822,7 @@
             var cell = state.cells[idx];
             cell.channel = ch;
             cell.before = {};
+            updateFoot(idx);
             setActive(idx);
             setStatus(idx, '点播中…');
             cell.$cell.find('.cell-ph .sub').text(ch.name || ch.channelId);
@@ -454,7 +842,7 @@
 
         function doStart(idx, ch, target) {
             var cell = state.cells[idx];
-            GB.Api.startLive(ch.channelId, target.ip, target.port).done(function (reply) {
+            GB.Api.startLive(ch.channelId, target.ip, target.port, state.stream).done(function (reply) {
                 if (cell.channel !== ch) { return; }
                 var st = GB.Api.statusOf(reply);
                 var hdr = GB.Api.field(reply, ['hdr', 'Hdr'], {}) || {};
@@ -607,6 +995,8 @@
             cell.channel = null;
             cell.stream = '';
             cell.attempt = 0;
+            updateFoot(idx);
+            if (state.zoomIdx === idx) { closeZoom(); }
             showVideo(idx, false);
             cell.$cell.find('.cell-ph .sub').text('点选本窗口后，点左侧通道播放');
             setStatus(idx, '待接入');
@@ -724,7 +1114,7 @@
             var id = d.deviceId || '';
             var chs = channelsOf(id);
             var name = d.alias || (chs[0] && chs[0].name) || '未命名设备';
-            var open = !state.collapsed[id];
+            var open = !!state.expandedDev[id];
             var html = '<div class="tr-row dev" data-dev="' + GB.esc(id) + '" style="padding-left:' + (8 + depth * 14) + 'px">' +
                 '<span class="tw">' + (chs.length ? (open ? '▾' : '▸') : '') + '</span>' +
                 '<span class="dot ' + (d.online ? 'on' : 'off') + '"></span>' +
@@ -744,7 +1134,7 @@
                 var cid = c.channelId || '';
                 var cname = c.name || cid;
                 html += '<div class="tr-row ch' + (isPlayingChannel(cid) ? ' playing' : '') +
-                    '" data-ch="' + GB.esc(cid) + '" data-did="' + GB.esc(id) + '"' +
+                    '" data-ch="' + GB.esc(cid) + '" data-did="' + GB.esc(id) + '" draggable="true"' +
                     ' style="padding-left:' + (8 + (depth + 1) * 14) + 'px">' +
                     '<span class="tw"></span>' +
                     '<span class="ti">🎥</span>' +
@@ -817,7 +1207,29 @@
         $('#segCount').on('click', 'button', function () {
             var n = parseInt($(this).data('n'), 10) || 4;
             applyCount(n);
+            /* 9 / 16 画面时自动切子码流，降低浏览器解码与设备推流压力；
+               切回小画面时若之前是自动切的，恢复主码流。仅对之后点播生效。 */
+            if (n >= 9 && Number($('#streamSel').val()) === 0) {
+                setStream(1, true);
+                GB.toast('多画面已自动切换为子码流（仅对之后点播生效）');
+            } else if (n <= 8 && state.streamAuto) {
+                setStream(0, false);
+                GB.toast('已恢复主码流（仅对之后点播生效）');
+            }
         });
+
+        $('#streamSel').on('change', function () {
+            var value = Number($(this).val()) === 1 ? 1 : 0;
+            setStream(value, false);
+            GB.toast(value === 1 ? '已选择子码流（仅对之后点播生效）' : '已选择主码流（仅对之后点播生效）');
+        });
+
+        function setStream(value, auto) {
+            state.stream = value;
+            state.streamAuto = !!auto;
+            $('#streamSel').val(String(value));
+            writeInt(STREAM_KEY, value);
+        }
 
         $('#wall').on('click', '.cell', function (e) {
             if ($(e.target).hasClass('close')) { return; }
@@ -826,6 +1238,72 @@
         $('#wall').on('click', '.close', function (e) {
             e.stopPropagation();
             stopCell(parseInt($(this).data('stop'), 10));
+        });
+
+        /* 画面下方：放大 / 截屏 / 下工单 */
+        $('#wall').on('click', '.cf-btn', function (e) {
+            e.stopPropagation();
+            var idx = parseInt($(this).closest('.cell').data('idx'), 10);
+            var act = String($(this).data('act') || '');
+            if (act === 'zoom') { openZoom(idx); }
+            else if (act === 'shot') { shotCell(idx); }
+            else if (act === 'order') { openOrder(idx); }
+        });
+
+        /* 双击画面直接放大 */
+        $('#wall').on('dblclick', '.cell', function (e) {
+            if ($(e.target).closest('.cf-btn').length) { return; }
+            openZoom(parseInt($(this).data('idx'), 10));
+        });
+
+        /* 通道拖拽到指定窗口 */
+        $('#tree').on('dragstart', '.tr-row.ch', function (e) {
+            var oe = e.originalEvent;
+            if (oe && oe.dataTransfer) {
+                oe.dataTransfer.effectAllowed = 'copy';
+                oe.dataTransfer.setData('text/plain', String($(this).data('ch')));
+            }
+        });
+        $('#wall').on('dragover', '.cell', function (e) {
+            e.preventDefault();
+            var oe = e.originalEvent;
+            if (oe && oe.dataTransfer) { oe.dataTransfer.dropEffect = 'copy'; }
+            $(this).addClass('dragover');
+        });
+        $('#wall').on('dragleave', '.cell', function () {
+            $(this).removeClass('dragover');
+        });
+        $('#wall').on('drop', '.cell', function (e) {
+            e.preventDefault();
+            $(this).removeClass('dragover');
+            var cid = '';
+            var oe = e.originalEvent;
+            if (oe && oe.dataTransfer) { cid = oe.dataTransfer.getData('text/plain') || ''; }
+            if (!cid) { return; }
+            var idx = parseInt($(this).data('idx'), 10);
+            if (isNaN(idx)) { return; }
+            playChannel(idx, findChannel(cid));
+        });
+
+        function findChannel(cid) {
+            for (var i = 0; i < state.channels.length; i++) {
+                if (state.channels[i].channelId === cid) { return state.channels[i]; }
+            }
+            return { channelId: cid, deviceId: '', name: cid };
+        }
+
+        $('#zoomClose').on('click', closeZoom);
+        $('#zoomMask').on('click', function (e) { if (e.target === this) { closeZoom(); } });
+        $('#owCancel').on('click', closeOrder);
+        $('#owSubmit').on('click', submitOrder);
+        $('#owMask').on('click', function (e) { if (e.target === this) { closeOrder(); } });
+        $('#owTitle').on('keydown', function (e) {
+            if (e.keyCode === 13) { submitOrder(); }
+        });
+        $(document).on('keydown', function (e) {
+            if (e.keyCode !== 27) { return; }
+            if ($('#owMask').hasClass('show')) { closeOrder(); }
+            else if ($('#zoomMask').hasClass('show')) { closeZoom(); }
         });
 
         $('#tree').on('click', '.tr-row.folder', function (e) {
@@ -839,7 +1317,7 @@
         $('#tree').on('click', '.tr-row.dev', function (e) {
             var id = String($(this).data('dev') || '');
             if (!id) { return; }
-            if (state.collapsed[id]) { delete state.collapsed[id]; } else { state.collapsed[id] = true; }
+            if (state.expandedDev[id]) { delete state.expandedDev[id]; } else { state.expandedDev[id] = true; }
             renderTree();
             e.stopPropagation();
         });
@@ -861,6 +1339,17 @@
             loadTree();
         });
 
+        /* 设备目录默认收起，点击窄栏（或按钮）展开；再次点击按钮收起 */
+        function toggleSide() {
+            var collapsed = $('#sidePanel').toggleClass('collapsed').hasClass('collapsed');
+            $('#btnSide').text(collapsed ? '›' : '‹')
+                .attr('title', collapsed ? '展开设备目录' : '收起设备目录');
+        }
+        $('#btnSide').on('click', function (e) { e.stopPropagation(); toggleSide(); });
+        $('#sidePanel').on('click', function () {
+            if ($('#sidePanel').hasClass('collapsed')) { toggleSide(); }
+        });
+
         $('#btnStopAll').on('click', function () {
             for (var i = 0; i < MAX_CELLS; i++) { stopCell(i); }
         });
@@ -868,9 +1357,23 @@
         /* ============================================================
          * 初始化
          * ============================================================ */
+        /* 恢复上次的窗口布局与码流选择 */
+        var savedLayout = readInt(LAYOUT_KEY);
+        if (savedLayout === 1 || savedLayout === 2 || savedLayout === 4 || savedLayout === 6 ||
+            savedLayout === 8 || savedLayout === 9 || savedLayout === 16) {
+            state.count = savedLayout;
+        }
+        var savedStream = readInt(STREAM_KEY);
+        if (savedStream === 0 || savedStream === 1) { state.stream = savedStream; }
+
         buildWall();
+        $('#streamSel').val(String(state.stream));
         loadTree();
         GB.Api.getActiveMediaServer().done(function (ms) { state.ms = ms; }).fail(function () { });
+        GB.Api.authMe().done(function (rep) {
+            var u = rep && rep.user;
+            state.me = u ? (u.displayName || u.username || '') : '';
+        }).fail(function () { });
     });
 </script>
 </body>

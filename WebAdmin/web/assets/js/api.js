@@ -117,14 +117,16 @@
          * @param {string} gbid  设备编码
          * @param {string} ipaddr 媒体接收地址（流媒体服务器）
          * @param {number} port   媒体接收端口
+         * @param {number} streamProfile 码流类型：0=主码流（默认），1=子码流
          */
-        startLive: function (gbid, ipaddr, port) {
+        startLive: function (gbid, ipaddr, port, streamProfile) {
             return post('/VideoSession/StartLive', {
                 hdr: {},
                 trans_proto: cfg.transProto === undefined ? 1 : cfg.transProto,
                 gbid: gbid,
                 ipaddr: ipaddr,
-                port: port
+                port: port,
+                stream_profile: Number(streamProfile) || 0
             });
         },
 
@@ -708,6 +710,59 @@
             return '/open/api/vision/snapshot?deviceId=' + encodeURIComponent(deviceId);
         },
 
+        /** 业务事件列表（含 id 与是否有联动截图） */
+        visionEvents: function (deviceId, kind, limit) {
+            var q = '?deviceId=' + encodeURIComponent(deviceId || '');
+            if (kind) { q += '&kind=' + encodeURIComponent(kind); }
+            if (limit) { q += '&limit=' + limit; }
+            return this.visionGet('/events' + q);
+        },
+
+        /** 事件联动截图 URL（直接给 <img>/新窗口使用） */
+        visionEventSnapshotUrl: function (eventId) {
+            return '/open/api/vision/event-snapshot?id=' + eventId;
+        },
+
+        /* ---------------- 人脸库 / 人脸识别记录 ---------------- */
+
+        /** 人脸库人员列表（keyword 匹配姓名/编号/部门） */
+        facePersons: function (keyword) {
+            var q = keyword ? '?keyword=' + encodeURIComponent(keyword) : '';
+            return this.adminGet('/face/persons' + q);
+        },
+
+        /** 新增 / 编辑人脸库人员（photo 为 Base64 或 dataURL；编辑不传表示不换照片） */
+        facePersonSave: function (o) {
+            return this.adminPost('/face/persons', o || {});
+        },
+
+        facePersonDelete: function (id) {
+            return this.adminDelete('/face/persons/' + encodeURIComponent(id));
+        },
+
+        /** 人员登记照片 URL */
+        facePersonPhotoUrl: function (id, stamp) {
+            return '/admin/api/face/persons/' + encodeURIComponent(id) + '/photo' +
+                (stamp ? '?t=' + encodeURIComponent(stamp) : '');
+        },
+
+        /** 人脸识别记录列表 */
+        faceRecords: function (keyword, limit, offset) {
+            var q = [];
+            if (keyword) { q.push('keyword=' + encodeURIComponent(keyword)); }
+            if (limit) { q.push('limit=' + limit); }
+            if (offset) { q.push('offset=' + offset); }
+            return this.adminGet('/face/records' + (q.length ? '?' + q.join('&') : ''));
+        },
+
+        faceRecordSnapshotUrl: function (id) {
+            return '/admin/api/face/records/' + encodeURIComponent(id) + '/snapshot';
+        },
+
+        faceRecordDelete: function (id) {
+            return this.adminDelete('/face/records/' + encodeURIComponent(id));
+        },
+
         /** 读取识别配置（检测默认参数 + 大模型配置） */
         visionConfig: function () {
             return this.visionGet('/config');
@@ -757,6 +812,11 @@
         /** 场景识别（车牌/人脸/文字/水表）：抓帧 → OpenCV 预处理 → 大模型 → 结构化 */
         visionSceneRun: function (o) {
             return this.visionPost('/scene-run', o || {});
+        },
+
+        /** 单张图片目标检测（上传图片测试）：{ imageBase64, confidence } */
+        visionDetectImage: function (o) {
+            return this.visionPost('/detect-image', o || {});
         },
 
         /** 场景识别画面 URL（kind: preview 送模图 / original 抓帧原图） */
