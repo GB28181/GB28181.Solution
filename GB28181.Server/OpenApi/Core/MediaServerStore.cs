@@ -222,6 +222,10 @@ namespace GB28181.Server.OpenApi.Core
                     {
                         cfg.WebRtcPort = request.WebRtcPort;
                     }
+                    if (request.WebRtcPortHigh > 0)
+                    {
+                        cfg.WebRtcPortHigh = request.WebRtcPortHigh;
+                    }
                     cfg.PlayBase = (request.PlayBase ?? string.Empty).Trim().TrimEnd('/');
                     cfg.App = (request.App ?? string.Empty).Trim();
                     cfg.Remark = (request.Remark ?? string.Empty).Trim();
@@ -792,6 +796,8 @@ namespace GB28181.Server.OpenApi.Core
             public string Remark { get; set; }
             /// <summary>内置流媒体 WebRTC 对外通告端口（本地绑定 = 端口-1）；第三方忽略</summary>
             public int WebRtcPort { get; set; }
+            /// <summary>内置流媒体 WebRTC 媒体端口区间终点（含），与 WebRtcPort 一起决定最大并发路数；0 表示用默认值</summary>
+            public int WebRtcPortHigh { get; set; }
             /// <summary>内置流媒体录像根目录（相对路径解析到应用目录下）；第三方忽略</summary>
             public string RecordDir { get; set; }
         }
@@ -885,10 +891,10 @@ namespace GB28181.Server.OpenApi.Core
                         {
                             Id = "builtin-local", Name = "内置流媒体（本机）", Type = "builtin",
                             ApiBase = "http://127.0.0.1:8038", Secret = "",
-                            MediaIp = "127.0.0.1", RtpPort = 9010, WebRtcPort = 23046,
+                            MediaIp = "127.0.0.1", RtpPort = 9010, WebRtcPort = 23046, WebRtcPortHigh = 23146,
                             PlayBase = "http://127.0.0.1:8038", App = "rtp", Active = true,
                             RecordDir = "file",
-                            Remark = "平台内置：独立端口 HTTP 8038 + RTP 9010 + WebRTC 23046，可与 ZLM 同时运行"
+                            Remark = "平台内置：独立端口 HTTP 8038 + RTP 9010 + WebRTC 23046-23146，可与 ZLM 同时运行"
                         },
                         new ServerConfig
                         {
@@ -987,7 +993,8 @@ namespace GB28181.Server.OpenApi.Core
                 App = s.App ?? string.Empty,
                 Active = s.Active,
                 Remark = s.Remark ?? string.Empty,
-                WebRtcPort = s.WebRtcPort
+                WebRtcPort = s.WebRtcPort,
+                WebRtcPortHigh = s.WebRtcPortHigh
             };
 
             int interval;
@@ -1036,7 +1043,8 @@ namespace GB28181.Server.OpenApi.Core
                 Message = x.Message,
                 ProbeIntervalSeconds = x.ProbeIntervalSeconds,
                 ProbeScheduleEnabled = x.ProbeScheduleEnabled,
-                WebRtcPort = x.WebRtcPort
+                WebRtcPort = x.WebRtcPort,
+                WebRtcPortHigh = x.WebRtcPortHigh
             };
         }
     }
@@ -1068,6 +1076,8 @@ namespace GB28181.Server.OpenApi.Core
         public int ProbeIntervalSeconds { get; set; }
         public bool ProbeScheduleEnabled { get; set; }
         public int WebRtcPort { get; set; }
+        /// <summary>内置流媒体 WebRTC 媒体端口区间终点（含）；0 表示服务器用默认值</summary>
+        public int WebRtcPortHigh { get; set; }
     }
 
     /// <summary>服务器清单 + 当前使用项</summary>

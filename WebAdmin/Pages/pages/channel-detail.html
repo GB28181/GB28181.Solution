@@ -936,9 +936,11 @@
             if (!gbid) { GB.toast('未获取到通道信息，请从通道列表进入'); return; }
             if (!ip || !port) { GB.toast('流媒体服务器未配置收流地址'); return; }
 
-            // 重新点播前先停掉上一次的会话与播放器：否则旧通道会继续推流（最长到心跳超时），
-            // 旧画面和旧参数也会残留到新流就绪之前；等 Stop 返回再发新 INVITE，避免新旧会话打交叉。
-            stopPreview(begin);
+            // 重新点播只重置本端播放器，不下发 Stop：设备流是平台级共享的，
+            // 之前的会话如果还活着，StartLive 会直接复用，画面秒出；
+            // 真死了（设备已停推）服务端会自己识别并重新协商，不需要用户先按一次「停止」。
+            resetLocalPlayer();
+            begin();
 
             function begin() {
                 var $btn = $('#btnStart').prop('disabled', true).text('请求中…');
@@ -1017,9 +1019,8 @@
             }
         }
 
-        /** 停止预览；cb 存在时在 Stop 请求结束（成功或失败）后回调，用于「先停旧会话再点播」 */
-        function stopPreview(cb) {
-            var done = function () { if (typeof cb === 'function') { cb(); } };
+        /** 只清理本端播放状态（播放器 / 遮罩 / 地址 / 保活），不向服务端下发 Stop */
+        function resetLocalPlayer() {
             playSeq++;   // 让仍在异步取地址的回调失效，避免停止后又被重新拉流
             stopKeepAlive();
             stopPlayers();
@@ -1029,6 +1030,12 @@
             playUrls = { stream: '', flv: '', hls: '' };
             showPlayAddr('');
             setState('未开始');
+        }
+
+        /** 停止预览；cb 存在时在 Stop 请求结束（成功或失败）后回调 */
+        function stopPreview(cb) {
+            var done = function () { if (typeof cb === 'function') { cb(); } };
+            resetLocalPlayer();
             if (!session) { done(); return; }
             var s = session;
             session = null;
@@ -1391,17 +1398,31 @@
             $('#statBar .v').text('—');
         }
         /**
-         * 起播等待提示：FLV/HLS 没有补发关键帧，必须等下一个关键帧才能解码。
-         * 摄像机 I 帧间隔大的通道（实测有 12.7 秒的）要等十几秒，先给出提示避免被当成播放失败。
-         * 首帧真正解出来（loadeddata / playing）后再显示画面。
+         * 起播等待提示：首次出图前叠加覆盖层，避免用户把黑屏当成播放失败。
+         * FLV 会补发 GOP 缓存，正常情况下 1~2 秒出图；HLS 必须等下一个关键帧切出首个切片，
+         * I 帧间隔大的通道（实测有 12.7 秒的）要等十几秒。
+         * 超过 20 秒仍未出图就明确提示失败并给出重试入口，不能一直无反馈地等下去。
          */
-        function waitForKeyFrame(seq) {
+        var KeyFrameWaitTimeoutMs = 20000;
+        function waitForKeyFrame(seq, timeoutMs) {
+            var limit = timeoutMs || KeyFrameWaitTimeoutMs;
             // 视频元素保持可见再叠覆盖层：display:none 的视频在部分浏览器里不出首帧事件
             $('#placeholder').hide();
             $('#video').show();
             showMask('正在等待关键帧', '当前通道需从下一个关键帧开始解码，等待时间取决于摄像机的 I 帧间隔，请稍候…', null);
             var v = $('#video')[0];
+            var timer = setTimeout(function () {
+                if (seq !== playSeq) { return; }
+                v.removeEventListener('loadeddata', onReady);
+                v.removeEventListener('playing', onReady);
+                GB.log('#logBox', '等待关键帧超时（' + (limit / 1000) + ' 秒）仍未出图', 'err');
+                setState('等待超时', 'off');
+                showMask('仍未收到关键帧',
+                    '已等待 ' + (limit / 1000) + ' 秒仍未收到可解码的关键帧：可能是摄像机 I 帧间隔过大，或设备未响应关键帧请求。可点「重新点播」，或先点右侧「关键帧」按钮再试。',
+                    function () { playCurrent(); }, '重新点播');
+            }, limit);
             function onReady() {
+                clearTimeout(timer);
                 v.removeEventListener('loadeddata', onReady);
                 v.removeEventListener('playing', onReady);
                 if (seq !== playSeq) { return; }
@@ -1545,11 +1566,12 @@
                         if (hlsPlayer === hp) { hlsPlayer = null; }
                         showMask('点播未完成', msg, function () { playCurrent(); });
                     });
-                    waitForKeyFrame(seq);
+                    // HLS 要等下一个关键帧切出首个切片，I 帧间隔 12 秒的通道可能 25 秒才出图
+                    waitForKeyFrame(seq, 40000);
                     hp.attachMedia(v);
                     hp.loadSource(url);
                 } else if (v.canPlayType('application/vnd.apple.mpegurl')) {
-                    waitForKeyFrame(seq);
+                    waitForKeyFrame(seq, 40000);
                     v.src = url;
                     safePlay(v.play());
                 } else {

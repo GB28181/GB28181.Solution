@@ -45,6 +45,18 @@ namespace GB28181.BuiltInMedia
         public Guid Id => _id;
         public bool IsRunning => _running;
 
+        /// <summary>是否已切出至少一个切片（起播前为 false，此时需要向设备催关键帧）。</summary>
+        public bool HasSegment
+        {
+            get
+            {
+                lock (_sync)
+                {
+                    return _segments.Count > 0;
+                }
+            }
+        }
+
         public HlsSession(BuiltInStream stream, ILog log)
         {
             _stream = stream;

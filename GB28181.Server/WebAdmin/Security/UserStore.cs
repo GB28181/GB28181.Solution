@@ -70,6 +70,7 @@ namespace GB28181.Server.WebAdmin.Security
             new PermissionItem { Group = "监控中心", Path = "/pages/live-wall.html", Name = "多屏直播" },
             new PermissionItem { Group = "监控中心", Path = "/pages/video-square.html", Name = "视频广场" },
             new PermissionItem { Group = "监控中心", Path = "/pages/cloud-record.html", Name = "云录像记录" },
+            new PermissionItem { Group = "监控中心", Path = "/pages/play-record.html", Name = "播放记录" },
             new PermissionItem { Group = "监控中心", Path = "/pages/work-order.html", Name = "客服工单" },
             new PermissionItem { Group = "监控中心", Path = "/pages/device-log.html", Name = "设备日志" },
             new PermissionItem { Group = "停车场管理", Path = "/pages/plate-record.html", Name = "车牌识别记录" },
@@ -107,10 +108,19 @@ namespace GB28181.Server.WebAdmin.Security
                 {
                     InsertRoleIfMissing(conn, AdminRoleCode, "超级管理员", "拥有全部菜单与账号管理权限", "*", true, now);
                     InsertRoleIfMissing(conn, "operator", "运维人员",
-                        "设备监控与日志查看", "/pages/device.html,/pages/device-map.html,/pages/live-wall.html,/pages/video-square.html,/pages/device-log.html",
+                        "设备监控与日志查看", "/pages/device.html,/pages/device-map.html,/pages/live-wall.html,/pages/video-square.html,/pages/device-log.html,/pages/play-record.html",
                         true, now);
                     InsertRoleIfMissing(conn, "viewer", "只读用户", "仅查看设备日志",
                         "/pages/device-log.html", true, now);
+
+                    // 已存在的库不会重建内置角色：把新增的「播放记录」菜单幂等补给运维人员
+                    using (SqliteCommand migrate = conn.CreateCommand())
+                    {
+                        migrate.CommandText = @"UPDATE gb_role SET permissions = permissions || ',/pages/play-record.html', updated_at = $t
+WHERE code = 'operator' AND permissions NOT LIKE '%/pages/play-record.html%';";
+                        migrate.Parameters.AddWithValue("$t", now);
+                        migrate.ExecuteNonQuery();
+                    }
 
                     using (SqliteCommand check = conn.CreateCommand())
                     {

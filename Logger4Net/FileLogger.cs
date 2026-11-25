@@ -14,8 +14,9 @@ namespace GB28181.Logger4Net
     /// <para>相对原实现（每条 AppendText 开/关流 + 全局锁）的优化：</para>
     /// <para>1. 有界异步队列（<see cref="MaxQueueItems"/>，满丢最旧）——日志调用不阻塞业务线程；</para>
     /// <para>2. 常驻 StreamWriter + 按 <see cref="FlushIntervalSeconds"/> 周期刷盘，不再每条开/关文件；</para>
-    /// <para>3. 按天分文件 + 单文件 <see cref="MaxFileSizeBytes"/> 滚动（log_yyyy-MM-dd.txt → _1/_2/…）；</para>
-    /// <para>4. 进程退出（ProcessExit）刷盘兜底，日志尾部不丢。</para>
+    /// <para>3. 所有类别统一落到 <see cref="LogDirectory"/> 一个文件夹，按天分文件 + 单文件 <see cref="MaxFileSizeBytes"/> 滚动（log_yyyy-MM-dd.txt → _1/_2/…）；</para>
+    /// <para>4. 超过 <see cref="RetentionDays"/> 天的日志由后台任务自动清理；</para>
+    /// <para>5. 进程退出（ProcessExit）刷盘兜底，日志尾部不丢。</para>
     /// </summary>
     public class FileLogger : Logger
     {
@@ -33,6 +34,16 @@ namespace GB28181.Logger4Net
         public static int FlushIntervalSeconds = 2;
         /// <summary>异步落盘队列上限（满丢最旧）</summary>
         public static int MaxQueueItems = 5000;
+
+        /// <summary>
+        /// 日志根目录：所有类别（RpcServer / Persistence / sipregistrar ...）统一落到这一个文件夹，
+        /// 不再按类别分子目录。默认 &lt;程序目录&gt;/Logs，与容器挂载的 /app/Logs 对应。
+        /// </summary>
+        public static string LogDirectory = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Logs");
+        /// <summary>日志保留天数：大于 0 时后台自动删除过期文件，小于等于 0 表示永久保留</summary>
+        public static int RetentionDays = 7;
+        /// <summary>过期清理任务执行周期（小时）</summary>
+        public static int CleanupIntervalHours = 6;
 
         public static event Action<string> OnTrace;
 
@@ -112,6 +123,116 @@ namespace GB28181.Logger4Net
 
         #endregion
 
+        #region 配置与过期清理
+
+        /// <summary>
+        /// 由启动代码注入日志配置（目录 / 保留天数 / 单文件大小）。需在首次写日志前调用。
+        /// </summary>
+        /// <param name="directory">日志目录；相对路径按程序目录解析；为空则保持默认</param>
+        /// <param name="retentionDays">保留天数，小于等于 0 表示永久保留</param>
+        /// <param name="maxFileSizeBytes">单文件滚动上限（字节），小于等于 0 表示用默认值</param>
+        public static void Configure(string directory, int retentionDays, long maxFileSizeBytes)
+        {
+            if (!string.IsNullOrWhiteSpace(directory))
+            {
+                LogDirectory = Path.IsPathRooted(directory)
+                    ? directory
+                    : Path.Combine(AppDomain.CurrentDomain.BaseDirectory, directory);
+            }
+            RetentionDays = retentionDays;
+            if (maxFileSizeBytes > 0 && maxFileSizeBytes <= int.MaxValue)
+            {
+                MaxFileSizeBytes = (int)maxFileSizeBytes;
+            }
+        }
+
+        private static Task _cleanupTask;
+        private static readonly object _cleanupStartLock = new object();
+
+        /// <summary>启动后台清理任务：立即清理一次，之后按 <see cref="CleanupIntervalHours"/> 周期执行。</summary>
+        public static void StartRetentionCleanup()
+        {
+            if (_cleanupTask != null)
+            {
+                return;
+            }
+            lock (_cleanupStartLock)
+            {
+                if (_cleanupTask == null)
+                {
+                    _cleanupTask = Task.Run(CleanupLoopAsync);
+                }
+            }
+        }
+
+        private static async Task CleanupLoopAsync()
+        {
+            while (true)
+            {
+                try
+                {
+                    CleanupExpiredLogs();
+                }
+                catch
+                {
+                    // 清理失败不影响业务
+                }
+                int hours = CleanupIntervalHours > 0 ? CleanupIntervalHours : 6;
+                try { await Task.Delay(TimeSpan.FromHours(hours)).ConfigureAwait(false); } catch { }
+            }
+        }
+
+        /// <summary>删除 <see cref="LogDirectory"/> 下超过 <see cref="RetentionDays"/> 天的日志文件，返回删除数量。</summary>
+        public static int CleanupExpiredLogs()
+        {
+            if (RetentionDays <= 0)
+            {
+                return 0;
+            }
+            string dir = LogDirectory;
+            if (!Directory.Exists(dir))
+            {
+                return 0;
+            }
+            DateTime limit = DateTime.Now.AddDays(-RetentionDays);
+            int removed = 0;
+            foreach (string file in Directory.GetFiles(dir, "log_*.txt"))
+            {
+                try
+                {
+                    if (string.Equals(file, _currentWriterPath, StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;   // 正在写入的当天文件不删
+                    }
+                    if (File.GetLastWriteTime(file) < limit)
+                    {
+                        File.Delete(file);
+                        removed++;
+                    }
+                }
+                catch
+                {
+                    // 单个文件被占用/无权限时跳过
+                }
+            }
+            return removed;
+        }
+
+        /// <summary>
+        /// 只写文件、不重复输出控制台（供 Microsoft.Extensions.Logging 桥接使用，
+        /// 框架日志已由控制台 Provider 输出，这里只负责并入统一日志文件）。
+        /// </summary>
+        public static void WriteFile(LogLevel level, string category, string message)
+        {
+            if (Status == LogStatus.Stoped || (Level & level) != level)
+            {
+                return;
+            }
+            EnqueueFile(level, string.IsNullOrEmpty(category) ? "system" : category, message);
+        }
+
+        #endregion
+
         #region 核心：级别过滤 + 双通道 + 异步落盘
 
         private static void AppendLog(LogLevel level, string category, string message)
@@ -136,13 +257,19 @@ namespace GB28181.Logger4Net
             }
             if ((OutputMode & LogOutputMode.File) == LogOutputMode.File)
             {
-                string line = string.Format("[{0}][{1}][{2}]: {3}", DateTime.Now.ToString(TimeFormat), level, category, message);
-                Enqueue(new LogRecord(category, line));
+                EnqueueFile(level, category, message);
             }
             if ((OutputMode & LogOutputMode.Trace) == LogOutputMode.Trace)
             {
                 OnTrace?.Invoke(message);
             }
+        }
+
+        /// <summary>把一条日志按文件行格式入队（仅写文件通道）。</summary>
+        private static void EnqueueFile(LogLevel level, string category, string message)
+        {
+            string line = string.Format("[{0}][{1}][{2}]: {3}", DateTime.Now.ToString(TimeFormat), level, category, message ?? "");
+            Enqueue(new LogRecord(category, line));
         }
 
         private static void WriteToConsole(LogLevel level, string line)
@@ -221,7 +348,7 @@ namespace GB28181.Logger4Net
                     }
                     while (reader.TryRead(out LogRecord rec))
                     {
-                        StreamWriter w = GetCurrentWriter(rec.Category, DateTime.Now);
+                        StreamWriter w = GetCurrentWriter(DateTime.Now);
                         if (w == null)
                         {
                             continue;
@@ -231,7 +358,7 @@ namespace GB28181.Logger4Net
                         _currentWriterBytes += rec.Line.Length + 2;
                         if (_currentWriterBytes >= MaxFileSizeBytes)
                         {
-                            RotateWriter(rec.Category, DateTime.Now);
+                            RotateWriter(DateTime.Now);
                         }
                     }
                     FlushIfNeeded();
@@ -249,14 +376,15 @@ namespace GB28181.Logger4Net
 
         private static readonly object _writerLock = new object();
         private static StreamWriter _currentWriter;
-        private static string _currentWriterKey;   // "category|yyyy-MM-dd|n"
+        private static string _currentWriterKey;   // "yyyy-MM-dd|n"
+        private static string _currentWriterPath;  // 当前正在写的文件（清理时跳过）
         private static long _currentWriterBytes;
         private static DateTime _lastFlush = DateTime.MinValue;
 
-        private static StreamWriter GetCurrentWriter(string category, DateTime now)
+        private static StreamWriter GetCurrentWriter(DateTime now)
         {
             string dateStr = now.ToString("yyyy-MM-dd");
-            string key = category + "|" + dateStr + "|0";
+            string key = dateStr + "|0";
             lock (_writerLock)
             {
                 if (_currentWriter != null && _currentWriterKey == key)
@@ -264,29 +392,28 @@ namespace GB28181.Logger4Net
                     return _currentWriter;
                 }
                 CloseWriter();
-                string dir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Log", category);
-                Directory.CreateDirectory(dir);
-                string file = Path.Combine(dir, "log_" + dateStr + ".txt");
+                Directory.CreateDirectory(LogDirectory);
+                string file = Path.Combine(LogDirectory, "log_" + dateStr + ".txt");
                 _currentWriter = CreateWriter(file);
                 _currentWriterKey = key;
+                _currentWriterPath = file;
                 _currentWriterBytes = new FileInfo(file).Length;
                 return _currentWriter;
             }
         }
 
-        private static void RotateWriter(string category, DateTime now)
+        private static void RotateWriter(DateTime now)
         {
             lock (_writerLock)
             {
                 CloseWriter();
-                string dir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Log", category);
-                Directory.CreateDirectory(dir);
+                Directory.CreateDirectory(LogDirectory);
                 string baseName = "log_" + now.ToString("yyyy-MM-dd");
                 int idx = 1;
                 string file;
                 while (true)
                 {
-                    file = Path.Combine(dir, baseName + "_" + idx + ".txt");
+                    file = Path.Combine(LogDirectory, baseName + "_" + idx + ".txt");
                     if (!File.Exists(file))
                     {
                         break;
@@ -294,7 +421,8 @@ namespace GB28181.Logger4Net
                     idx++;
                 }
                 _currentWriter = CreateWriter(file);
-                _currentWriterKey = category + "|" + now.ToString("yyyy-MM-dd") + "|" + idx;
+                _currentWriterKey = now.ToString("yyyy-MM-dd") + "|" + idx;
+                _currentWriterPath = file;
                 _currentWriterBytes = 0;
             }
         }

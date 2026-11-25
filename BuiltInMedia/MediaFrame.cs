@@ -10,24 +10,27 @@ namespace GB28181.BuiltInMedia
         public readonly byte Kind;
         public readonly byte[] Data;
         public readonly byte Codec;
+        /// <summary>源 PS PES 的 PTS（90kHz），-1 表示未知；用于按源时间轴生成 RTP/FLV 时间戳。</summary>
+        public readonly long Pts90k;
 
         public bool IsVideo => Kind == 0;
 
-        private MediaFrame(byte kind, byte[] data, byte codec)
+        private MediaFrame(byte kind, byte[] data, byte codec, long pts90k)
         {
             Kind = kind;
             Data = data;
             Codec = codec;
+            Pts90k = pts90k;
         }
 
-        public static MediaFrame Video(byte[] data)
+        public static MediaFrame Video(byte[] data, long pts90k = -1)
         {
-            return new MediaFrame(0, data, 0);
+            return new MediaFrame(0, data, 0, pts90k);
         }
 
-        public static MediaFrame Audio(byte[] data, byte codec)
+        public static MediaFrame Audio(byte[] data, byte codec, long pts90k = -1)
         {
-            return new MediaFrame(1, data, codec);
+            return new MediaFrame(1, data, codec, pts90k);
         }
     }
 

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Threading.Tasks;
 using GB28181.Logger4Net;
 using GB28181.Server.Data;
+using GB28181.Server.OpenApi.Services;
 using GB28181.Servers;
 using GB28181.Server.Utils;
 using Grpc.Core;
@@ -78,124 +79,27 @@ namespace GB28181.Service.Protos.Video
                     });
                 }
 
-                // 同一通道只向设备要一路流：已有存活会话时直接复用，不再发 INVITE。
-                // 平台内的多观众 / 多协议播放由流媒体服务器分发，不需要设备重复推流。
-                // ReserveLiveSession 同时承担并发占位：同通道两个并发请求不会各发一路 INVITE。
-                LiveSessionInfo live = _sipServiceDirector.ReserveLiveSession(request.Gbid, out bool canNegotiate);
-                if (live != null)
+                // 统一入口：能复用已有会话就直接返回，否则向设备发 INVITE 并登记。
+                // gRPC / REST / 智能分析各点播入口共用 LiveStreamProvider，避免多份实现行为走样。
+                LiveStreamProvider.LiveStreamResult stream = LiveStreamProvider.Acquire(
+                    _sipServiceDirector, request.Gbid, request.Ipaddr, request.Port, request.StreamProfile,
+                    text => logger.Info("StartLive: " + text));
+                if (!stream.Success)
                 {
-                    /* 复用前必须校验媒体接收地址：切换流媒体服务器（内置 9010 ↔ ZLM 9000）或改收流端口后，
-                       设备仍在往旧地址推流；此时复用会让新服务器上一路流都没有（表现为黑屏）。
-                       只有接收地址一致才复用，否则结束旧会话重新协商。 */
-                    bool sameTarget = string.Equals(live.RecvIp ?? string.Empty, request.Ipaddr ?? string.Empty,
-                                                    StringComparison.OrdinalIgnoreCase)
-                                      && live.RecvPort == request.Port;
-                    if (!sameTarget)
-                    {
-                        logger.Info("StartLive: 媒体接收地址已变化（" + live.RecvIp + ":" + live.RecvPort + " → "
-                                    + request.Ipaddr + ":" + request.Port + "），结束旧会话后重新协商，通道=" + request.Gbid);
-                        if (_sipServiceDirector.Stop(request.Gbid, live.SessionId))
-                        {
-                            PlaySessionRecorder.RecordStop(live.SessionId, "BYE");
-                        }
-                        // 无论设备是否应答 BYE，都要摘掉缓存，否则下次仍然被复用
-                        _sipServiceDirector.RemoveLiveSession(request.Gbid, live.SessionId);
-                        // 重新占位；并发情况下若另一路刚好协商完成，则直接复用它的结果
-                        live = _sipServiceDirector.ReserveLiveSession(request.Gbid, out canNegotiate);
-                    }
-                    else
-                    {
-                        logger.Info("StartLive: 复用已有会话，通道=" + request.Gbid + "，sessionid=" + live.SessionId);
-                    }
-
-                    if (live != null)
-                    {
-                        return Task.FromResult(new StartLiveReply
-                        {
-                            Ipaddr = live.Ipaddr,
-                            Port = live.Port,
-                            Ssrc = live.Ssrc,
-                            Hdr = new Header { Sessionid = live.SessionId, Sequence = live.Sequence },
-                            Status = new Status { Code = 200, Msg = "Reuse Existing Session" }
-                        });
-                    }
-                }
-                if (!canNegotiate)
-                {
-                    // 同通道另一个请求正在建立会话，等待超时：直接失败，避免重复要流
-                    logger.Warn("StartLive: 同通道会话正在建立中，请稍后重试: " + request.Gbid);
+                    logger.Warn("StartLive: " + stream.Message);
                     return Task.FromResult(new StartLiveReply
                     {
-                        Status = new Status { Code = 408, Msg = "同通道会话正在建立中，请稍后重试: " + request.Gbid }
+                        Status = new Status { Code = stream.ErrorCode, Msg = stream.Message }
                     });
                 }
-
-                var reqeustProcessResult = _sipServiceDirector.RealVideoReq(request.Gbid, new int[] { request.Port },
-                    request.Ipaddr, request.StreamProfile);
-                if (reqeustProcessResult == null)
+                var resReply = new StartLiveReply
                 {
-                    _sipServiceDirector.AbortLiveSession(request.Gbid);
-                    return Task.FromResult(new StartLiveReply
-                    {
-                        Status = new Status
-                        {
-                            Code = 404,
-                            Msg = "设备未应答或拒绝了点播请求（超时或回非 2xx，常见原因：超过最大并发路数）: " + request.Gbid
-                        }
-                    });
-                }
-
-                // SIP 侧已在 WaitRequestResult 内限定超时，这里再兜一层，避免异常信息外泄
-                reqeustProcessResult.Wait(System.TimeSpan.FromSeconds(25));
-                if (reqeustProcessResult.IsFaulted || !reqeustProcessResult.IsCompleted)
-                {
-                    _sipServiceDirector.AbortLiveSession(request.Gbid);
-                    logger.Warn("StartLive: 等待设备响应失败或超时: " + request.Gbid);
-                    return Task.FromResult(new StartLiveReply
-                    {
-                        Status = new Status { Code = 408, Msg = "等待设备响应失败或超时: " + request.Gbid }
-                    });
-                }
-
-                //get the response .
-                if (reqeustProcessResult.Result == null)
-                {
-                    // RealVideoReq 超时/回非 2xx 时返回 null（Task 本身是成功完成的）
-                    _sipServiceDirector.AbortLiveSession(request.Gbid);
-                    logger.Warn("StartLive: 设备未应答点播请求（超时或回非 2xx）: " + request.Gbid);
-                    return Task.FromResult(new StartLiveReply
-                    {
-                        Status = new Status { Code = 408, Msg = "设备未应答点播请求（超时或回非 2xx）: " + request.Gbid }
-                    });
-                }
-                var resReply = new StartLiveReply()
-                {
-                    Ipaddr = reqeustProcessResult.Result.Item1,
-                    Port = reqeustProcessResult.Result.Item2,
-                    Hdr = GetHeaderBySipHeader(reqeustProcessResult.Result.Item3),
-                    // 设备 200 OK 里如果回了 y=SSRC，控制台可直接用它拼 ZLM 播放地址
-                    Ssrc = _sipServiceDirector.GetSessionSsrc(request.Gbid),
-                    Status = new Status()
-                    {
-                        Code = 200,
-                        Msg = "Request Successful!"
-                    }
+                    Ipaddr = stream.Ipaddr,
+                    Port = stream.Port,
+                    Ssrc = stream.Ssrc,
+                    Hdr = new Header { Sessionid = stream.SessionId, Sequence = stream.Sequence },
+                    Status = new Status { Code = 200, Msg = stream.Message }
                 };
-                //add Video Session Alive
-                TrackSession(request.Gbid, resReply.Hdr.Sessionid, "LIVE", resReply.Ipaddr, resReply.Port);
-                // 记住这一路会话，后续同通道点播直接复用（把占位替换为真实会话信息）
-                _sipServiceDirector.CompleteLiveSession(request.Gbid, new LiveSessionInfo
-                {
-                    SessionId = resReply.Hdr == null ? null : resReply.Hdr.Sessionid,
-                    Ipaddr = resReply.Ipaddr,
-                    Port = resReply.Port,
-                    Ssrc = resReply.Ssrc,
-                    Sequence = resReply.Hdr == null ? 0 : resReply.Hdr.Sequence,
-                    LastUsed = DateTime.Now,
-                    // 记下本次下发给设备的媒体接收地址，后续复用前据此判断是否需要重新协商
-                    RecvIp = request.Ipaddr,
-                    RecvPort = request.Port
-                });
                 logger.Debug("StartLive: resReply=" + resReply.ToString());
                 return Task.FromResult(resReply);
             }
@@ -477,10 +381,14 @@ namespace GB28181.Service.Protos.Video
                     });
                 }
 
+                bool keepDeviceStream = false;
                 switch (request.BusinessType)
                 {
                     case BusinessType.BtLiveplay:
-                        tf = _sipServiceDirector.Stop(request.Gbid, request.Hdr.Sessionid);
+                        // 设备流是平台级共享的：这一路还有别的观看端时，只让调用方自己的播放器停下，
+                        // 不下发 BYE。否则一个用户点「停止」会把正在看同一通道的所有人一起掐断。
+                        keepDeviceStream = HasOtherViewers(request.Gbid);
+                        tf = keepDeviceStream || _sipServiceDirector.Stop(request.Gbid, request.Hdr.Sessionid);
                         break;
                     case BusinessType.BtPlayback:
                         tf = _sipServiceDirector.BackVideoStopPlayingControlReq(request.Gbid, request.Hdr.Sessionid);
@@ -493,14 +401,16 @@ namespace GB28181.Service.Protos.Video
                         tf = _sipServiceDirector.Stop(request.Gbid, request.Hdr.Sessionid);
                         break;
                 }
-                if (tf)
+                if (tf && !keepDeviceStream)
                 {
                     // 只有真正停掉的会话才写结束标记；保活记录由 director 在 Stop 内摘除
                     PlaySessionRecorder.RecordStop(request.Hdr.Sessionid, "BYE");
                     // 停掉的是当前复用的实时会话时，同步清掉缓存，下次点播才会重新协商
                     _sipServiceDirector.RemoveLiveSession(request.Gbid, request.Hdr.Sessionid);
                 }
-                msg = tf ? "Stop Successful!" : "Stop Failed!";
+                msg = keepDeviceStream
+                    ? "Stop Successful!（已停止本端播放，其他观看端继续）"
+                    : (tf ? "Stop Successful!" : "Stop Failed!");
                 var reply = new StopReply()
                 {
                     Status = new Status()
@@ -525,6 +435,26 @@ namespace GB28181.Service.Protos.Video
                 };
                 return Task.FromResult(reply);
             }
+        }
+
+        /// <summary>
+        /// 这一路实时流是否还有别的观看端（HTTP-FLV / WS-FLV / WebRTC / HLS）。
+        /// 只有内置流媒体能给出准确数字；用外部流媒体时返回 false，保持原来的停止语义。
+        /// </summary>
+        private bool HasOtherViewers(string gbid)
+        {
+            LiveSessionInfo live;
+            if (!_sipServiceDirector.TryGetLiveSession(gbid, out live) || live.Ssrc == 0)
+            {
+                return false;
+            }
+            int viewers = GB28181.BuiltInMedia.BuiltInMediaHooks.GetViewerCount(live.Ssrc);
+            if (viewers <= 0)
+            {
+                return false;
+            }
+            logger.Info("Stop: 通道 " + gbid + " 还有 " + viewers + " 个观看端，保留设备流（不下发 BYE）");
+            return true;
         }
 
         private Header GetHeaderBySipHeader(GB28181.SIPHeader sipHeader)

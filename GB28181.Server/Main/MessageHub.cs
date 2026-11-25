@@ -44,6 +44,28 @@ namespace GB28181.Server.Main
 
         private SIPAccount _SIPAccount;
 
+        /// <summary>
+        /// 取 DMS（devicemanagementservice）地址。该服务是本项目预留的外部微服务，
+        /// 正式部署里并不存在；未配置环境变量时返回 false，调用方直接跳过。
+        /// 注意：gRPC 要求 http/https 前缀，历史配置常写成 host:port，
+        /// 直接传给 GrpcChannel.ForAddress 会被当成 scheme 解析而抛
+        /// "No address resolver configured for the scheme 'devicemanagementservice'"。
+        /// </summary>
+        private static bool TryGetDmsAddress(out string address)
+        {
+            address = EnvironmentVariables.DeviceManagementServiceAddress;
+            if (string.IsNullOrWhiteSpace(address))
+            {
+                return false;
+            }
+            if (!address.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+                && !address.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            {
+                address = "http://" + address;
+            }
+            return true;
+        }
+
         public MessageHub(ISipMessageCore sipCoreMessageService, ISIPMonitorCore sIPMonitorCore, ISIPRegistrarCore sipRegistrarCore)
         {
             _sipCoreMessageService = sipCoreMessageService;
@@ -61,6 +83,13 @@ namespace GB28181.Server.Main
             }
             if (GBSIPTransactions.TryGetValue(obj.DeviceID, out SIPTransaction _SIPTransaction))
             {
+                // DMS 未配置时下面整段（DMS 建档 + NATS 设备事件）都无事可做：
+                // 目录里有几个通道就会抛几次 "No address resolver configured..."，
+                // 一次目录上报能刷十几条日志，直接跳过。
+                if (!TryGetDmsAddress(out string _))
+                {
+                    return;
+                }
                 try
                 {
                     obj.DeviceList.Items.FindAll(item => item != null).ForEach(catalogItem =>
@@ -130,12 +159,22 @@ namespace GB28181.Server.Main
             SetSIPService(msg, state);
         }
 
+        /// <summary>同一设备最近一次上报的 SIP 服务状态（心跳每次都报 Complete，只在变化时打日志）</summary>
+        private readonly ConcurrentDictionary<string, ServiceStatus> _lastSipServiceState =
+            new ConcurrentDictionary<string, ServiceStatus>(StringComparer.OrdinalIgnoreCase);
+
         /// <summary>
         /// 设置sip服务状态
         /// </summary>
         /// <param name="state">sip状态</param>
         private void SetSIPService(string msg, ServiceStatus state)
         {
+            // 设备每 60 秒心跳一次，状态基本恒为 Complete：去重后避免心跳刷屏
+            if (_lastSipServiceState.TryGetValue(msg, out ServiceStatus last) && last == state)
+            {
+                return;
+            }
+            _lastSipServiceState[msg] = state;
             logger.Debug("SIP Service Status: " + msg + "," + state);
         }
 
@@ -238,53 +277,56 @@ namespace GB28181.Server.Main
                 //devicemanagementservice 是预留的服务标识(暂命名为设备管理服务).目前没有这个服务.
                 //需要你的微服务架构中实现一个设备资产以及一个配置管理服务(或者二合一的资源管服务)
                 //以达到两个目的：1、用来为当前GB服务提供启动配置，2、为GB收到注册的设备/平台信息，提供全平台的统一的存储服务.
-                string GBServerChannelAddress = EnvironmentVariables.DeviceManagementServiceAddress ?? "devicemanagementservice:8080";
-                logger.Debug("Device Management Service Address: " + GBServerChannelAddress);
-                var channel = GrpcChannel.ForAddress(GBServerChannelAddress);
-                var client = new DevicesManager.DevicesManagerClient(channel);
-                var _rep = new QueryGBDeviceByGBIDsResponse();
-                var req = new QueryGBDeviceByGBIDsRequest();
-                logger.Debug("OnAlarmReceived Alarm: " + JsonConvert.SerializeObject(alarm));
-                req.GbIds.Add(alarm.DeviceID);
-                // 加超时：DMS 不可达时不能把 SIP 消息分发线程长时间阻塞在这里
-                _rep = client.QueryGBDeviceByGBIDs(req, deadline: DateTime.UtcNow.AddSeconds(2));
-                if (_rep.Devices != null && _rep.Devices.Count > 0)
+                //未配置时整段跳过：DMS 查询与历史 NATS 转发都依赖它，继续执行只会每条报警抛一次异常。
+                if (TryGetDmsAddress(out string dmsAddress))
                 {
-                    alm.DeviceID = _rep.Devices[0].GBID;
-                    alm.DeviceName = _rep.Devices[0].Name;
-                    logger.Debug("QueryGBDeviceByGBIDsRequest-Alarm .Devices: " + _rep.Devices[0].ToString());
-                }
-                else
-                {
-                    // 原来这里在 if 之外又取了一次 _rep.Devices[0]：
-                    // DMS 里查不到该设备（很常见）会抛 IndexOutOfRange，导致后面的 NATS 发布与报警回执都被跳过
-                    logger.Debug("QueryGBDeviceByGBIDsResponse Devices.Count: " + (_rep.Devices == null ? 0 : _rep.Devices.Count));
-                }
-                UInt64 timeStamp = (UInt64)(DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, 0)).TotalSeconds;
-                alm.EndTime = timeStamp;
-                alm.StartTime = timeStamp;
+                    logger.Debug("Device Management Service Address: " + dmsAddress);
+                    var channel = GrpcChannel.ForAddress(dmsAddress);
+                    var client = new DevicesManager.DevicesManagerClient(channel);
+                    var _rep = new QueryGBDeviceByGBIDsResponse();
+                    var req = new QueryGBDeviceByGBIDsRequest();
+                    logger.Debug("OnAlarmReceived Alarm: " + JsonConvert.SerializeObject(alarm));
+                    req.GbIds.Add(alarm.DeviceID);
+                    // 加超时：DMS 不可达时不能把 SIP 消息分发线程长时间阻塞在这里
+                    _rep = client.QueryGBDeviceByGBIDs(req, deadline: DateTime.UtcNow.AddSeconds(2));
+                    if (_rep.Devices != null && _rep.Devices.Count > 0)
+                    {
+                        alm.DeviceID = _rep.Devices[0].GBID;
+                        alm.DeviceName = _rep.Devices[0].Name;
+                        logger.Debug("QueryGBDeviceByGBIDsRequest-Alarm .Devices: " + _rep.Devices[0].ToString());
+                    }
+                    else
+                    {
+                        // 原来这里在 if 之外又取了一次 _rep.Devices[0]：
+                        // DMS 里查不到该设备（很常见）会抛 IndexOutOfRange，导致后面的 NATS 发布与报警回执都被跳过
+                        logger.Debug("QueryGBDeviceByGBIDsResponse Devices.Count: " + (_rep.Devices == null ? 0 : _rep.Devices.Count));
+                    }
+                    UInt64 timeStamp = (UInt64)(DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, 0)).TotalSeconds;
+                    alm.EndTime = timeStamp;
+                    alm.StartTime = timeStamp;
 
-                Message message = new Message();
-                Dictionary<string, string> dic = new Dictionary<string, string>
-                {
-                    { "Content-Type", "application/octet-stream" }
-                };
-                message.Header = dic;
-                message.Body = alm.ToByteArray();
+                    Message message = new Message();
+                    Dictionary<string, string> dic = new Dictionary<string, string>
+                    {
+                        { "Content-Type", "application/octet-stream" }
+                    };
+                    message.Header = dic;
+                    message.Body = alm.ToByteArray();
 
-                byte[] payload = Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(message));
-                string subject = Event.AlarmTopic.OriginalAlarmTopic.ToString();//"OriginalAlarmTopic"
-                #region
-                Options opts = ConnectionFactory.GetDefaultOptions();
-                opts.Url = EnvironmentVariables.GBNatsChannelAddress ?? Defaults.Url;
-                logger.Debug("GB Nats Channel Address: " + opts.Url);
-                using (IConnection c = new ConnectionFactory().CreateConnection(opts))
-                {
-                    c.Publish(subject, payload);
-                    c.Flush();
-                    logger.Debug("Device alarm created connection and published.");
+                    byte[] payload = Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(message));
+                    string subject = Event.AlarmTopic.OriginalAlarmTopic.ToString();//"OriginalAlarmTopic"
+                    #region
+                    Options opts = ConnectionFactory.GetDefaultOptions();
+                    opts.Url = EnvironmentVariables.GBNatsChannelAddress ?? Defaults.Url;
+                    logger.Debug("GB Nats Channel Address: " + opts.Url);
+                    using (IConnection c = new ConnectionFactory().CreateConnection(opts))
+                    {
+                        c.Publish(subject, payload);
+                        c.Flush();
+                        logger.Debug("Device alarm created connection and published.");
+                    }
+                    #endregion
                 }
-                #endregion
 
                 new Action(() =>
                 {
@@ -318,6 +360,13 @@ namespace GB28181.Server.Main
         {
             //logger.Debug("DeviceStatusReport started.");
             // var pre = new TimeSpan(DateTime.Now.Ticks);
+            // DMS 未配置（正式部署没有该服务）时整个循环无事可做：直接返回，
+            // 避免每 8 秒抛一次 "No address resolver configured..." 把日志刷满。
+            if (!TryGetDmsAddress(out string dmsAddress))
+            {
+                logger.Debug("DeviceStatusReport: 未配置 DMS 地址，跳过设备状态上报线程");
+                return;
+            }
             while (!token.IsCancellationRequested)
             {
                 //report status every 8 seconds（可被 Stop 打断）
@@ -370,8 +419,7 @@ namespace GB28181.Server.Main
                         //devicemanagementservice 是预留的服务标识(暂命名为设备管理服务).目前没有这个服务.
                         //需要你的微服务架构中实现一个设备资产以及一个配置管理服务(或者二合一的资源管服务)
                         //以达到两个目的：1、用来为当前GB服务提供启动配置，2、为GB收到注册的设备/平台信息，提供全平台的统一的存储服务.
-                        string GBServerChannelAddress = EnvironmentVariables.DeviceManagementServiceAddress ?? "devicemanagementservice:8080";
-                        var channel = GrpcChannel.ForAddress(GBServerChannelAddress); // ChannelCredentials.Insecure);
+                        var channel = GrpcChannel.ForAddress(dmsAddress);
                         var client = new DevicesManager.DevicesManagerClient(channel);
                         QueryGBDeviceByGBIDsResponse rep = new QueryGBDeviceByGBIDsResponse();
                         QueryGBDeviceByGBIDsRequest req = new QueryGBDeviceByGBIDsRequest();
@@ -484,10 +532,13 @@ namespace GB28181.Server.Main
                 //var options = new List<ChannelOption> { new ChannelOption(ChannelOptions.MaxMessageLength, int.MaxValue) };
 
                 //devicemanagementservice 是预留的服务标识(暂命名为设备管理服务).目前没有这个服务.
-                //需要你的微服务架构中实现一个设备资产以及一个配置管理服务(或者二合一的资源管服务)
-                //以达到两个目的：1、用来为当前GB服务提供启动配置，2、为GB收到注册的设备/平台信息，提供全平台的统一的存储服务.
-                var channel = GrpcChannel.ForAddress(EnvironmentVariables.DeviceManagementServiceAddress ?? "devicemanagementservice:8080"); //, ChannelCredentials.Insecure);
-                logger.Debug("Device Management Service Address: " + (EnvironmentVariables.DeviceManagementServiceAddress ?? "devicemanagementservice:8080"));
+                //未配置时直接返回：原来用不带 http:// 的兜底地址，GrpcChannel.ForAddress 会把它当 scheme 抛异常
+                if (!TryGetDmsAddress(out string dmsAddress))
+                {
+                    return;
+                }
+                logger.Debug("Device Management Service Address: " + dmsAddress);
+                var channel = GrpcChannel.ForAddress(dmsAddress);
                 var client = new DevicesManager.DevicesManagerClient(channel);
                 //if (!_sipCoreMessageService.NodeMonitorService.ContainsKey(_device.GBID))
                 //{
@@ -548,13 +599,13 @@ namespace GB28181.Server.Main
         private bool IsDeviceExisted(string deviceid)
         {
             bool tf = false;
-            //var options = new List<ChannelOption> { new ChannelOption(ChannelOptions.MaxMessageLength, int.MaxValue) };
-            //   Channel channel = new Channel(EnvironmentVariables.DeviceManagementServiceAddress ?? "devicemanagementservice:8080", ChannelCredentials.Insecure);
-            //devicemanagementservice 是预留的服务标识(暂命名为设备管理服务).目前没有这个服务.
-            //需要你的微服务架构中实现一个设备资产以及一个配置管理服务(或者二合一的资源管服务)
-            //以达到两个目的：1、用来为当前GB服务提供启动配置，2、为GB收到注册的设备/平台信息，提供全平台的统一的存储服务.
-            var channel = GrpcChannel.ForAddress(EnvironmentVariables.DeviceManagementServiceAddress ?? "devicemanagementservice:8080"); //, ChannelCredentials.Insecure);
-            logger.Debug("Device Management Service Address: " + (EnvironmentVariables.DeviceManagementServiceAddress ?? "devicemanagementservice:8080"));
+            // DMS 未配置时视为「库里没有该设备」，避免每次目录刷新都抛异常
+            if (!TryGetDmsAddress(out string dmsAddress))
+            {
+                return false;
+            }
+            logger.Debug("Device Management Service Address: " + dmsAddress);
+            var channel = GrpcChannel.ForAddress(dmsAddress);
             var client = new DevicesManager.DevicesManagerClient(channel);
             QueryGBDeviceByGBIDsResponse rep = new QueryGBDeviceByGBIDsResponse();
             QueryGBDeviceByGBIDsRequest req = new QueryGBDeviceByGBIDsRequest();
@@ -578,13 +629,13 @@ namespace GB28181.Server.Main
                     OccurredTime = (UInt64)(DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, 0)).TotalSeconds
                 };
 
-                string GBServerChannelAddress = EnvironmentVariables.DeviceManagementServiceAddress ?? "devicemanagementservice:8080";
-                // Channel channel = new Channel(GBServerChannelAddress, ChannelCredentials.Insecure);
-
                 //devicemanagementservice 是预留的服务标识(暂命名为设备管理服务).目前没有这个服务.
-                //需要你的微服务架构中实现一个设备资产以及一个配置管理服务(或者二合一的资源管服务)
-                //以达到两个目的：1、用来为当前GB服务提供启动配置，2、为GB收到注册的设备/平台信息，提供全平台的统一的存储服务.
-                var channel = GrpcChannel.ForAddress(EnvironmentVariables.DeviceManagementServiceAddress ?? "devicemanagementservice:8080"); //, ChannelCredentials.Insecure);
+                //未配置时直接返回，避免 GrpcChannel.ForAddress 把 host:port 当 scheme 抛异常
+                if (!TryGetDmsAddress(out string dmsAddress))
+                {
+                    return;
+                }
+                var channel = GrpcChannel.ForAddress(dmsAddress);
                 var client = new DevicesManager.DevicesManagerClient(channel);
                 QueryGBDeviceByGBIDsResponse rep = new QueryGBDeviceByGBIDsResponse();
                 QueryGBDeviceByGBIDsRequest req = new QueryGBDeviceByGBIDsRequest();

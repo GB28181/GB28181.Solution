@@ -618,7 +618,24 @@
             var body = {};
             if (o.sipTraceRetentionDays !== undefined) { body.sipTraceRetentionDays = Number(o.sipTraceRetentionDays); }
             if (o.registrationRetentionDays !== undefined) { body.registrationRetentionDays = Number(o.registrationRetentionDays); }
+            if (o.logRetentionDays !== undefined) { body.logRetentionDays = Number(o.logRetentionDays); }
+            if (o.logMaxFileSizeMB !== undefined) { body.logMaxFileSizeMB = Number(o.logMaxFileSizeMB); }
             return this.adminPost('/system-settings', body);
+        },
+
+        /**
+         * 点播会话记录（播放记录页与设备详情页共用）
+         * @param {object} q { deviceId, channelId, state: 'PLAYING'|'ENDED', keyword, limit, offset }
+         */
+        playSessions: function (q) {
+            q = q || {};
+            var parts = [];
+            ['deviceId', 'channelId', 'state', 'keyword'].forEach(function (k) {
+                if (q[k]) { parts.push(k + '=' + encodeURIComponent(q[k])); }
+            });
+            if (q.limit) { parts.push('limit=' + q.limit); }
+            if (q.offset) { parts.push('offset=' + q.offset); }
+            return this.adminGet('/play-sessions' + (parts.length ? '?' + parts.join('&') : ''));
         },
 
         /* --------------------------------------------------------------

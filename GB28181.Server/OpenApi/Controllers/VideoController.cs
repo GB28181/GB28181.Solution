@@ -2,6 +2,7 @@ using System;
 using GB28181.Server.Data;
 using GB28181.Server.OpenApi.Core;
 using GB28181.Server.OpenApi.Models;
+using GB28181.Server.OpenApi.Services;
 using GB28181.Server.Utils;
 using GB28181.Servers;
 using GB28181.Service;
@@ -48,95 +49,22 @@ namespace GB28181.Server.OpenApi.Controllers
                 // 远端（经隧道/公网 NAT 接入）设备到不了平台内网地址，换成对外收流地址
                 string recvIp = ResolveRecvIp(monitor.RemoteEndPoint == null ? null : monitor.RemoteEndPoint.ToHost(), req.Ipaddr);
 
-                // 同一通道只向设备要一路流：已有存活会话时直接复用，不再发 INVITE。
-                // 但复用前必须校验媒体接收地址：切换流媒体服务器/改收流端口后设备仍在往旧地址推流，
-                // 复用会让新服务器上一路流都没有（表现为黑屏），此时结束旧会话重新协商。
-                LiveSessionInfo live = _sipServiceDirector.ReserveLiveSession(req.Gbid, out bool canNegotiate);
-                if (live != null)
+                // 统一入口：能复用已有会话就直接返回，否则向设备发 INVITE 并登记。
+                // 与 gRPC / 智能分析入口共用 LiveStreamProvider，避免多份实现行为走样。
+                LiveStreamProvider.LiveStreamResult stream = LiveStreamProvider.Acquire(
+                    _sipServiceDirector, req.Gbid, recvIp, req.Port, req.StreamProfile);
+                if (!stream.Success)
                 {
-                    bool sameTarget = string.Equals(live.RecvIp ?? string.Empty, recvIp ?? string.Empty,
-                                                    StringComparison.OrdinalIgnoreCase)
-                                      && live.RecvPort == req.Port;
-                    if (!sameTarget)
-                    {
-                        if (_sipServiceDirector.Stop(req.Gbid, live.SessionId))
-                        {
-                            PlaySessionRecorder.RecordStop(live.SessionId, "BYE");
-                        }
-                        _sipServiceDirector.RemoveLiveSession(req.Gbid, live.SessionId);
-                        live = _sipServiceDirector.ReserveLiveSession(req.Gbid, out canNegotiate);
-                    }
-                    if (live != null)
-                    {
-                        return RespResult.Sucess(new
-                        {
-                            ipaddr = live.Ipaddr,
-                            port = live.Port,
-                            ssrc = live.Ssrc,
-                            sessionid = live.SessionId,
-                            sequence = live.Sequence,
-                            status = new { code = 200, msg = "Reuse Existing Session" }
-                        });
-                    }
+                    return RespResult.Faild(stream.Message, stream.ErrorCode.ToString());
                 }
-                if (!canNegotiate)
-                {
-                    // 同通道另一个请求正在建立会话，等待超时：直接失败，避免重复要流
-                    return RespResult.Faild("同通道会话正在建立中，请稍后重试: " + req.Gbid, "408");
-                }
-
-                var task = _sipServiceDirector.RealVideoReq(req.Gbid, new[] { req.Port }, recvIp, req.StreamProfile);
-                if (task == null)
-                {
-                    _sipServiceDirector.AbortLiveSession(req.Gbid);
-                    return RespResult.Faild("设备未应答或拒绝了点播请求（超时或回非 2xx，常见原因：超过最大并发路数）: " + req.Gbid, ResponseCode.NOT_FOUND);
-                }
-
-                // SIP 侧已在 WaitRequestResult 内限定超时，这里再兜一层
-                task.Wait(TimeSpan.FromSeconds(25));
-                if (task.IsFaulted || !task.IsCompleted)
-                {
-                    _sipServiceDirector.AbortLiveSession(req.Gbid);
-                    return RespResult.Faild("等待设备响应失败或超时: " + req.Gbid, "408");
-                }
-                if (task.Result == null)
-                {
-                    // RealVideoReq 超时/回非 2xx 时返回 null（Task 本身是成功完成的）
-                    _sipServiceDirector.AbortLiveSession(req.Gbid);
-                    return RespResult.Faild("设备未应答点播请求（超时或回非 2xx）: " + req.Gbid, "408");
-                }
-
-                string mediaIp = task.Result.Item1;
-                int mediaPort = task.Result.Item2;
-                GB28181.SIPHeader sipHeader = task.Result.Item3;
-                string sessionId = sipHeader == null ? "" : sipHeader.CallId;
-                int sequence = sipHeader == null ? 0 : sipHeader.CSeq;
-                // 设备 200 OK 里如果回了 y=SSRC，调用方可直接用它拼 ZLM 播放地址
-                uint ssrc = _sipServiceDirector.GetSessionSsrc(req.Gbid);
-
-                //add Video Session Alive
-                TrackSession(req.Gbid, sessionId, "LIVE", mediaIp, mediaPort, ssrc);
-                // 记住这一路会话，后续同通道点播直接复用（把占位替换为真实会话信息）
-                _sipServiceDirector.CompleteLiveSession(req.Gbid, new LiveSessionInfo
-                {
-                    SessionId = sessionId,
-                    Ipaddr = mediaIp,
-                    Port = mediaPort,
-                    Ssrc = ssrc,
-                    Sequence = sequence,
-                    LastUsed = DateTime.Now,
-                    // 记下本次下发给设备的媒体接收地址，复用前据此判断是否需要重新协商
-                    RecvIp = recvIp,
-                    RecvPort = req.Port
-                });
                 return RespResult.Sucess(new
                 {
-                    ipaddr = mediaIp,
-                    port = mediaPort,
-                    ssrc,
-                    sessionid = sessionId,
-                    sequence,
-                    status = new { code = 200, msg = "Request Successful!" }
+                    ipaddr = stream.Ipaddr,
+                    port = stream.Port,
+                    ssrc = stream.Ssrc,
+                    sessionid = stream.SessionId,
+                    sequence = stream.Sequence,
+                    status = new { code = 200, msg = stream.Message }
                 });
             }
             catch (Exception ex)

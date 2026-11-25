@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -26,13 +27,33 @@ namespace GB28181.BuiltInMedia
         private readonly Dictionary<Guid, WebSocketFlvSession> _wsFlvSessions = new Dictionary<Guid, WebSocketFlvSession>();
         private readonly ILog _log;
         private readonly Func<string> _recordDirResolver;
+        /// <summary>是否录像（配置关闭时完全不建录像会话，省磁盘 IO）</summary>
+        private readonly bool _recordEnabled;
+        /// <summary>是否允许 HEVC 软转码（配置关闭时 HEVC 流只告警不启 ffmpeg，省 CPU）</summary>
+        private readonly bool _transcodeEnabled;
+        private bool _transcodeDisabledLogged;
         private HlsSession _hls;
         private RecordSession _record;
+
+        /// <summary>GOP 缓存上限：超过则丢弃整个缓存，避免异常码流把内存堆满</summary>
+        private const int MaxGopFrames = 600;
+        private const long MaxGopBytes = 16L * 1024 * 1024;
 
         private readonly long _createTicks = Environment.TickCount64;
         private byte[] _lastKeyFrame;
         /// <summary>已收到的关键帧数量：只有第 2 个及之后的关键帧才可能是完整的</summary>
         private int _keyFrameCount;
+        /// <summary>
+        /// GOP 缓存：自最近一个「可信关键帧」起的全部视频帧，新观看端接入时整体补发，实现秒开。
+        /// 只缓存视频帧（音频由 GetLastAudioChunk / GetLastAudioAacChunk 单独补发）。
+        /// </summary>
+        private readonly List<MediaFrame> _gopCache = new List<MediaFrame>();
+        private bool _gopActive;
+        private long _gopBytes;
+        /// <summary>实测视频帧率（每 2 秒按到达帧数重算；0 表示未知），用于换算 FLV 时间戳步长</summary>
+        private volatile int _measuredFps;
+        private long _fpsWindowStartTicks;
+        private int _fpsWindowFrames;
         /// <summary>上次向设备请求关键帧的时间（毫秒）：多个观看端同时打开时不必重复发 SIP</summary>
         private long _lastKeyFrameRequestTicks;
         private AudioChunk _lastAudio;
@@ -49,11 +70,14 @@ namespace GB28181.BuiltInMedia
         public long CreateStamp { get; }
         public long LastRtpTicks;
 
-        public BuiltInStream(uint ssrc, ILog log, Func<string> recordDirResolver)
+        public BuiltInStream(uint ssrc, ILog log, Func<string> recordDirResolver,
+            bool recordEnabled = true, bool transcodeEnabled = true)
         {
             Ssrc = ssrc;
             _log = log;
             _recordDirResolver = recordDirResolver;
+            _recordEnabled = recordEnabled;
+            _transcodeEnabled = transcodeEnabled;
             // ZLM 的流名就是 SSRC 的 8 位大写十六进制
             Name = ssrc.ToString("X8");
             CreateStamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
@@ -62,6 +86,30 @@ namespace GB28181.BuiltInMedia
 
         /// <summary>是否检测到音频轨（FLV SoundFormat：7=G711A，8=G711U），0 表示无。</summary>
         public byte AudioFormat => _audioFormat;
+
+        /// <summary>由 SPS 解析出的画面宽（像素），未知为 0；供 getMediaList 返回真实尺寸。</summary>
+        public int VideoWidth => _assembler.Width;
+
+        /// <summary>由 SPS 解析出的画面高（像素），未知为 0。</summary>
+        public int VideoHeight => _assembler.Height;
+
+        /// <summary>SPS VUI 声明的帧率，未知为 0（为 0 时调用方回退到实测帧率）。</summary>
+        public int SpsFps => _assembler.SpsFps;
+
+        /// <summary>实测视频帧率（每 2 秒重算，0 表示未知）。</summary>
+        public int MeasuredFps => _measuredFps;
+
+        /// <summary>是否已收到可信关键帧（可正常解码）：getMediaList 的 ready 依据此判断。</summary>
+        public bool VideoReady
+        {
+            get
+            {
+                lock (_sync)
+                {
+                    return _lastKeyFrame != null && _lastKeyFrame.Length > 0;
+                }
+            }
+        }
 
         public int AliveSeconds => (int)((Environment.TickCount64 - _createTicks) / 1000);
 
@@ -79,9 +127,15 @@ namespace GB28181.BuiltInMedia
 
         public void Feed(byte[] psPayload)
         {
+            Feed(psPayload, 0, psPayload == null ? 0 : psPayload.Length);
+        }
+
+        /// <summary>吃收流缓冲区的一段（offset/count），省掉每包一份载荷数组的分配与拷贝。</summary>
+        public void Feed(byte[] psPayload, int offset, int count)
+        {
             LastRtpTicks = Environment.TickCount64;
-            // 收到 RTP 即开始录像（首关键帧到达后才会真正建文件）
-            if (!_recordStarted && !_recordClosed)
+            // 收到 RTP 即开始录像（首关键帧到达后才会真正建文件）；配置关闭录像时跳过
+            if (_recordEnabled && !_recordStarted && !_recordClosed)
             {
                 lock (_sync)
                 {
@@ -93,8 +147,8 @@ namespace GB28181.BuiltInMedia
                     }
                 }
             }
-            _demuxer.Feed(psPayload,
-                es => RouteVideo(es, OnFrame),
+            _demuxer.Feed(psPayload, offset, count,
+                (es, pts) => RouteVideo(es, pts),
                 OnAudioFrame);
         }
 
@@ -103,7 +157,7 @@ namespace GB28181.BuiltInMedia
         /// 回填同一个组帧器，下游 WebRTC/FLV/HLS/录像无需感知编码切换。
         /// PSM 缺失时用 NAL 头兜底推断（VPS 是 HEVC 独有类型，判定可靠）。
         /// </summary>
-        private void RouteVideo(byte[] es, Action<byte[], bool> onFrame)
+        private void RouteVideo(byte[] es, long pts)
         {
             var codec = _demuxer.VideoCodec;
             if (codec == VideoCodecKind.None)
@@ -117,6 +171,16 @@ namespace GB28181.BuiltInMedia
 
             if (codec == VideoCodecKind.Hevc)
             {
+                if (!_transcodeEnabled)
+                {
+                    if (!_transcodeDisabledLogged)
+                    {
+                        _transcodeDisabledLogged = true;
+                        _log.Warn("内置流媒体：流 " + Name
+                                  + " 为 HEVC，但配置已关闭转码（TranscodeEnabled=false），该流无法播放");
+                    }
+                    return;
+                }
                 if (!_hevcStarted)
                 {
                     _hevcStarted = true;
@@ -129,6 +193,9 @@ namespace GB28181.BuiltInMedia
                     {
                         _lastKeyFrame = null;
                         _keyFrameCount = 0;
+                        _gopCache.Clear();
+                        _gopBytes = 0;
+                        _gopActive = false;
                     }
                 }
                 EnsureTranscoder().Feed(es);
@@ -136,7 +203,7 @@ namespace GB28181.BuiltInMedia
             }
 
             // H.264 或无法判定：保持既有直通行为
-            _assembler.Feed(es, onFrame);
+            _assembler.Feed(es, pts, OnFrame);
         }
 
         private static string HexPrefix(byte[] data, int n)
@@ -180,31 +247,54 @@ namespace GB28181.BuiltInMedia
             pps = _assembler.LastPps;
         }
 
-        private void OnFrame(byte[] frame, bool isKeyFrame)
+        private void OnFrame(byte[] frame, bool isKeyFrame, long pts)
         {
             WebRtcPlaySession[] sessions;
             HttpFlvSession[] flvSessions;
             WebSocketFlvSession[] wsFlvSessions;
             HlsSession hls;
             RecordSession record;
+            bool needKeyFrame;
+            long now = Environment.TickCount64;
             lock (_sync)
             {
+                UpdateMeasuredFps(now);
                 if (isKeyFrame)
                 {
                     _keyFrameCount++;
-                    // 流刚建立时收到的第一个关键帧是设备从码流起点推过来的，完整、可解码；
-                    // 若流已经跑了一段时间才遇到第一个关键帧，说明观看端是从 GOP 中间接入的，
-                    // 这一帧可能缺前面的 slice（补发会让浏览器解码失败、停在绿屏），不缓存。
-                    // 后一种情况由会话建立时的「请求设备关键帧」负责尽快拿到新的完整 I 帧。
-                    bool fromStreamStart = Environment.TickCount64 - _createTicks <= KeyFrameTrustWindowMs;
-                    if (_keyFrameCount >= 2 || fromStreamStart)
+                    // 任何关键帧都可作为 GOP 缓存起点：IDR 自带 SPS/PPS、本身可独立解码，
+                    // 新观看端补发后即可出图。此前「流已运行超过 3 秒的首个关键帧不缓存」会让
+                    // I 帧间隔 12.7 秒的通道在起播后最长十几秒才建立缓存，期间接入的播放器
+                    // 只能干等下一个 I 帧，表现为长时间停在「等待关键帧」。
+                    if (_keyFrameCount == 1 && now - _createTicks > KeyFrameTrustWindowMs)
                     {
-                        _lastKeyFrame = frame;
+                        _log.Debug("内置流媒体：流 " + Name + " 首个关键帧为 GOP 中间接入（流已运行 "
+                                   + AliveSeconds + " 秒，" + frame.Length + " 字节），仍作为缓存起点");
+                    }
+                    _lastKeyFrame = frame;
+                    // 以关键帧为起点重建 GOP 缓存，供新观看端整体补发实现秒开；
+                    // 同时保留每帧 PTS，补发时按源时间轴推进时间戳（不会快进/压扁）
+                    _gopCache.Clear();
+                    _gopBytes = 0;
+                    _gopCache.Add(MediaFrame.Video(frame, pts));
+                    _gopBytes += frame.Length;
+                    _gopActive = true;
+                }
+                else if (_gopActive)
+                {
+                    if (_gopCache.Count >= MaxGopFrames || _gopBytes + frame.Length > MaxGopBytes)
+                    {
+                        // 设备长时间不发 I 帧导致 GOP 过长：丢弃缓存并退回「等下一个关键帧」，
+                        // 避免内存无限增长与超长回放
+                        _gopActive = false;
+                        _gopCache.Clear();
+                        _gopBytes = 0;
+                        _log.Warn("内置流媒体：流 " + Name + " GOP 缓存超过上限，本轮不提供秒开");
                     }
                     else
                     {
-                        _log.Debug("内置流媒体：流 " + Name + " 收到首个关键帧，" + frame.Length
-                                   + " 字节（流已运行 " + AliveSeconds + " 秒，可能是 GOP 中间接入的残缺帧，暂不缓存）");
+                        _gopCache.Add(MediaFrame.Video(frame, pts));
+                        _gopBytes += frame.Length;
                     }
                 }
                 sessions = _sessions.Values.ToArray();
@@ -212,19 +302,33 @@ namespace GB28181.BuiltInMedia
                 wsFlvSessions = _wsFlvSessions.Values.ToArray();
                 hls = _hls;
                 record = _record;
+                // HLS 的切片必须落在关键帧上：首个切片要等「开始切片后的下一个关键帧」才能封片，
+                // 只靠摄像机自然的 I 帧间隔（实测 12.7 秒）会让 HLS 起播等十几秒。
+                // 因此 HLS 还没有任何切片时也按 3 秒节流催关键帧，把首个切片压到 3~4 秒。
+                needKeyFrame = !_gopActive || (hls != null && !hls.HasSegment);
+            }
+
+            // 还没有可解码的关键帧时持续重试 IFameCmd（RequestDeviceKeyFrame 内部 3 秒节流）：
+            // 会话建立时那一次请求可能正好赶上 SIP 会话刚创建、设备还没开始推流，
+            // 或设备忽略了单次请求；只请求一次会让播放器干等一整个 I 帧间隔（实测 12.7 秒）。
+            // 实测设备对 IFameCmd 的响应约 0.5 秒，重试能把起播稳定压到 1 秒以内。
+            if (needKeyFrame
+                && (sessions.Length + flvSessions.Length + wsFlvSessions.Length > 0 || hls != null))
+            {
+                RequestDeviceKeyFrame();
             }
 
             foreach (var s in sessions)
             {
-                s.Enqueue(frame, isKeyFrame);
+                s.Enqueue(frame, isKeyFrame, pts);
             }
             foreach (var s in flvSessions)
             {
-                s.EnqueueVideo(frame);
+                s.EnqueueVideo(frame, pts);
             }
             foreach (var s in wsFlvSessions)
             {
-                s.EnqueueVideo(frame);
+                s.EnqueueVideo(frame, pts);
             }
             if (hls != null)
             {
@@ -323,6 +427,55 @@ namespace GB28181.BuiltInMedia
             lock (_sync)
             {
                 return _lastKeyFrame;
+            }
+        }
+
+        /// <summary>GOP 缓存快照：从最近可信关键帧起的视频帧，新观看端接入时整体补发实现秒开；无缓存返回空。</summary>
+        public List<MediaFrame> GetGopCache()
+        {
+            lock (_sync)
+            {
+                if (!_gopActive || _gopCache.Count == 0)
+                {
+                    return new List<MediaFrame>();
+                }
+                return new List<MediaFrame>(_gopCache);
+            }
+        }
+
+        /// <summary>FLV 视频时间戳步长（毫秒）：按实测帧率换算，未测出时按 25fps。详见 UpdateMeasuredFps。</summary>
+        public int GetVideoStepMs()
+        {
+            int fps = _measuredFps;
+            if (fps < 5 || fps > 60)
+            {
+                return 40;
+            }
+            return Math.Max(1, (int)Math.Round(1000.0 / fps));
+        }
+
+        /// <summary>
+        /// 按视频帧到达速率估算帧率（每 2 秒重算一次）。
+        /// 用到达速率而非「上一帧到这一帧的间隔」：PS 解复用常把一批帧一次交付，
+        /// 若按瞬时间隔算会把帧率算得极高，FLV 时间戳被压扁，播放端表现为快进/抖动。
+        /// </summary>
+        private void UpdateMeasuredFps(long now)
+        {
+            if (_fpsWindowStartTicks == 0)
+            {
+                _fpsWindowStartTicks = now;
+            }
+            _fpsWindowFrames++;
+            long elapsed = now - _fpsWindowStartTicks;
+            if (elapsed >= 2000)
+            {
+                double fps = _fpsWindowFrames * 1000.0 / elapsed;
+                if (fps >= 5 && fps <= 60)
+                {
+                    _measuredFps = (int)Math.Round(fps);
+                }
+                _fpsWindowStartTicks = now;
+                _fpsWindowFrames = 0;
             }
         }
 
@@ -534,6 +687,8 @@ namespace GB28181.BuiltInMedia
 
         private ILog _log;
         private Func<string> _recordDirResolver;
+        private bool _recordEnabled = true;
+        private bool _transcodeEnabled = true;
 
         /// <summary>
         /// 录像子目录解析器：入参是流名（SSRC 8 位十六进制），返回相对录像根目录的子路径，
@@ -549,6 +704,18 @@ namespace GB28181.BuiltInMedia
         /// </summary>
         internal static Func<string, bool> KeyFrameRequester;
 
+        /// <summary>
+        /// 观看端数量查询器：入参是 SSRC，返回当前正在看这一路的人数。
+        /// 服务启动时由内置流媒体注册，供「停止点播时如果还有别人在看，就不断开设备流」判断使用。
+        /// </summary>
+        internal static Func<uint, int> ViewerCountProbe;
+
+        /// <summary>
+        /// 流存活查询器：入参是 SSRC 与允许的最大静默毫秒数，返回最近是否有 RTP。
+        /// 流不存在时返回 null（未知），供「复用点播会话前先确认设备还在推流」判断使用。
+        /// </summary>
+        internal static Func<uint, int, bool?> StreamAliveProbe;
+
         /// <summary>请求设备立即产生关键帧；未注入实现时静默跳过。</summary>
         internal static void RequestKeyFrame(string streamName)
         {
@@ -559,7 +726,10 @@ namespace GB28181.BuiltInMedia
             }
             try
             {
-                requester(streamName);
+                bool sent = requester(streamName);
+                // 每个流最多每 3 秒一条，便于排查「请求了但设备不响应」的情况
+                LogManager.GetLogger("RpcServer")
+                    .Debug("内置流媒体：关键帧请求 SSRC=" + streamName + " 结果=" + (sent ? "已下发" : "未下发"));
             }
             catch
             {
@@ -567,23 +737,29 @@ namespace GB28181.BuiltInMedia
             }
         }
 
-        /// <summary>配置录像目录（由服务启动时注入；目录缺省时取 AppContext.BaseDirectory/recordings）。</summary>
-        public void Configure(ILog log, Func<string> recordDirResolver)
+        /// <summary>配置录像目录与会话开关（由服务启动时注入；目录缺省时取 AppContext.BaseDirectory/recordings）。</summary>
+        public void Configure(ILog log, Func<string> recordDirResolver,
+            bool recordEnabled = true, bool transcodeEnabled = true)
         {
             _log = log;
             _recordDirResolver = recordDirResolver;
+            _recordEnabled = recordEnabled;
+            _transcodeEnabled = transcodeEnabled;
         }
 
         public BuiltInStream GetOrCreate(uint ssrc)
         {
             var log = _log;
             var resolver = _recordDirResolver;
+            bool recordEnabled = _recordEnabled;
+            bool transcodeEnabled = _transcodeEnabled;
             if (log == null)
             {
                 log = Logger4Net.LogManager.GetLogger("RpcServer");
             }
             return _streams.GetOrAdd(ssrc.ToString("X8"),
-                key => new BuiltInStream(ssrc, log, () => BuildRecordDir(resolver, key)));
+                key => new BuiltInStream(ssrc, log, () => BuildRecordDir(resolver, key),
+                    recordEnabled, transcodeEnabled));
         }
 
         /// <summary>录像目录 = 根目录 + 按设备/通道/日期生成的子目录（子目录缺失时退回根目录）。</summary>
@@ -616,6 +792,27 @@ namespace GB28181.BuiltInMedia
             }
             BuiltInStream stream;
             return _streams.TryGetValue(streamName.Trim(), out stream) ? stream : null;
+        }
+
+        /// <summary>某路流当前的观看端数量（HTTP-FLV / WS-FLV / WebRTC / HLS），0 表示没人看。</summary>
+        public int ViewerCountOf(uint ssrc)
+        {
+            BuiltInStream stream;
+            return _streams.TryGetValue(ssrc.ToString("X8"), out stream) ? stream.ReaderCount : 0;
+        }
+
+        /// <summary>
+        /// 某路流最近 maxAgeMs 毫秒内是否收到过 RTP（判断设备是否仍在往这里推流）。
+        /// 流不存在时返回 null，由调用方决定按「无法判断」还是「已停推」处理。
+        /// </summary>
+        public bool? IsStreamAlive(uint ssrc, int maxAgeMs)
+        {
+            BuiltInStream stream;
+            if (!_streams.TryGetValue(ssrc.ToString("X8"), out stream))
+            {
+                return null;
+            }
+            return Environment.TickCount64 - stream.LastRtpTicks <= maxAgeMs;
         }
 
         /// <summary>清理 60 秒没有 RTP 的流（设备停止推流后从列表消失）。</summary>
@@ -660,8 +857,17 @@ namespace GB28181.BuiltInMedia
         private readonly ILog _log;
 
         private UdpClient _udp;
+        private TcpListener _tcp;
         private CancellationTokenSource _cts;
         private Task _loop;
+        private Task _acceptLoop;
+
+        /// <summary>收包缓冲：所有 RTP 包共用一块，避免 UdpClient.ReceiveAsync 每包 new byte[]。</summary>
+        private readonly byte[] _recvBuffer = new byte[64 * 1024];
+        private readonly EndPoint _recvFrom = new IPEndPoint(IPAddress.Any, 0);
+
+        /// <summary>乱序缓存的轮询间隔（毫秒）：出现空洞时以此粒度检查是否需要跳过丢失包</summary>
+        private const int ReorderTickMs = 20;
 
         public int Port { get; private set; }
 
@@ -684,16 +890,61 @@ namespace GB28181.BuiltInMedia
             _cts = new CancellationTokenSource();
             _loop = Task.Run(() => ReceiveLoop(_cts.Token));
             _log.Info("内置流媒体：RTP 收流已监听 udp/" + port);
+
+            // 同一端口号再起一个 TCP 监听：SDP 配 StreamProtocol=Tcp、a=setup:passive 时，
+            // 设备会主动连到平台的媒体端口推 RTP（TCP/UDP 端口空间独立，不冲突）。
+            try
+            {
+                var tcp = new TcpListener(IPAddress.Any, port);
+                tcp.Server.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
+                tcp.Start(64);
+                _tcp = tcp;
+                _acceptLoop = Task.Run(() => AcceptLoopAsync(tcp, _cts.Token));
+                _log.Info("内置流媒体：RTP 收流已监听 tcp/" + port + "（setup:passive）");
+            }
+            catch (Exception ex)
+            {
+                _log.Warn("内置流媒体：TCP 收流监听 " + port + " 失败，仅 UDP 可用：" + ex.Message);
+            }
         }
 
         private async Task ReceiveLoop(CancellationToken ct)
         {
+            // 每路 SSRC 一个乱序缓存：按 RTP 序号排队后再交付，避免乱序打乱 PS 起始码导致花屏
+            var buffers = new Dictionary<uint, RtpReorderBuffer>();
+            bool hasPending = false;
+            int packetCounter = 0;
+            // 跨轮次保留在途接收：短超时轮询补发乱序包时不能丢弃已发出的 Receive，
+            // 否则每轮都会被扔掉一个包（原实现每 20ms 丢一包，间歇性花屏/卡顿）。
+            Task<SocketReceiveFromResult> pendingRecv = null;
             while (!ct.IsCancellationRequested)
             {
-                UdpReceiveResult result;
+                int length;
                 try
                 {
-                    result = await _udp.ReceiveAsync(ct).ConfigureAwait(false);
+                    var socket = _udp?.Client;
+                    if (socket == null)
+                    {
+                        break;
+                    }
+                    if (pendingRecv == null)
+                    {
+                        pendingRecv = socket.ReceiveFromAsync(_recvBuffer.AsMemory(), SocketFlags.None, _recvFrom, ct).AsTask();
+                    }
+                    if (hasPending)
+                    {
+                        // 有乱序包在等空洞：用短促超时轮询，既能按时补发，又不影响正常收包
+                        var tick = Task.Delay(ReorderTickMs, ct);
+                        var finished = await Task.WhenAny(pendingRecv, tick).ConfigureAwait(false);
+                        if (finished != pendingRecv)
+                        {
+                            hasPending = FlushStale(buffers);
+                            continue;
+                        }
+                    }
+                    var received = await pendingRecv.ConfigureAwait(false);
+                    pendingRecv = null;
+                    length = received.ReceivedBytes;
                 }
                 catch (OperationCanceledException)
                 {
@@ -705,20 +956,25 @@ namespace GB28181.BuiltInMedia
                 }
                 catch (Exception ex)
                 {
+                    pendingRecv = null;
                     _log.Warn("内置流媒体：接收 RTP 失败 " + ex.Message);
                     continue;
                 }
 
-                uint ssrc;
-                byte[] payload;
-                if (!TryGetPayload(result.Buffer, out ssrc, out payload))
-                {
-                    continue;
-                }
-
+                uint ssrc = 0;
                 try
                 {
-                    _registry.GetOrCreate(ssrc).Feed(payload);
+                    if (!FeedPacket(buffers, _recvBuffer, length, out ssrc))
+                    {
+                        continue;
+                    }
+                    hasPending = AnyPending(buffers);
+
+                    // 顺带定期清理长期无流量的乱序缓存，避免长时间运行后字典无限增长
+                    if ((++packetCounter & 0xFF) == 0)
+                    {
+                        EvictIdleBuffers(buffers);
+                    }
                 }
                 catch (Exception ex)
                 {
@@ -727,12 +983,221 @@ namespace GB28181.BuiltInMedia
             }
         }
 
-        /// <summary>去掉 RTP 头（含 CSRC / 扩展头），返回 PS 载荷与 SSRC。</summary>
-        internal static bool TryGetPayload(byte[] packet, out uint ssrc, out byte[] payload)
+        /// <summary>解出 RTP 头并把载荷交给对应流的乱序缓存；返回 false 表示不是有效 RTP 包。</summary>
+        private bool FeedPacket(Dictionary<uint, RtpReorderBuffer> buffers, byte[] packet, int length, out uint ssrc)
+        {
+            if (!TryGetPayload(packet, length, out ssrc, out ushort seq, out int payloadOffset, out int payloadLength))
+            {
+                return false;
+            }
+            if (!buffers.TryGetValue(ssrc, out var rb))
+            {
+                rb = new RtpReorderBuffer(_registry.GetOrCreate(ssrc));
+                buffers[ssrc] = rb;
+            }
+            rb.Push(seq, packet, payloadOffset, payloadLength, Environment.TickCount64);
+            return true;
+        }
+
+        /// <summary>接受设备的 TCP 推流连接（a=setup:passive），每条连接独立收发。</summary>
+        private async Task AcceptLoopAsync(TcpListener listener, CancellationToken ct)
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                TcpClient client;
+                try
+                {
+                    client = await listener.AcceptTcpClientAsync(ct).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+                catch (ObjectDisposedException)
+                {
+                    break;
+                }
+                catch (Exception ex)
+                {
+                    _log.Warn("内置流媒体：TCP 接受连接失败：" + ex.Message);
+                    continue;
+                }
+                _ = Task.Run(() => TcpReceiveLoopAsync(client, ct));
+            }
+        }
+
+        /// <summary>
+        /// 一路 TCP 收流：按 GB28181 要求的 RFC4571 分帧（2 字节大端长度 + RTP 包）读取；
+        /// 兼容少数设备沿用 RTSP 风格的 '$'(0x24) + channel + 2 字节长度 头。
+        /// TCP 是有序流，乱序缓存仍保留，用于兜底设备内部乱序与缺包。
+        /// </summary>
+        private async Task TcpReceiveLoopAsync(TcpClient client, CancellationToken ct)
+        {
+            var buffers = new Dictionary<uint, RtpReorderBuffer>();
+            var packet = new byte[64 * 1024];
+            var header = new byte[4];
+            int packetCounter = 0;
+            string peer = "?";
+            try
+            {
+                peer = client.Client.RemoteEndPoint?.ToString() ?? "?";
+                client.NoDelay = true;
+                using (client)
+                using (var stream = client.GetStream())
+                {
+                    _log.Info("内置流媒体：TCP 收流连接建立 " + peer);
+                    while (!ct.IsCancellationRequested)
+                    {
+                        if (!await ReadExactAsync(stream, header, 2, ct).ConfigureAwait(false))
+                        {
+                            break;
+                        }
+                        int length;
+                        if (header[0] == 0x24)
+                        {
+                            // '$' + channel + 2 字节长度
+                            if (!await ReadExactAsync(stream, header, 2, ct).ConfigureAwait(false))
+                            {
+                                break;
+                            }
+                            length = (header[0] << 8) | header[1];
+                        }
+                        else
+                        {
+                            length = (header[0] << 8) | header[1];
+                        }
+
+                        if (length <= 0 || length > packet.Length)
+                        {
+                            _log.Warn("内置流媒体：TCP 收流帧长度异常 " + length + "（" + peer + "），断开该连接");
+                            break;
+                        }
+                        if (!await ReadExactAsync(stream, packet, length, ct).ConfigureAwait(false))
+                        {
+                            break;
+                        }
+
+                        if (TryGetPayload(packet, length, out uint ssrc, out ushort seq,
+                                out int payloadOffset, out int payloadLength))
+                        {
+                            if (!buffers.TryGetValue(ssrc, out var rb))
+                            {
+                                rb = new RtpReorderBuffer(_registry.GetOrCreate(ssrc));
+                                buffers[ssrc] = rb;
+                            }
+                            rb.PushOrdered(seq, packet, payloadOffset, payloadLength, Environment.TickCount64);
+                            if ((++packetCounter & 0xFF) == 0)
+                            {
+                                EvictIdleBuffers(buffers);
+                            }
+                        }
+                        else
+                        {
+                            _log.Debug("内置流媒体：TCP 收流 " + peer + " 收到非 RTP 包，已忽略");
+                        }
+                    }
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                // 服务停止
+            }
+            catch (ObjectDisposedException)
+            {
+                // 服务停止
+            }
+            catch (Exception ex)
+            {
+                _log.Warn("内置流媒体：TCP 收流 " + peer + " 中断：" + ex.Message);
+            }
+            finally
+            {
+                // 连接断开：TCP 有序交付，没有待排包；这里只负责日志与清理
+                _log.Info("内置流媒体：TCP 收流连接关闭 " + peer);
+            }
+        }
+
+        /// <summary>从网络流读满 count 字节；对端关闭返回 false。</summary>
+        private static async Task<bool> ReadExactAsync(NetworkStream stream, byte[] buffer, int count, CancellationToken ct)
+        {
+            int read = 0;
+            while (read < count)
+            {
+                int n = await stream.ReadAsync(buffer.AsMemory(read, count - read), ct).ConfigureAwait(false);
+                if (n <= 0)
+                {
+                    return false;
+                }
+                read += n;
+            }
+            return true;
+        }
+
+        private static bool AnyPending(Dictionary<uint, RtpReorderBuffer> buffers)
+        {
+            foreach (var kv in buffers)
+            {
+                if (kv.Value.HasPending)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static bool FlushStale(Dictionary<uint, RtpReorderBuffer> buffers)
+        {
+            long now = Environment.TickCount64;
+            bool any = false;
+            foreach (var kv in buffers)
+            {
+                if (kv.Value.FlushStale(now))
+                {
+                    any = true;
+                }
+            }
+            return any;
+        }
+
+        private static void EvictIdleBuffers(Dictionary<uint, RtpReorderBuffer> buffers)
+        {
+            if (buffers.Count == 0)
+            {
+                return;
+            }
+            long now = Environment.TickCount64;
+            List<uint> dead = null;
+            foreach (var kv in buffers)
+            {
+                if (now - kv.Value.LastPushTicks > 60_000)
+                {
+                    (dead ??= new List<uint>()).Add(kv.Key);
+                }
+            }
+            if (dead != null)
+            {
+                foreach (var key in dead)
+                {
+                    if (buffers.TryGetValue(key, out var rb))
+                    {
+                        // 待排包是从 ArrayPool 租的，丢弃前必须归还
+                        rb.DiscardPending();
+                    }
+                    buffers.Remove(key);
+                }
+            }
+        }
+
+        /// <summary>去掉 RTP 头（含 CSRC / 扩展头），返回 PS 载荷在 packet 中的偏移与长度、SSRC 与 RTP 序号。
+        /// 不做拷贝：调用方直接把 offset/length 交给 PS 解复用（解复用会把字节收进自己的缓冲）。</summary>
+        internal static bool TryGetPayload(byte[] packet, int packetLength, out uint ssrc, out ushort seq,
+            out int payloadOffset, out int payloadLength)
         {
             ssrc = 0;
-            payload = null;
-            if (packet == null || packet.Length < 12)
+            seq = 0;
+            payloadOffset = 0;
+            payloadLength = 0;
+            if (packet == null || packetLength < 12 || packetLength > packet.Length)
             {
                 return false;
             }
@@ -746,21 +1211,22 @@ namespace GB28181.BuiltInMedia
             bool hasExtension = (packet[0] & 0x10) != 0;
             if (hasExtension)
             {
-                if (packet.Length < offset + 4)
+                if (packetLength < offset + 4)
                 {
                     return false;
                 }
                 int extWords = BinaryPrimitives.ReadUInt16BigEndian(packet.AsSpan(offset + 2, 2));
                 offset += 4 + extWords * 4;
             }
-            if (offset >= packet.Length)
+            if (offset >= packetLength)
             {
                 return false;
             }
 
             ssrc = BinaryPrimitives.ReadUInt32BigEndian(packet.AsSpan(8, 4));
-            payload = new byte[packet.Length - offset];
-            Buffer.BlockCopy(packet, offset, payload, 0, payload.Length);
+            seq = BinaryPrimitives.ReadUInt16BigEndian(packet.AsSpan(2, 2));
+            payloadOffset = offset;
+            payloadLength = packetLength - offset;
             return true;
         }
 
@@ -782,14 +1248,180 @@ namespace GB28181.BuiltInMedia
             {
                 // ignore
             }
+            try
+            {
+                _tcp?.Stop();
+            }
+            catch
+            {
+                // ignore
+            }
             _udp = null;
+            _tcp = null;
             _cts = null;
             _loop = null;
+            _acceptLoop = null;
         }
 
         public void Dispose()
         {
             Stop();
+        }
+    }
+
+    /// <summary>
+    /// 单路 RTP 乱序缓存（对应 ZLM/SRS 的 RTP sort buffer）：
+    /// 按 RTP 序号排队后再交付给 PS 解复用，只在出现空洞时短暂等待，
+    /// 避免 UDP 乱序把 PS 起始码打乱导致花屏/音频噪声。只由收流线程使用，无需加锁。
+    /// </summary>
+    internal sealed class RtpReorderBuffer
+    {
+        /// <summary>乱序窗口：最多缓存多少个待排包</summary>
+        private const int WindowSize = 64;
+        /// <summary>出现空洞后最多等多久（毫秒）才跳过丢失包继续交付</summary>
+        private const int MaxHoldMs = 40;
+
+        /// <summary>待排包：数据从 ArrayPool 租用并拷贝（收流缓冲会被下一个包覆盖），交付后归还。</summary>
+        private struct PendingPacket
+        {
+            public byte[] Buffer;
+            public int Length;
+        }
+
+        private readonly BuiltInStream _stream;
+        private readonly Dictionary<int, PendingPacket> _pending = new Dictionary<int, PendingPacket>();
+        private int _nextSeq = -1;
+        private long _lastAdvanceTicks;
+
+        public RtpReorderBuffer(BuiltInStream stream)
+        {
+            _stream = stream;
+        }
+
+        /// <summary>最近一次收到包的时间，供收流线程清理长期无流量的缓存</summary>
+        public long LastPushTicks { get; private set; }
+
+        public bool HasPending => _pending.Count > 0;
+
+        public void Push(ushort seq, byte[] payload, int offset, int length, long now)
+        {
+            LastPushTicks = now;
+            int s = seq;
+            if (_nextSeq < 0)
+            {
+                _nextSeq = s;
+                _lastAdvanceTicks = now;
+            }
+
+            // 有符号差值：正常递增与 65535→0 回绕都能得到正确的前后关系
+            int delta = (short)(s - _nextSeq);
+            if (delta < 0)
+            {
+                // 迟到/重复包：补进去只会打乱 PS 时间轴，直接丢弃
+                return;
+            }
+            if (delta == 0)
+            {
+                Emit(payload, offset, length, now);
+                _nextSeq = (s + 1) & 0xFFFF;
+                DrainPending(now);
+                return;
+            }
+            if (delta > WindowSize * 4)
+            {
+                // 序号大幅跳变：多半是设备重启/换流，以当前包为基准重新对齐，避免把整段都当乱序缓存
+                ClearPending();
+                Emit(payload, offset, length, now);
+                _nextSeq = (s + 1) & 0xFFFF;
+                return;
+            }
+
+            if (_pending.Count >= WindowSize)
+            {
+                // 待排包过多：不再等空洞，跳过并交付最小的待排包
+                SkipHoleAndDrain(now);
+            }
+            if (_pending.TryGetValue(s, out var old))
+            {
+                ArrayPool<byte>.Shared.Return(old.Buffer);
+            }
+            var buf = ArrayPool<byte>.Shared.Rent(length);
+            Buffer.BlockCopy(payload, offset, buf, 0, length);
+            _pending[s] = new PendingPacket { Buffer = buf, Length = length };
+        }
+
+        /// <summary>
+        /// TCP 收流专用：TCP 是有序流，收到即交付，序号跳变（设备重连/丢包）时直接对齐。
+        /// 不能复用「等空洞」逻辑：设备跳号后每个包都会白等一个重排超时，吞吐会被压到几十包/秒。
+        /// </summary>
+        public void PushOrdered(ushort seq, byte[] payload, int offset, int length, long now)
+        {
+            LastPushTicks = now;
+            Emit(payload, offset, length, now);
+            _nextSeq = (seq + 1) & 0xFFFF;
+        }
+
+        /// <summary>丢弃待排包并归还缓冲（清理长期无流量的 SSRC 时调用）。</summary>
+        public void DiscardPending()
+        {
+            ClearPending();
+        }
+
+        /// <summary>空洞超时后跳过丢失包继续交付（由收流线程定时调用）；返回是否仍有待排包。</summary>
+        public bool FlushStale(long now)
+        {
+            if (_pending.Count > 0 && now - _lastAdvanceTicks > MaxHoldMs)
+            {
+                SkipHoleAndDrain(now);
+            }
+            return _pending.Count > 0;
+        }
+
+        private void Emit(byte[] payload, int offset, int length, long now)
+        {
+            _lastAdvanceTicks = now;
+            _stream.Feed(payload, offset, length);
+        }
+
+        private void DrainPending(long now)
+        {
+            while (_pending.TryGetValue(_nextSeq, out var p))
+            {
+                _pending.Remove(_nextSeq);
+                _lastAdvanceTicks = now;
+                _stream.Feed(p.Buffer, 0, p.Length);
+                ArrayPool<byte>.Shared.Return(p.Buffer);
+                _nextSeq = (_nextSeq + 1) & 0xFFFF;
+            }
+        }
+
+        /// <summary>丢弃全部待排包（租用的缓冲必须归还，否则 ArrayPool 会被掏空）。</summary>
+        private void ClearPending()
+        {
+            foreach (var kv in _pending)
+            {
+                ArrayPool<byte>.Shared.Return(kv.Value.Buffer);
+            }
+            _pending.Clear();
+        }
+
+        private void SkipHoleAndDrain(long now)
+        {
+            // 找到最小的待排序号，跳过中间空洞，从它开始按序交付
+            int min = int.MaxValue;
+            foreach (var kv in _pending)
+            {
+                if (kv.Key < min)
+                {
+                    min = kv.Key;
+                }
+            }
+            if (min == int.MaxValue)
+            {
+                return;
+            }
+            _nextSeq = min;
+            DrainPending(now);
         }
     }
 }

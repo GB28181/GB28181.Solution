@@ -227,15 +227,19 @@ namespace GB28181.Service
             // 流通常在 GOP 中间，只能等设备自己的 I 帧间隔（常见 3~12 秒），期间浏览器是绿屏。
             BuiltInMediaHooks.SetKeyFrameRequester(streamName =>
             {
+                var keyFrameLog = GB28181.Logger4Net.LogManager.GetLogger("RpcServer");
                 uint ssrc;
                 if (!uint.TryParse(streamName, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out ssrc))
                 {
+                    keyFrameLog.Warn("内置流媒体：流名 " + streamName + " 不是 SSRC，无法请求关键帧");
                     return false;
                 }
                 string deviceId;
                 string channelId;
                 if (!GB28181.Server.Data.DeviceRepository.ResolveSsrcChannel(ssrc, out deviceId, out channelId))
                 {
+                    keyFrameLog.Warn("内置流媒体：SSRC " + streamName
+                                     + " 在点播会话里查不到通道，无法请求关键帧");
                     return false;
                 }
                 var director =
@@ -243,11 +247,20 @@ namespace GB28181.Service
                 var monitor = director?.GetTargetMonitorService(channelId);
                 if (monitor == null)
                 {
+                    keyFrameLog.Warn("内置流媒体：通道 " + channelId
+                                     + " 没有可用的 SIP 监控实例，无法请求关键帧");
                     return false;
                 }
-                monitor.MakeKeyFrameRequest(channelId);
-                GB28181.Logger4Net.LogManager.GetLogger("RpcServer")
-                    .Info("内置流媒体：请设备 " + deviceId + " 立即发送关键帧（通道 " + channelId + "）");
+                try
+                {
+                    monitor.MakeKeyFrameRequest(channelId);
+                }
+                catch (System.Exception ex)
+                {
+                    keyFrameLog.Warn("内置流媒体：关键帧请求异常（通道 " + channelId + "）：" + ex.Message);
+                    return false;
+                }
+                keyFrameLog.Info("内置流媒体：请设备 " + deviceId + " 立即发送关键帧（通道 " + channelId + "）");
                 return true;
             });
 

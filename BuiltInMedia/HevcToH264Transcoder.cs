@@ -21,7 +21,7 @@ namespace GB28181.BuiltInMedia
         private readonly ILog _log;
         private readonly string _streamName;
         private readonly H264FrameAssembler _assembler;
-        private readonly Action<byte[], bool> _onFrame;
+        private readonly Action<byte[], bool, long> _onFrame;
         private readonly string _ffmpegPath;
         private readonly CancellationTokenSource _cts = new CancellationTokenSource();
 
@@ -31,7 +31,7 @@ namespace GB28181.BuiltInMedia
         private int _disposed;
 
         public HevcToH264Transcoder(ILog log, string streamName, H264FrameAssembler assembler,
-            Action<byte[], bool> onFrame)
+            Action<byte[], bool, long> onFrame)
         {
             _log = log;
             _streamName = streamName;
@@ -181,7 +181,8 @@ namespace GB28181.BuiltInMedia
                     }
                     var es = new byte[n];
                     Buffer.BlockCopy(buf, 0, es, 0, n);
-                    _assembler.Feed(es, _onFrame);
+                    // 转码后的帧没有可用的源 PTS（-1），下游按实测帧率兜底生成时间戳
+                    _assembler.Feed(es, -1, _onFrame);
                 }
             }
             catch (OperationCanceledException)

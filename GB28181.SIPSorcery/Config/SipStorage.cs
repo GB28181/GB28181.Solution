@@ -31,6 +31,13 @@ namespace GB28181.Config
         private static List<SIPAccount> _sipAccountsCache = null;
         private static bool _haveGBConfig = false;
         /// <summary>
+        /// 远端配置服务（systemconfigurationservice）是否已尝试拉取过。
+        /// 该服务是本项目预留的外部微服务，正式部署里并不存在；不加这个标记时
+        /// 「拉取失败 → _haveGBConfig 始终为 false → 每次访问 Accounts 都重试」，
+        /// 会在每次读账户时打一轮 Warn/Debug 日志造成刷屏。
+        /// </summary>
+        private static bool _gbConfigFetchAttempted = false;
+        /// <summary>
         /// 读取本地的gb28181.xml获取 GB Server Config，作为默认
         /// 微服务架构中，往往需要从Config Server中通过GRPC获取，项目中已经增了通过GRPC获取配置的实现
         /// </summary>
@@ -51,8 +58,9 @@ namespace GB28181.Config
         {
             get
             {
-                if (RPCGBServerConfigReceived != null && !_haveGBConfig)
+                if (RPCGBServerConfigReceived != null && !_haveGBConfig && !_gbConfigFetchAttempted)
                 {
+                    _gbConfigFetchAttempted = true;
                     List<SIPAccount> lstSIPAccount = RPCGBServerConfigReceived?.Invoke();
                     if (lstSIPAccount != null && lstSIPAccount.Count > 0)
                     {

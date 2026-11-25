@@ -120,7 +120,7 @@
 </div>
 
 <div class="card">
-    <div class="card-head"><div class="card-title">数据保留 <span class="sub">清理超期历史数据，控制数据库体积</span></div></div>
+    <div class="card-head"><div class="card-title">数据保留 <span class="sub">清理超期历史数据与日志文件，控制磁盘占用</span></div></div>
     <div class="card-body">
         <div class="toolbar" style="margin-bottom:12px;border:none;padding:0;background:transparent;">
             <div class="form-item">
@@ -133,10 +133,27 @@
                 <input type="number" id="fRegDays" class="w-120" min="0" max="365" placeholder="30" />
                 <span class="text-secondary" style="font-size:12px;margin-left:8px;">0 = 不清理</span>
             </div>
+            <div class="form-item">
+                <label>日志保留（天）</label>
+                <input type="number" id="fLogDays" class="w-120" min="0" max="365" placeholder="7" />
+                <span class="text-secondary" style="font-size:12px;margin-left:8px;">0 = 不清理</span>
+            </div>
+            <div class="form-item">
+                <label>日志单文件上限（MB）</label>
+                <input type="number" id="fLogMaxMb" class="w-120" min="1" max="1024" placeholder="50" />
+            </div>
             <button class="btn btn-primary" id="btnSaveRetention">保存</button>
             <button class="btn btn-plain" id="btnReloadRetention">重新读取</button>
         </div>
-        <div class="alert info" style="display:block;margin:0;">由服务端后台任务按小时自动清理超期记录，保存后生效；此配置不依赖下方平台配置，无需重启服务端。</div>
+        <div class="alert info" style="display:block;margin:0 0 12px 0;">由服务端后台任务按小时自动清理超期记录与日志文件，保存后立即生效；此配置不依赖下方平台配置，无需重启服务端。</div>
+        <div class="alert" style="display:block;margin:0;">
+            <div>
+                <strong>服务端日志占用：</strong>
+                <span id="logTotalSize" style="font-family:Consolas,Monaco,'Courier New',monospace;color:var(--text);font-weight:600;">—</span>
+                <span class="text-secondary" id="logFileCount"></span>
+            </div>
+            <div class="text-secondary" style="font-size:12px;margin-top:4px;font-family:Consolas,Monaco,'Courier New',monospace;" id="logDirPath">—</div>
+        </div>
     </div>
 </div>
 
@@ -326,6 +343,23 @@
         }
 
         /* ---------------- 数据保留（独立配置，无需重启） ---------------- */
+        function formatSize(bytes) {
+            bytes = Number(bytes || 0);
+            if (bytes <= 0) { return '0 B'; }
+            if (bytes < 1024) { return bytes + ' B'; }
+            if (bytes < 1024 * 1024) { return (bytes / 1024).toFixed(1) + ' KB'; }
+            if (bytes < 1024 * 1024 * 1024) { return (bytes / (1024 * 1024)).toFixed(2) + ' MB'; }
+            return (bytes / (1024 * 1024 * 1024)).toFixed(2) + ' GB';
+        }
+
+        function renderLogStat(rep) {
+            var total = rep.logTotalBytes === undefined || rep.logTotalBytes === null ? 0 : rep.logTotalBytes;
+            var count = rep.logFileCount === undefined || rep.logFileCount === null ? 0 : rep.logFileCount;
+            $('#logTotalSize').text(formatSize(total));
+            $('#logFileCount').text('（' + count + ' 个文件）');
+            $('#logDirPath').text('日志目录：' + (rep.logDirectory || '—'));
+        }
+
         function loadRetention() {
             GB.Api.getSystemSettings().done(function (rep) {
                 rep = rep || {};
@@ -333,6 +367,11 @@
                     ? '' : rep.sipTraceRetentionDays);
                 $('#fRegDays').val(rep.registrationRetentionDays === undefined || rep.registrationRetentionDays === null
                     ? '' : rep.registrationRetentionDays);
+                $('#fLogDays').val(rep.logRetentionDays === undefined || rep.logRetentionDays === null
+                    ? '' : rep.logRetentionDays);
+                $('#fLogMaxMb').val(rep.logMaxFileSizeMB === undefined || rep.logMaxFileSizeMB === null
+                    ? '' : rep.logMaxFileSizeMB);
+                renderLogStat(rep);
                 GB.log('#logBox', '已读取数据保留配置');
             }).fail(function (xhr) {
                 GB.log('#logBox', GB.fail(xhr, '读取数据保留配置'), 'err');
@@ -342,19 +381,28 @@
         function saveRetention() {
             var trace = parseInt($('#fTraceDays').val(), 10);
             var reg = parseInt($('#fRegDays').val(), 10);
+            var logDays = parseInt($('#fLogDays').val(), 10);
+            var logMb = parseInt($('#fLogMaxMb').val(), 10);
             if (isNaN(trace) || trace < 0 || trace > 365) { GB.toast('信令追溯保留天数需在 0 - 365 之间'); return; }
             if (isNaN(reg) || reg < 0 || reg > 365) { GB.toast('注册流水保留天数需在 0 - 365 之间'); return; }
+            if (isNaN(logDays) || logDays < 0 || logDays > 365) { GB.toast('日志保留天数需在 0 - 365 之间'); return; }
+            if (isNaN(logMb) || logMb < 1 || logMb > 1024) { GB.toast('日志单文件上限需在 1 - 1024 MB 之间'); return; }
 
             var $btn = $('#btnSaveRetention').prop('disabled', true).text('保存中…');
-            GB.Api.saveSystemSettings({ sipTraceRetentionDays: trace, registrationRetentionDays: reg })
+            GB.Api.saveSystemSettings({
+                sipTraceRetentionDays: trace, registrationRetentionDays: reg,
+                logRetentionDays: logDays, logMaxFileSizeMB: logMb
+            })
                 .done(function (rep) {
                     if (rep && rep.success === false) {
                         GB.log('#logBox', '保存失败：' + (rep.message || ''), 'err');
                         GB.toast('保存失败：' + (rep.message || ''));
                         return;
                     }
-                    GB.log('#logBox', '已保存数据保留配置', 'ok');
+                    var removed = rep && rep.removedLogFiles ? rep.removedLogFiles : 0;
+                    GB.log('#logBox', '已保存数据保留配置' + (removed > 0 ? '，本次清理 ' + removed + ' 个过期日志文件' : '') + '（日志保留 ' + logDays + ' 天）', 'ok');
                     GB.toast('已保存');
+                    loadRetention();   // 重新读取，刷新日志占用大小
                 }).fail(function (xhr) {
                     GB.log('#logBox', GB.fail(xhr, '保存数据保留配置'), 'err');
                 }).always(function () {

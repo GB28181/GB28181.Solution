@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Text;
 
 namespace GB28181.BuiltInMedia
 {
@@ -17,6 +19,15 @@ namespace GB28181.BuiltInMedia
         /// <summary>是否已开始输出图像帧：新观看端从 GOP 中间接入时，首个关键帧之前的 P 帧解不出来，直接丢掉</summary>
         private bool _started;
         private uint _lastTimestamp;
+        /// <summary>上一帧的源 PTS（90kHz），-1 表示未知；用于按 PTS 差分得到真实帧间隔</summary>
+        private long _lastPts90k = -1;
+
+        /// <summary>
+        /// 视频 tag 的时间戳步长（毫秒），由调用方按流实测帧率设置（默认 25fps=40ms）。
+        /// 必须用帧间隔而不是固定 1ms：新观看端接入时会把整段 GOP 一次性补发出去，
+        /// 若按 1ms/帧递增，2 秒的 GOP 会被压成几十毫秒的时间轴，播放端表现为瞬间快进。
+        /// </summary>
+        public int VideoStepMs { get; set; } = 40;
 
         /// <summary>FLV 时间戳（毫秒）：保证单调递增（stepMs 为相对上一帧的最小步进）。</summary>
         private uint NextTimestamp(int stepMs)
@@ -54,11 +65,143 @@ namespace GB28181.BuiltInMedia
         }
 
         /// <summary>
+        /// 生成 onMetaData 脚本 tag（紧跟在 FLV 头之后发送）。
+        /// flv.js 的 FLVDemuxer 只有在收到 onMetaData 后，MediaInfo 的
+        /// duration / metadata / hasKeyframesIndex 才非空、isComplete() 才成立，
+        /// 才会回调 onMediaInfo 创建 MSE；缺这个 tag 时现象就是「解析完
+        /// AVCDecoderConfigurationRecord 后一直不出图，且不报任何错」。
+        /// ZLMediaKit / SRS 的 FLV 输出同样会带这个头。
+        /// </summary>
+        public static byte[] BuildMetadataTag(int width, int height, int fps, bool hasAudio)
+        {
+            using (var body = new MemoryStream(256))
+            {
+                WriteAmfString(body, "@setDataFrame");
+                WriteAmfString(body, "onMetaData");
+
+                body.WriteByte(0x08);                 // AMF0 ECMA array
+                long countPos = body.Position;
+                WriteUInt32(body, 0);                 // 字段个数占位，最后回填
+                int count = 0;
+
+                count += WriteAmfNumberProp(body, "duration", 0);
+                count += WriteAmfNumberProp(body, "width", Math.Max(0, width));
+                count += WriteAmfNumberProp(body, "height", Math.Max(0, height));
+                count += WriteAmfNumberProp(body, "framerate", fps > 0 ? fps : 25);
+                count += WriteAmfNumberProp(body, "videocodecid", 7);          // AVC
+                if (hasAudio)
+                {
+                    count += WriteAmfNumberProp(body, "audiocodecid", 10);     // AAC
+                    count += WriteAmfNumberProp(body, "audiosamplerate", 44100);
+                    count += WriteAmfNumberProp(body, "audiosamplesize", 16);
+                    count += WriteAmfBoolProp(body, "stereo", true);
+                }
+                count += WriteAmfBoolProp(body, "hasVideo", true);
+                count += WriteAmfBoolProp(body, "hasAudio", hasAudio);
+
+                body.WriteByte(0);
+                body.WriteByte(0);
+                body.WriteByte(0x09);                 // object end marker
+
+                var payload = body.ToArray();
+                var pos = countPos;
+                payload[pos] = (byte)(count >> 24);
+                payload[pos + 1] = (byte)(count >> 16);
+                payload[pos + 2] = (byte)(count >> 8);
+                payload[pos + 3] = (byte)count;
+
+                return BuildScriptTag(payload);
+            }
+        }
+
+        private static int WriteAmfNumberProp(Stream body, string name, double value)
+        {
+            WriteAmfString(body, name);
+            body.WriteByte(0x00);                     // AMF0 number
+            Span<byte> buf = stackalloc byte[8];
+            WriteDoubleBigEndian(buf, value);
+            body.Write(buf);
+            return 1;
+        }
+
+        private static int WriteAmfBoolProp(Stream body, string name, bool value)
+        {
+            WriteAmfString(body, name);
+            body.WriteByte(0x01);                     // AMF0 boolean
+            body.WriteByte((byte)(value ? 1 : 0));
+            return 1;
+        }
+
+        private static void WriteAmfString(Stream body, string value)
+        {
+            var bytes = Encoding.UTF8.GetBytes(value);
+            body.WriteByte(0x02);                     // AMF0 string
+            body.WriteByte((byte)(bytes.Length >> 8));
+            body.WriteByte((byte)bytes.Length);
+            body.Write(bytes, 0, bytes.Length);
+        }
+
+        private static void WriteUInt32(Stream body, uint value)
+        {
+            body.WriteByte((byte)(value >> 24));
+            body.WriteByte((byte)(value >> 16));
+            body.WriteByte((byte)(value >> 8));
+            body.WriteByte((byte)value);
+        }
+
+        /// <summary>AMF0 number 使用 IEEE754 双精度、大端字节序（不能用 BitConverter，小端机器会写反）。</summary>
+        private static void WriteDoubleBigEndian(Span<byte> dest, double value)
+        {
+            long bits = BitConverter.DoubleToInt64Bits(value);
+            for (int i = 0; i < 8; i++)
+            {
+                dest[i] = (byte)(bits >> (56 - i * 8));
+            }
+        }
+
+        /// <summary>脚本 tag：TagType=18，时间戳固定 0（不参与音视频时间轴）。</summary>
+        private static byte[] BuildScriptTag(byte[] payload)
+        {
+            var tag = new byte[11 + payload.Length + 4];
+            tag[0] = 18;
+            tag[1] = (byte)(payload.Length >> 16);
+            tag[2] = (byte)(payload.Length >> 8);
+            tag[3] = (byte)payload.Length;
+            // 时间戳与时间戳扩展位均为 0
+            Buffer.BlockCopy(payload, 0, tag, 11, payload.Length);
+
+            int prevSizePos = 11 + payload.Length;
+            int prevSize = 11 + payload.Length;
+            tag[prevSizePos] = (byte)(prevSize >> 24);
+            tag[prevSizePos + 1] = (byte)(prevSize >> 16);
+            tag[prevSizePos + 2] = (byte)(prevSize >> 8);
+            tag[prevSizePos + 3] = (byte)prevSize;
+            return tag;
+        }
+
+        /// <summary>
         /// 把一帧 Annex-B 转成待发送的 FLV video tag 列表：
         /// 首次会带上 AVC sequence header；返回空列表表示本帧暂不可发送。
+        /// pts90k 为源 PES PTS（90kHz），-1 表示未知；可用时按相邻帧 PTS 之差推进时间戳。
         /// </summary>
-        public List<byte[]> BuildFrame(byte[] annexB)
+        public List<byte[]> BuildFrame(byte[] annexB, long pts90k = -1)
         {
+            // 优先用源 PTS 差分得到帧间隔（毫秒），让 FLV 与 WebRTC 共用同一时间轴；
+            // PTS 缺失或异常（非递增 / 跨度超出 1ms..1s）时回退到按实测帧率设置的步长。
+            int stepMs = VideoStepMs;
+            if (pts90k >= 0)
+            {
+                if (_lastPts90k >= 0)
+                {
+                    long dMs = (pts90k - _lastPts90k) / 90;
+                    if (dMs >= 1 && dMs <= 1000)
+                    {
+                        stepMs = (int)dMs;
+                    }
+                }
+                _lastPts90k = pts90k;
+            }
+
             var tags = new List<byte[]>(2);
             var nals = new List<byte[]>(8);
             SplitAnnexB(annexB, nals);
@@ -171,7 +314,7 @@ namespace GB28181.BuiltInMedia
                 offset += 4 + nal.Length;
             }
 
-            tags.Add(BuildVideoTag(body));
+            tags.Add(BuildVideoTag(body, stepMs));
             return tags;
         }
 
@@ -208,7 +351,7 @@ namespace GB28181.BuiltInMedia
             body[pos + 2] = (byte)pps.Length;
             Buffer.BlockCopy(pps, 0, body, pos + 3, pps.Length);
 
-            return BuildVideoTag(body);
+            return BuildVideoTag(body, VideoStepMs);
         }
 
         /// <summary>
@@ -377,9 +520,9 @@ namespace GB28181.BuiltInMedia
             return tag;
         }
 
-        private byte[] BuildVideoTag(byte[] body)
+        private byte[] BuildVideoTag(byte[] body, int stepMs)
         {
-            uint timestamp = NextTimestamp(1);
+            uint timestamp = NextTimestamp(stepMs);
 
             var tag = new byte[11 + body.Length + 4];
             tag[0] = 9;                                  // TagType = video

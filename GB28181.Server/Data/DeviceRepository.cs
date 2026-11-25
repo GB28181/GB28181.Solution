@@ -41,6 +41,25 @@ namespace GB28181.Server.Data
         public DateTime StartedAt { get; set; }
     }
 
+    /// <summary>gb_play_session 的一行（播放记录列表用，附带通道名与所属设备）</summary>
+    internal sealed class PlaySessionRow
+    {
+        public string SessionId { get; set; }
+        /// <summary>通道编码（gb_play_session.device_id 存的是通道国标编码）</summary>
+        public string ChannelId { get; set; }
+        public string ChannelName { get; set; }
+        /// <summary>通道所属设备编码（gb_channel.device_id）</summary>
+        public string DeviceId { get; set; }
+        public string BusinessType { get; set; }
+        public string MediaIp { get; set; }
+        public int MediaPort { get; set; }
+        public uint Ssrc { get; set; }
+        public string StartedAt { get; set; }
+        public string EndedAt { get; set; }
+        public string EndReason { get; set; }
+        public string State { get; set; }
+    }
+
     /// <summary>gb_channel 表里的一行（控制台通道列表用）</summary>
     internal sealed class PersistedChannel
     {
@@ -595,17 +614,36 @@ LIMIT 1;";
                     cmd.Parameters.AddWithValue("$ssrc", (long)ssrc);
                     using (SqliteDataReader reader = cmd.ExecuteReader())
                     {
-                        if (!reader.Read()) { return false; }
-                        deviceId = reader.IsDBNull(0) ? "" : reader.GetString(0);
-                        channelId = reader.IsDBNull(1) ? "" : reader.GetString(1);
-                        return !string.IsNullOrEmpty(channelId);
+                        if (reader.Read())
+                        {
+                            string dbDeviceId = reader.IsDBNull(0) ? "" : reader.GetString(0);
+                            string dbChannelId = reader.IsDBNull(1) ? "" : reader.GetString(1);
+                            if (!string.IsNullOrEmpty(dbChannelId))
+                            {
+                                deviceId = dbDeviceId;
+                                channelId = dbChannelId;
+                                return true;
+                            }
+                        }
                     }
                 }
             }
             catch
             {
-                return false;
+                // 读库异常时继续走下面的进程内兜底
             }
+
+            // 点播会话是后台任务异步落库的：首包 RTP 到达后立刻催关键帧时，库里可能还没有这一行，
+            // 会表现为「SSRC 查不到通道 → 关键帧请求发不出去」，HLS 首片因此退化为等设备自然 I 帧。
+            // 进程内映射在 StartLive 返回前就已写入，这里用它兜底。
+            string mappedChannelId;
+            if (PlaySessionRecorder.TryGetChannel(ssrc, out mappedChannelId))
+            {
+                channelId = mappedChannelId;
+                deviceId = ResolveDeviceOfChannel(mappedChannelId) ?? "";
+                return true;
+            }
+            return false;
         }
 
         /// <summary>保存通道封面图（整行替换）。data 是 JPEG/PNG 原始字节。</summary>
@@ -817,6 +855,101 @@ WHERE state = 'PLAYING';";
                             Ssrc = reader.IsDBNull(5) ? 0 : (uint)reader.GetInt64(5),
                             StartedAt = ParseTime(reader.IsDBNull(6) ? null : reader.GetString(6))
                         });
+                    }
+                }
+            }
+            return list;
+        }
+
+        /// <summary>
+        /// 分页查询点播会话记录（播放记录页与设备详情页共用）。
+        /// deviceId 同时匹配「所属设备」和「通道编码」；channelId 只匹配通道；keyword 模糊匹配会话号/编码/通道名。
+        /// </summary>
+        internal static List<PlaySessionRow> QueryPlaySessions(string deviceId, string channelId, string state,
+            string keyword, int limit, int offset, out long total)
+        {
+            total = 0;
+            var terms = new List<string>();
+            var values = new List<KeyValuePair<string, string>>();
+            if (!string.IsNullOrWhiteSpace(deviceId))
+            {
+                terms.Add("(c.device_id = $dev OR s.device_id = $dev)");
+                values.Add(new KeyValuePair<string, string>("$dev", deviceId.Trim()));
+            }
+            if (!string.IsNullOrWhiteSpace(channelId))
+            {
+                terms.Add("s.device_id = $ch");
+                values.Add(new KeyValuePair<string, string>("$ch", channelId.Trim()));
+            }
+            if (!string.IsNullOrWhiteSpace(state))
+            {
+                terms.Add("s.state = $st");
+                values.Add(new KeyValuePair<string, string>("$st", state.Trim().ToUpperInvariant()));
+            }
+            if (!string.IsNullOrWhiteSpace(keyword))
+            {
+                terms.Add("(s.session_id LIKE $kw OR s.device_id LIKE $kw OR IFNULL(c.name, '') LIKE $kw OR IFNULL(c.alias, '') LIKE $kw)");
+                values.Add(new KeyValuePair<string, string>("$kw", "%" + keyword.Trim() + "%"));
+            }
+
+            string whereSql = terms.Count > 0 ? " WHERE " + string.Join(" AND ", terms) : "";
+            const string fromSql = @"
+FROM gb_play_session s
+LEFT JOIN gb_channel c ON c.channel_id = s.device_id";
+
+            void Bind(SqliteCommand cmd)
+            {
+                foreach (KeyValuePair<string, string> kv in values)
+                {
+                    cmd.Parameters.AddWithValue(kv.Key, kv.Value);
+                }
+            }
+
+            var list = new List<PlaySessionRow>();
+            using (SqliteConnection conn = GbDatabase.Open())
+            {
+                using (SqliteCommand cmd = conn.CreateCommand())
+                {
+                    cmd.CommandText = "SELECT COUNT(*)" + fromSql + whereSql + ";";
+                    Bind(cmd);
+                    total = Convert.ToInt64(cmd.ExecuteScalar() ?? 0L);
+                }
+
+                if (total == 0) { return list; }
+
+                using (SqliteCommand cmd = conn.CreateCommand())
+                {
+                    cmd.CommandText = @"
+SELECT s.session_id, s.device_id, IFNULL(c.alias, ''), IFNULL(c.name, ''), IFNULL(c.device_id, ''),
+       s.business_type, s.media_ip, s.media_port, s.ssrc, s.started_at, s.ended_at, s.end_reason, s.state" +
+                        fromSql + whereSql + @"
+ORDER BY s.started_at DESC, s.session_id DESC
+LIMIT $limit OFFSET $offset;";
+                    Bind(cmd);
+                    cmd.Parameters.AddWithValue("$limit", Math.Max(1, limit));
+                    cmd.Parameters.AddWithValue("$offset", Math.Max(0, offset));
+                    using (SqliteDataReader reader = cmd.ExecuteReader())
+                    {
+                        while (reader.Read())
+                        {
+                            string alias = reader.IsDBNull(2) ? "" : reader.GetString(2);
+                            string name = reader.IsDBNull(3) ? "" : reader.GetString(3);
+                            list.Add(new PlaySessionRow
+                            {
+                                SessionId = reader.IsDBNull(0) ? "" : reader.GetString(0),
+                                ChannelId = reader.IsDBNull(1) ? "" : reader.GetString(1),
+                                ChannelName = string.IsNullOrEmpty(alias) ? name : alias,
+                                DeviceId = reader.IsDBNull(4) ? "" : reader.GetString(4),
+                                BusinessType = reader.IsDBNull(5) ? "" : reader.GetString(5),
+                                MediaIp = reader.IsDBNull(6) ? "" : reader.GetString(6),
+                                MediaPort = reader.IsDBNull(7) ? 0 : reader.GetInt32(7),
+                                Ssrc = reader.IsDBNull(8) ? 0 : (uint)reader.GetInt64(8),
+                                StartedAt = reader.IsDBNull(9) ? "" : reader.GetString(9),
+                                EndedAt = reader.IsDBNull(10) ? "" : reader.GetString(10),
+                                EndReason = reader.IsDBNull(11) ? "" : reader.GetString(11),
+                                State = reader.IsDBNull(12) ? "" : reader.GetString(12)
+                            });
+                        }
                     }
                 }
             }

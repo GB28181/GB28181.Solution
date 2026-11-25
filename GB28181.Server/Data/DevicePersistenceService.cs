@@ -42,6 +42,12 @@ namespace GB28181.Server.Data
         /// <summary>点播会话最长存活时间：超过即视为异常残会话，强制收尾</summary>
         private static readonly TimeSpan MaxSessionAge = TimeSpan.FromHours(24);
 
+        /// <summary>
+        /// 保活核对宽限期：会话开始后的这段时间不查保活，避免「先登记、后写库」的时序把正常会话误判为已结束。
+        /// 所有登记点都是先 SetKeepAlive 再 RecordStart，这里只是额外保险。
+        /// </summary>
+        private static readonly TimeSpan KeepAliveGrace = TimeSpan.FromSeconds(30);
+
         /// <summary>分页目录「到齐」后的静默期：期间又有分页到达就顺延，避免把后续分页里的通道误删</summary>
         private static readonly TimeSpan CatalogSettle = TimeSpan.FromSeconds(10);
 
@@ -422,6 +428,20 @@ namespace GB28181.Server.Data
             {
                 logger.Info("已清理 " + removedReg + " 条超过 " + registrationDays + " 天的注册流水");
             }
+
+            // 日志保留期在页面上改过值时以数据库为准（appsettings.json 只作为首次启动的默认值）
+            int logDays = ReadConfigInt("logRetentionDays", GB28181.Logger4Net.FileLogger.RetentionDays);
+            GB28181.Logger4Net.FileLogger.RetentionDays = logDays;
+            int logMb = ReadConfigInt("logMaxFileSizeMB", GB28181.Logger4Net.FileLogger.MaxFileSizeBytes / (1024 * 1024));
+            if (logMb > 0)
+            {
+                GB28181.Logger4Net.FileLogger.MaxFileSizeBytes = logMb * 1024 * 1024;
+            }
+            int removedLogs = GB28181.Logger4Net.FileLogger.CleanupExpiredLogs();
+            if (removedLogs > 0)
+            {
+                logger.Info("已清理 " + removedLogs + " 个超过 " + logDays + " 天的日志文件");
+            }
         }
 
         /// <summary>读取系统配置整数；未设置或非法时用默认值</summary>
@@ -485,10 +505,10 @@ namespace GB28181.Server.Data
         }
 
         /// <summary>
-        /// 会话对账：设备已离线或存活超过 <see cref="MaxSessionAge"/> 的会话判定为僵尸会话，
-        /// 写结束标记并从 SIP 保活表摘除。
-        /// 只基于设备在线状态和会话时长，未接入媒体端帧级核对：
-        /// 设备在线但流已断（例如 ZLM 未收到 RTP）的情况，只能靠 24 小时上限兜底。
+        /// 会话对账：设备已离线、SIP 侧保活已被摘除、或存活超过 <see cref="MaxSessionAge"/> 的会话
+        /// 判定为僵尸会话，写结束标记并从 SIP 保活表摘除。
+        /// 保活核对覆盖 SIP 层自行清理会话的情况（设备重连/注销时补发 BYE、设备侧主动挂断），
+        /// 这些路径清掉的是内存会话，不会回写播放会话状态，不核对库里就会一直挂着 PLAYING。
         /// 设备编码不在注册表里（未知状态）不做离线判定，避免误杀。
         /// </summary>
         private void ReconcilePlaySessions()
@@ -511,6 +531,11 @@ namespace GB28181.Server.Data
                 {
                     reason = "DEVICE_OFFLINE";
                 }
+                else if (now - s.StartedAt > KeepAliveGrace && _director != null
+                         && !_director.ContainsKeepAlive(s.DeviceId + "," + s.SessionId))
+                {
+                    reason = "SESSION_CLOSED";
+                }
                 else if (now - s.StartedAt > MaxSessionAge)
                 {
                     reason = "TIMEOUT";
@@ -518,7 +543,7 @@ namespace GB28181.Server.Data
                 if (reason == null) { continue; }
 
                 DeviceRepository.EndPlaySession(s.SessionId, reason);
-                _director.RemoveKeepAlive(s.DeviceId + "," + s.SessionId);
+                _director?.RemoveKeepAlive(s.DeviceId + "," + s.SessionId);
                 logger.Info("点播会话回收 " + s.SessionId + "（设备 " + s.DeviceId + "，原因 " + reason + "）");
 
                 if (expired == null) { expired = new List<string>(); }

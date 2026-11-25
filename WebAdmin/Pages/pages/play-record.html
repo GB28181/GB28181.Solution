@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8" />
+    <title>播放记录</title>
+    <link rel="stylesheet" href="../assets/css/admin.css" />
+    <style>
+        .pager { display: flex; align-items: center; gap: 8px; justify-content: flex-end; padding: 12px 16px; }
+        .pager .info { font-size: 13px; color: var(--text-secondary); margin-right: 6px; }
+        .muted { color: var(--text-secondary); font-size: 12px; }
+        .cell-main { line-height: 1.5; }
+        .session-id { font-family: Consolas, Monaco, monospace; font-size: 12px; word-break: break-all; }
+    </style>
+</head>
+<body>
+
+<div class="toolbar">
+    <div class="form-item">
+        <label>关键字</label>
+        <input type="text" id="keyword" class="w-220" placeholder="通道名称 / 通道编码 / 会话ID" />
+    </div>
+    <div class="form-item">
+        <label>状态</label>
+        <select id="state" class="w-120">
+            <option value="">全部</option>
+            <option value="PLAYING">播放中</option>
+            <option value="ENDED">已结束</option>
+        </select>
+    </div>
+    <span class="pill brand" id="devFilter" style="display:none;">
+        <span id="devFilterText"></span>
+        <a href="javascript:;" id="btnClearDev" style="margin-left:6px;">×</a>
+    </span>
+    <button class="btn btn-primary" id="btnSearch">查询</button>
+    <button class="btn btn-plain" id="btnReset">重置</button>
+    <div class="grow"></div>
+    <button class="btn btn-plain" id="btnRefresh">刷新</button>
+</div>
+
+<div class="alert info">
+    <div>
+        每次实时点播 / 录像回放都会写一条会话记录；「播放中」的行来自设备当前推流，
+        观看端数量实时取自内置流媒体（FLV / WS-FLV / WebRTC / HLS）。
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-head">
+        <div class="card-title">点播会话记录 <span class="sub">最新的在前</span></div>
+        <span class="pill" id="listHint">加载中…</span>
+    </div>
+    <div class="table-wrap">
+        <table class="data">
+            <thead>
+            <tr>
+                <th class="nowrap">开始时间</th>
+                <th>通道</th>
+                <th class="nowrap">所属设备</th>
+                <th>会话 ID</th>
+                <th class="nowrap">业务</th>
+                <th class="nowrap">收流地址</th>
+                <th class="nowrap">SSRC</th>
+                <th class="nowrap">时长</th>
+                <th class="nowrap">观看端</th>
+                <th class="nowrap">状态</th>
+                <th>结束原因</th>
+            </tr>
+            </thead>
+            <tbody id="tbody">
+            <tr><td colspan="11" class="empty">加载中…</td></tr>
+            </tbody>
+        </table>
+    </div>
+    <div class="pager">
+        <span class="info" id="pageInfo">—</span>
+        <select id="pageSize" class="w-120">
+            <option value="20" selected>每页 20 条</option>
+            <option value="50">每页 50 条</option>
+            <option value="100">每页 100 条</option>
+        </select>
+        <button class="btn btn-plain" id="btnPrev">上一页</button>
+        <button class="btn btn-plain" id="btnNext">下一页</button>
+    </div>
+</div>
+
+<script src="../assets/common/js/jquery-1.12.4.js"></script>
+<script src="../config/appsettings.js"></script>
+<script src="../assets/js/api.js"></script>
+<script src="../assets/js/page.js"></script>
+<script>
+    $(function () {
+        var state = {
+            page: 1,
+            pageSize: 20,
+            total: 0,
+            deviceId: GB.qs('deviceId') || GB.qs('deviceid') || ''
+        };
+
+        function parseTime(t) {
+            if (!t) { return null; }
+            var d = new Date(String(t).replace(' ', 'T'));
+            return isNaN(d.getTime()) ? null : d;
+        }
+
+        /* 时长：进行中的会话算到当前时刻；只展示到「时/分/秒」两段，避免太宽 */
+        function durationText(r) {
+            var start = parseTime(r.startedAt);
+            if (!start) { return '—'; }
+            var end = r.state === 'PLAYING' ? new Date() : parseTime(r.endedAt);
+            if (!end) { return '—'; }
+            var sec = Math.max(0, Math.round((end.getTime() - start.getTime()) / 1000));
+            if (sec < 60) { return sec + ' 秒'; }
+            var min = Math.floor(sec / 60);
+            if (min < 60) { return min + ' 分' + (sec % 60 ? (sec % 60) + ' 秒' : ''); }
+            var hour = Math.floor(min / 60);
+            return hour + ' 时' + (min % 60 ? (min % 60) + ' 分' : '');
+        }
+
+        function bizText(type) {
+            var t = String(type || '').toUpperCase();
+            if (t === 'PLAYBACK') { return '回放'; }
+            if (t === 'DOWNLOAD') { return '下载'; }
+            if (t === 'LIVE' || t === 'BTLIVE') { return '实时'; }
+            return type || '—';
+        }
+
+        function statePill(s) {
+            if (s === 'PLAYING') { return '<span class="pill on">播放中</span>'; }
+            return '<span class="pill">已结束</span>';
+        }
+
+        function renderPager() {
+            var pages = Math.max(1, Math.ceil(state.total / state.pageSize));
+            $('#pageInfo').text('第 ' + state.page + ' / ' + pages + ' 页，共 ' + state.total + ' 条');
+            $('#btnPrev').prop('disabled', state.page <= 1);
+            $('#btnNext').prop('disabled', state.page >= pages);
+        }
+
+        function renderDevFilter() {
+            if (state.deviceId) {
+                $('#devFilterText').text('设备 ' + state.deviceId);
+                $('#devFilter').show();
+            } else {
+                $('#devFilter').hide();
+            }
+        }
+
+        function load() {
+            $('#tbody').html('<tr><td colspan="11" class="empty">加载中…</td></tr>');
+            GB.Api.playSessions({
+                deviceId: state.deviceId,
+                state: $.trim($('#state').val()),
+                keyword: $.trim($('#keyword').val()),
+                limit: state.pageSize,
+                offset: (state.page - 1) * state.pageSize
+            }).done(function (rep) {
+                var rows = (rep && rep.records) || [];
+                state.total = (rep && rep.total) || 0;
+                $('#listHint').text('共 ' + state.total + ' 条');
+                if (!rows.length) {
+                    $('#tbody').html('<tr><td colspan="11" class="empty">暂无播放记录</td></tr>');
+                    renderPager();
+                    return;
+                }
+
+                var html = '';
+                rows.forEach(function (r) {
+                    var viewer = (r.state === 'PLAYING')
+                        ? '<b>' + (r.viewerCount || 0) + '</b> 人'
+                        : '<span class="muted">—</span>';
+                    html += '<tr>' +
+                        '<td class="nowrap">' + GB.esc(r.startedAt || '') + '</td>' +
+                        '<td class="cell-main">' + GB.esc(r.channelName || '未命名通道') +
+                            '<div class="muted session-id">' + GB.esc(r.channelId || '') + '</div></td>' +
+                        '<td class="nowrap muted">' + GB.esc(r.deviceId || '—') + '</td>' +
+                        '<td class="session-id">' + GB.esc(r.sessionId || '') + '</td>' +
+                        '<td class="nowrap">' + GB.esc(bizText(r.businessType)) + '</td>' +
+                        '<td class="nowrap muted">' +
+                            (r.mediaIp ? GB.esc(r.mediaIp) + (r.mediaPort ? ':' + r.mediaPort : '') : '—') +
+                        '</td>' +
+                        '<td class="nowrap muted">' + (r.ssrc ? GB.esc(String(r.ssrc)) : '—') + '</td>' +
+                        '<td class="nowrap">' + durationText(r) + '</td>' +
+                        '<td class="nowrap">' + viewer + '</td>' +
+                        '<td class="nowrap">' + statePill(r.state) + '</td>' +
+                        '<td class="muted" title="' + GB.esc(r.endReason || '') + '">' +
+                            GB.esc(r.endReason || '—') + '</td>' +
+                        '</tr>';
+                });
+                $('#tbody').html(html);
+                renderPager();
+            }).fail(function (xhr) {
+                GB.fail(xhr, '播放记录加载失败');
+            });
+        }
+
+        $('#btnSearch').on('click', function () { state.page = 1; load(); });
+        $('#btnRefresh').on('click', load);
+        $('#btnReset').on('click', function () {
+            $('#keyword').val('');
+            $('#state').val('');
+            state.deviceId = '';
+            state.page = 1;
+            renderDevFilter();
+            load();
+        });
+        $('#btnClearDev').on('click', function () {
+            state.deviceId = '';
+            state.page = 1;
+            renderDevFilter();
+            load();
+        });
+        $('#keyword').on('keydown', function (e) { if (e.keyCode === 13) { state.page = 1; load(); } });
+        $('#state').on('change', function () { state.page = 1; load(); });
+        $('#pageSize').on('change', function () {
+            state.pageSize = parseInt($(this).val(), 10) || 20;
+            state.page = 1;
+            load();
+        });
+        $('#btnPrev').on('click', function () { if (state.page > 1) { state.page--; load(); } });
+        $('#btnNext').on('click', function () {
+            var pages = Math.max(1, Math.ceil(state.total / state.pageSize));
+            if (state.page < pages) { state.page++; load(); }
+        });
+
+        renderDevFilter();
+        load();
+    });
+</script>
+</body>
+</html>

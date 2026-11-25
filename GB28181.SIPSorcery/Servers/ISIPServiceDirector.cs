@@ -17,6 +17,8 @@ namespace GB28181.Servers
         public uint Ssrc;
         public int Sequence;
         public DateTime LastUsed;
+        /// <summary>会话建立（协商完成）时间，用于复用时判断是否处于「新会话宽限期」。</summary>
+        public DateTime CreatedAt;
         /// <summary>本次点播下发给设备的媒体接收 IP（平台侧流媒体地址，用于复用前校验）。</summary>
         public string RecvIp;
         /// <summary>本次点播下发给设备的媒体接收端口（平台侧流媒体收流端口，用于复用前校验）。</summary>
@@ -161,6 +163,9 @@ namespace GB28181.Servers
 
         /// <summary>实时点播会话复用：停止会话后清理缓存（匹配 sessionId）。</summary>
         void RemoveLiveSession(string gbid, string sessionId);
+
+        /// <summary>只读地取实时点播会话缓存（不触发协商、不改变占用状态）。</summary>
+        bool TryGetLiveSession(string gbid, out LiveSessionInfo info);
 
         /// <summary>
         /// 清空实时点播会话复用缓存（流媒体服务器切换、或当前服务器从离线恢复时调用）。

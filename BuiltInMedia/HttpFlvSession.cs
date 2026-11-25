@@ -16,6 +16,8 @@ namespace GB28181.BuiltInMedia
     {
         private const int IdleTimeoutSeconds = 60;
         private const int MaxQueuedFrames = 240;
+        /// <summary>单次写出的最大字节数：多帧/多 tag 合并成一次 socket 写，避免小包风暴</summary>
+        private const int MaxBatchBytes = 256 * 1024;
 
         private static readonly byte[] CrLf = { 13, 10 };
 
@@ -26,6 +28,8 @@ namespace GB28181.BuiltInMedia
         private readonly Channel<MediaFrame> _frames;
         private readonly CancellationTokenSource _cts = new CancellationTokenSource();
         private readonly FlvMuxer _muxer;
+        /// <summary>写批缓冲：把若干个 chunk（tag）拼好后一次写出，减少 Write/Flush 次数</summary>
+        private readonly MemoryStream _batch = new MemoryStream(64 * 1024);
 
         private int _disposed;
         private bool _aacConfigSent;
@@ -49,13 +53,13 @@ namespace GB28181.BuiltInMedia
             _muxer = new FlvMuxer(sps, pps);
         }
 
-        public void EnqueueVideo(byte[] frame)
+        public void EnqueueVideo(byte[] frame, long pts90k)
         {
             if (Volatile.Read(ref _disposed) != 0 || frame == null)
             {
                 return;
             }
-            _frames.Writer.TryWrite(MediaFrame.Video(frame));
+            _frames.Writer.TryWrite(MediaFrame.Video(frame, pts90k));
         }
 
         /// <summary>音频统一为 AAC ADTS 帧（由流注册表转码后分发）。</summary>
@@ -74,15 +78,45 @@ namespace GB28181.BuiltInMedia
             {
                 try
                 {
-                    await WriteChunkAsync(FlvMuxer.BuildHeader(_stream.AudioFormat != 0), linked.Token).ConfigureAwait(false);
+                    // 等首个关键帧（最多 3 秒）再写 FLV 头：新点播的流在首包 RTP 到达时就被拉流，
+                    // 此刻画面尺寸/帧率/音轨都还没确定。先等 IDR，可让首个视频 tag 直接是可解码关键帧，
+                    // 且 header flags 与 onMetaData 的音轨信息与后续音频 tag 保持一致（避免 flv.js 卡在元数据阶段）。
+                    for (int i = 0; i < 150 && !_stream.VideoReady && !linked.IsCancellationRequested; i++)
+                    {
+                        await Task.Delay(20, linked.Token).ConfigureAwait(false);
+                    }
+                    bool hasAudio = _stream.AudioFormat != 0;
+                    AppendChunk(FlvMuxer.BuildHeader(hasAudio));
+                    // flv.js 必须收到 onMetaData 才会创建 MSE（否则解析完 AVC 配置后一直不出图）
+                    AppendChunk(FlvMuxer.BuildMetadataTag(_stream.VideoWidth, _stream.VideoHeight,
+                        _stream.SpsFps > 0 ? _stream.SpsFps : _stream.MeasuredFps,
+                        hasAudio));
+                    await FlushBatchAsync(linked.Token).ConfigureAwait(false);
 
-                    // 不补发「最近关键帧」：刚建流时缓存的那一帧可能是从 GOP 中间接入的残缺 IDR，
-                    // 补发会让浏览器解码器直接报 PIPELINE_ERROR_DECODE，改为等队列里的下一个完整关键帧。
+                    // 秒开：先补发最近一帧 AAC（开播即有声），再整体补发 GOP 缓存
+                    // （自最近一个完整可信关键帧起的全部视频帧），浏览器拿到即可立刻解码出画面，
+                    // 不必等设备的下一个 I 帧（GOP 常 3~12 秒）。
                     var lastAac = _stream.GetLastAudioAacChunk();
                     if (lastAac != null)
                     {
-                        await WriteAudioAacAsync(lastAac.Data, linked.Token).ConfigureAwait(false);
+                        AppendAudioAac(lastAac.Data);
                     }
+
+                    // 先取 GOP 快照，再清空积压队列：快照与清空之间入队的帧会被丢弃（最多 1 帧），
+                    // 避免同一帧既出现在 GOP 快照里又在队列里被重复发送。
+                    var gop = _stream.GetGopCache();
+                    while (_frames.Reader.TryRead(out _))
+                    {
+                    }
+                    for (int i = 0; i < gop.Count; i++)
+                    {
+                        AppendVideo(gop[i].Data, gop[i].Pts90k);
+                        if (_batch.Length >= MaxBatchBytes)
+                        {
+                            await FlushBatchAsync(linked.Token).ConfigureAwait(false);
+                        }
+                    }
+                    await FlushBatchAsync(linked.Token).ConfigureAwait(false);
 
                     while (!linked.IsCancellationRequested)
                     {
@@ -102,14 +136,13 @@ namespace GB28181.BuiltInMedia
                             }
                         }
 
-                        if (frame.IsVideo)
+                        AppendFrame(frame);
+                        // 队列里已积压的后续帧一并打包：音视频近乎同时到达时只需一次写出
+                        while (_batch.Length < MaxBatchBytes && _frames.Reader.TryRead(out var next))
                         {
-                            await WriteVideoFrameAsync(frame.Data, linked.Token).ConfigureAwait(false);
+                            AppendFrame(next);
                         }
-                        else
-                        {
-                            await WriteAudioAacAsync(frame.Data, linked.Token).ConfigureAwait(false);
-                        }
+                        await FlushBatchAsync(linked.Token).ConfigureAwait(false);
                     }
                 }
                 catch (OperationCanceledException)
@@ -135,31 +168,47 @@ namespace GB28181.BuiltInMedia
             }
         }
 
-        private async Task WriteVideoFrameAsync(byte[] annexB, CancellationToken ct)
+        /// <summary>把一帧（视频/AAC）追加进写批缓冲，不立即写出。</summary>
+        private void AppendFrame(MediaFrame frame)
         {
-            var tags = _muxer.BuildFrame(annexB);
-            for (int i = 0; i < tags.Count; i++)
+            if (frame.IsVideo)
             {
-                await WriteChunkAsync(tags[i], ct).ConfigureAwait(false);
+                AppendVideo(frame.Data, frame.Pts90k);
+            }
+            else
+            {
+                AppendAudioAac(frame.Data);
             }
         }
 
-        /// <summary>写一帧 AAC：首个 raw 帧前先发一次 sequence header（播放器靠它识别 AAC）。</summary>
-        private async Task WriteAudioAacAsync(byte[] adts, CancellationToken ct)
+        private void AppendVideo(byte[] annexB, long pts90k)
+        {
+            // 时间戳优先按源 PTS 差分推进（帧间隔就是源上真实间隔）；
+            // PTS 缺失时回退到按流实测帧率换算的步长，整段 GOP 补发也不会被压扁时间轴
+            _muxer.VideoStepMs = _stream.GetVideoStepMs();
+            var tags = _muxer.BuildFrame(annexB, pts90k);
+            for (int i = 0; i < tags.Count; i++)
+            {
+                AppendChunk(tags[i]);
+            }
+        }
+
+        /// <summary>追加一帧 AAC：首个 raw 帧前先发一次 sequence header（播放器靠它识别 AAC）。</summary>
+        private void AppendAudioAac(byte[] adts)
         {
             if (!_aacConfigSent)
             {
                 var cfg = _muxer.BuildAacSequenceHeaderTag(adts);
                 if (cfg != null)
                 {
-                    await WriteChunkAsync(cfg, ct).ConfigureAwait(false);
+                    AppendChunk(cfg);
                     _aacConfigSent = true;
                 }
             }
             var tag = _muxer.BuildAacAudioTag(adts);
             if (tag != null)
             {
-                await WriteChunkAsync(tag, ct).ConfigureAwait(false);
+                AppendChunk(tag);
             }
         }
 
@@ -178,12 +227,40 @@ namespace GB28181.BuiltInMedia
             }
         }
 
-        private async Task WriteChunkAsync(byte[] data, CancellationToken ct)
+        /// <summary>把一段 FLV 数据包成 HTTP chunk 追加到写批缓冲（不分配额外数组）。</summary>
+        private void AppendChunk(byte[] data)
         {
-            var size = Encoding.ASCII.GetBytes(data.Length.ToString("x") + "\r\n");
-            await _output.WriteAsync(size, 0, size.Length, ct).ConfigureAwait(false);
-            await _output.WriteAsync(data, 0, data.Length, ct).ConfigureAwait(false);
-            await _output.WriteAsync(CrLf, 0, CrLf.Length, ct).ConfigureAwait(false);
+            Span<byte> header = stackalloc byte[16];
+            int n = 0;
+            uint v = (uint)data.Length;
+            int digits = 1;
+            for (uint t = v >> 4; t != 0; t >>= 4)
+            {
+                digits++;
+            }
+            for (int i = digits - 1; i >= 0; i--)
+            {
+                int d = (int)(v >> (i * 4)) & 0xF;
+                header[n++] = (byte)(d < 10 ? '0' + d : 'a' + d - 10);
+            }
+            header[n++] = 13;
+            header[n++] = 10;
+            _batch.Write(header.Slice(0, n));
+            _batch.Write(data, 0, data.Length);
+            _batch.Write(CrLf, 0, CrLf.Length);
+        }
+
+        /// <summary>一次写出整批 chunk（单次 Write + 单次 Flush）。</summary>
+        private async Task FlushBatchAsync(CancellationToken ct)
+        {
+            if (_batch.Length == 0)
+            {
+                return;
+            }
+            var buffer = _batch.GetBuffer();
+            int length = (int)_batch.Length;
+            _batch.SetLength(0);
+            await _output.WriteAsync(buffer, 0, length, ct).ConfigureAwait(false);
             await _output.FlushAsync(ct).ConfigureAwait(false);
         }
 

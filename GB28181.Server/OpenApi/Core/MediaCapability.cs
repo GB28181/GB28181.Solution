@@ -41,6 +41,8 @@ namespace GB28181.Server.OpenApi.Core
     /// 当前已提供的能力：
     ///   - 获取播放地址 GetPlayUrlAsync：builtin/zlm → HTTP-FLV + HLS；
     ///     m7s → /flv/ 前缀 HTTP-FLV；srs/custom → 常规 HTTP-FLV。
+    ///   - 获取播放地址 + 支持的播放格式清单 GetPlayUrlsAsync：在 GetPlayUrlAsync 基础上补齐 WS-FLV，
+    ///     并返回 formats（http-flv / ws-flv / hls 及各自地址），调用方无需自行判断流媒体类型。
     ///   - 截图 CaptureSnapshotAsync：builtin → GET /index/api/getSnap（直接返回 JPEG）；
     ///     zlm → POST /index/api/getSnap（生成截图文件后按返回路径下载 JPEG）；
     ///     其它类型暂不支持，返回明确的失败信息。
@@ -77,6 +79,17 @@ namespace GB28181.Server.OpenApi.Core
             public string App { get; set; }
             public string FlvUrl { get; set; }
             public string HlsUrl { get; set; }
+            /// <summary>WS-FLV 地址（由 FlvUrl 换协议头得到；仅 builtin / zlm 提供）。</summary>
+            public string WsFlvUrl { get; set; }
+            /// <summary>当前流媒体服务支持的播放格式清单（格式 + 地址）。</summary>
+            public List<PlayFormat> Formats { get; set; } = new List<PlayFormat>();
+        }
+
+        /// <summary>一种可用播放格式：type 取值 http-flv / ws-flv / hls。</summary>
+        public class PlayFormat
+        {
+            public string Type { get; set; }
+            public string Url { get; set; }
         }
 
         /// <summary>
@@ -142,6 +155,53 @@ namespace GB28181.Server.OpenApi.Core
                 result.Message = "获取播放地址失败：" + ex.Message;
             }
             return result;
+        }
+
+        /// <summary>
+        /// 获取播放地址 + 当前流媒体服务支持的播放格式清单（统一入口）。
+        /// 在 GetPlayUrlAsync 的基础上补齐 WS-FLV 地址，并按类型列出可用格式，
+        /// 调用方（控制台播放器 / 对接方）无需自己判断当前是哪种流媒体、支持哪些协议。
+        ///   builtin/zlm：http-flv / ws-flv / hls；
+        ///   m7s 及 srs/custom：http-flv。
+        /// </summary>
+        public static async Task<PlayUrlResult> GetPlayUrlsAsync(string streamName)
+        {
+            PlayUrlResult result = await GetPlayUrlAsync(streamName);
+            if (!result.Success)
+            {
+                return result;
+            }
+
+            result.Formats = new List<PlayFormat>();
+            switch (result.Type)
+            {
+                case "zlm":
+                case "builtin":
+                    result.WsFlvUrl = ToWsUrl(result.FlvUrl);
+                    result.Formats.Add(new PlayFormat { Type = "http-flv", Url = result.FlvUrl });
+                    result.Formats.Add(new PlayFormat { Type = "ws-flv", Url = result.WsFlvUrl });
+                    result.Formats.Add(new PlayFormat { Type = "hls", Url = result.HlsUrl });
+                    break;
+                default:
+                    result.Formats.Add(new PlayFormat { Type = "http-flv", Url = result.FlvUrl });
+                    break;
+            }
+            return result;
+        }
+
+        /// <summary>把 http(s) 播放地址换成 ws(s) 协议头（WS-FLV 与 HTTP-FLV 同路径）。</summary>
+        private static string ToWsUrl(string url)
+        {
+            if (string.IsNullOrEmpty(url)) { return url; }
+            if (url.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            {
+                return "wss://" + url.Substring("https://".Length);
+            }
+            if (url.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+            {
+                return "ws://" + url.Substring("http://".Length);
+            }
+            return url;
         }
 
         /// <summary>

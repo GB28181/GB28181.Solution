@@ -367,6 +367,7 @@ namespace GB28181.Servers
                 LiveSessionState st;
                 if (_liveSessions.TryGetValue(gbid, out st) && st.Negotiating)
                 {
+                    info.CreatedAt = DateTime.Now;
                     st.Info = info;
                     st.Negotiating = false;
                     st.ExpiresAt = DateTime.Now;
@@ -403,6 +404,29 @@ namespace GB28181.Servers
                     }
                 }
             }
+        }
+
+        /// <summary>
+        /// 只读地取实时点播会话缓存（不触发协商、不改变占用状态）。
+        /// 给「停止点播前先看看这一路还有没有别的观看端」用。
+        /// </summary>
+        public bool TryGetLiveSession(string gbid, out LiveSessionInfo info)
+        {
+            info = null;
+            if (string.IsNullOrEmpty(gbid))
+            {
+                return false;
+            }
+            lock (_liveLock)
+            {
+                LiveSessionState st;
+                if (_liveSessions.TryGetValue(gbid, out st) && st != null && st.Info != null)
+                {
+                    info = st.Info;
+                    return true;
+                }
+            }
+            return false;
         }
 
         /// <summary>

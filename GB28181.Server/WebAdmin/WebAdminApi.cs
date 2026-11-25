@@ -90,6 +90,56 @@ namespace GB28181.Server.WebAdmin
                 });
             });
 
+            // 点播会话记录：播放记录页与设备详情页共用。
+            // state=PLAYING 的行附带实时观看端数量（内置流媒体的 ReaderCount，不落库）。
+            endpoints.MapGet("/admin/api/play-sessions", (HttpContext context, string deviceId, string channelId,
+                string state, string keyword, int? limit, int? offset) =>
+            {
+                IResult denied = RequirePagePermission(context, "/pages/play-record.html", "/pages/device.html");
+                if (denied != null) { return denied; }
+
+                int take = Math.Clamp(limit.GetValueOrDefault(20), 1, 200);
+                int skip = Math.Max(0, offset.GetValueOrDefault(0));
+                long total;
+                List<PlaySessionRow> rows = DeviceRepository.QueryPlaySessions(deviceId ?? "", channelId ?? "",
+                    state ?? "", keyword ?? "", take, skip, out total);
+                return Results.Json(new
+                {
+                    records = rows.Select(r =>
+                    {
+                        // 只有进行中的会话才需要实时探测观看端与推流状态；历史记录恒为 0 / null
+                        bool playing = string.Equals(r.State, "PLAYING", StringComparison.OrdinalIgnoreCase)
+                                       && r.Ssrc != 0;
+                        return new
+                        {
+                            sessionId = r.SessionId,
+                            channelId = r.ChannelId,
+                            channelName = r.ChannelName,
+                            deviceId = r.DeviceId,
+                            businessType = r.BusinessType,
+                            mediaIp = r.MediaIp,
+                            mediaPort = r.MediaPort,
+                            ssrc = r.Ssrc,
+                            startedAt = r.StartedAt,
+                            endedAt = r.EndedAt,
+                            endReason = r.EndReason,
+                            state = r.State,
+                            viewerCount = playing
+                                ? GB28181.BuiltInMedia.BuiltInMediaHooks.GetViewerCount(r.Ssrc)
+                                : 0,
+                            // 推流状态：true=近 5 秒收到 RTP；false=会话还在但设备已停推；null=无法判断
+                            streamAlive = playing
+                                ? GB28181.BuiltInMedia.BuiltInMediaHooks.IsStreamAlive(r.Ssrc, 5000)
+                                : (bool?)null
+                        };
+                    }),
+                    total,
+                    limit = take,
+                    offset = skip,
+                    serverTime = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss")
+                });
+            });
+
             // 通道列表：直接读 gb_channel，不向设备发指令
             // includeVirtual=1 时返回全部通道（设备管理页按设备展开用），默认过滤虚拟设备
             endpoints.MapGet("/admin/api/channels", (bool? includeVirtual) =>
@@ -305,13 +355,19 @@ namespace GB28181.Server.WebAdmin
                 });
             });
 
-            // 系统配置「数据保留期」：信令追溯 / 注册流水的清理天数（0 = 不清理）
+            // 系统配置「数据保留期」：信令追溯 / 注册流水 / 服务端日志文件的清理天数（0 = 不清理）
             endpoints.MapGet("/admin/api/system-settings", () =>
             {
                 return Results.Json(new
                 {
                     sipTraceRetentionDays = ReadConfigInt("sipTraceRetentionDays", 7),
-                    registrationRetentionDays = ReadConfigInt("registrationRetentionDays", 30)
+                    registrationRetentionDays = ReadConfigInt("registrationRetentionDays", 30),
+                    logRetentionDays = ReadConfigInt("logRetentionDays", GB28181.Logger4Net.FileLogger.RetentionDays),
+                    logMaxFileSizeMB = ReadConfigInt("logMaxFileSizeMB",
+                        GB28181.Logger4Net.FileLogger.MaxFileSizeBytes / (1024 * 1024)),
+                    logDirectory = GB28181.Logger4Net.FileLogger.LogDirectory,
+                    logTotalBytes = GetLogTotalBytes(),
+                    logFileCount = GetLogFileCount()
                 });
             });
 
@@ -331,7 +387,19 @@ namespace GB28181.Server.WebAdmin
                 {
                     DeviceRepository.SetConfig("registrationRetentionDays", req.RegistrationRetentionDays.Value.ToString());
                 }
-                return Results.Json(new { success = true, message = "已保存" });
+                // 日志保留天数 / 单文件大小：直接改内存配置并立即清理一次，无需重启服务端
+                if (req.LogRetentionDays.HasValue)
+                {
+                    DeviceRepository.SetConfig("logRetentionDays", req.LogRetentionDays.Value.ToString());
+                    GB28181.Logger4Net.FileLogger.RetentionDays = req.LogRetentionDays.Value;
+                }
+                if (req.LogMaxFileSizeMB.HasValue && req.LogMaxFileSizeMB.Value > 0)
+                {
+                    DeviceRepository.SetConfig("logMaxFileSizeMB", req.LogMaxFileSizeMB.Value.ToString());
+                    GB28181.Logger4Net.FileLogger.MaxFileSizeBytes = req.LogMaxFileSizeMB.Value * 1024 * 1024;
+                }
+                int removed = GB28181.Logger4Net.FileLogger.CleanupExpiredLogs();
+                return Results.Json(new { success = true, message = "已保存", removedLogFiles = removed });
             });
 
             // ---------------- 设备位置树 ----------------
@@ -1545,6 +1613,33 @@ namespace GB28181.Server.WebAdmin
             return defaultValue;
         }
 
+        /// <summary>日志目录下所有日志文件的总字节数（目录不存在返回 0）</summary>
+        private static long GetLogTotalBytes()
+        {
+            string dir = GB28181.Logger4Net.FileLogger.LogDirectory;
+            if (!System.IO.Directory.Exists(dir))
+            {
+                return 0;
+            }
+            long total = 0;
+            foreach (string file in System.IO.Directory.GetFiles(dir, "log_*.txt"))
+            {
+                try { total += new System.IO.FileInfo(file).Length; } catch { }
+            }
+            return total;
+        }
+
+        /// <summary>日志目录下的日志文件个数</summary>
+        private static int GetLogFileCount()
+        {
+            string dir = GB28181.Logger4Net.FileLogger.LogDirectory;
+            if (!System.IO.Directory.Exists(dir))
+            {
+                return 0;
+            }
+            try { return System.IO.Directory.GetFiles(dir, "log_*.txt").Length; } catch { return 0; }
+        }
+
         /// <summary>通道封面图大小上限：2MB（720p 的 JPEG 快照约 100~300KB）</summary>
         private const int MaxCoverBytes = 2 * 1024 * 1024;
 
@@ -1566,7 +1661,8 @@ namespace GB28181.Server.WebAdmin
     }
 
     /// <summary>数据保留期配置请求体；只提交有值的字段</summary>
-    public sealed record SystemSettingRequest(int? SipTraceRetentionDays, int? RegistrationRetentionDays);
+    public sealed record SystemSettingRequest(int? SipTraceRetentionDays, int? RegistrationRetentionDays,
+        int? LogRetentionDays, int? LogMaxFileSizeMB);
 
     /// <summary>位置新增 / 编辑请求体（id=0 表示新增，parentId 为空表示根节点）</summary>
     public sealed record LocationRequest(long Id, long? ParentId, string Name);

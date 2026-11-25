@@ -32,11 +32,28 @@ namespace GB28181.Server.Data
 
         private static readonly ConcurrentQueue<PlaySessionEvent> _events = new ConcurrentQueue<PlaySessionEvent>();
 
+        /// <summary>
+        /// SSRC → 通道编码的进程内映射（StartLive 返回前写入，Stop 时移除）。
+        /// 落库是由后台任务周期消费的，首包 RTP 到达后立刻催关键帧时库里可能还没有这一行，
+        /// 用这份即时的映射兜底，避免「查不到通道 → 关键帧请求发不出去」（HLS 首片会因此多等几秒）。
+        /// </summary>
+        private static readonly ConcurrentDictionary<uint, string> _ssrcChannels =
+            new ConcurrentDictionary<uint, string>();
+
+        /// <summary>会话 → SSRC，Stop 时用来清掉上面的映射。</summary>
+        private static readonly ConcurrentDictionary<string, uint> _sessionSsrc =
+            new ConcurrentDictionary<string, uint>();
+
         /// <summary>点播成功后调用（实时/回放/下载）</summary>
         internal static void RecordStart(string deviceId, string sessionId, string businessType,
             string mediaIp, int mediaPort, uint ssrc)
         {
             if (string.IsNullOrEmpty(sessionId) || string.IsNullOrEmpty(deviceId)) { return; }
+            if (ssrc != 0)
+            {
+                _ssrcChannels[ssrc] = deviceId;
+                _sessionSsrc[sessionId] = ssrc;
+            }
             _events.Enqueue(new PlaySessionEvent
             {
                 SessionId = sessionId,
@@ -55,6 +72,12 @@ namespace GB28181.Server.Data
         internal static void RecordStop(string sessionId, string endReason)
         {
             if (string.IsNullOrEmpty(sessionId)) { return; }
+            uint ssrc;
+            if (_sessionSsrc.TryRemove(sessionId, out ssrc))
+            {
+                string ignored;
+                _ssrcChannels.TryRemove(ssrc, out ignored);
+            }
             _events.Enqueue(new PlaySessionEvent
             {
                 SessionId = sessionId,
@@ -67,6 +90,12 @@ namespace GB28181.Server.Data
         internal static bool TryDequeue(out PlaySessionEvent item)
         {
             return _events.TryDequeue(out item);
+        }
+
+        /// <summary>按 SSRC 取通道编码（进程内即时映射，不等落库）。</summary>
+        internal static bool TryGetChannel(uint ssrc, out string channelId)
+        {
+            return _ssrcChannels.TryGetValue(ssrc, out channelId);
         }
 
         private static void Trim()

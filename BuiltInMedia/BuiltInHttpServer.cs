@@ -28,7 +28,8 @@ namespace GB28181.BuiltInMedia
         private readonly ILog _log;
         private readonly string _mediaIp;
         private readonly int _rtpPort;
-        private readonly int _webRtcPort;
+        private readonly int _webRtcPortLow;
+        private readonly int _webRtcPortHigh;
 
         private TcpListener _listener;
         private CancellationTokenSource _cts;
@@ -36,13 +37,15 @@ namespace GB28181.BuiltInMedia
 
         public int Port { get; private set; }
 
-        public BuiltInHttpServer(BuiltInStreamRegistry registry, ILog log, string mediaIp, int rtpPort, int webRtcPort)
+        public BuiltInHttpServer(BuiltInStreamRegistry registry, ILog log, string mediaIp, int rtpPort,
+            int webRtcPortLow, int webRtcPortHigh)
         {
             _registry = registry;
             _log = log;
             _mediaIp = mediaIp;
             _rtpPort = rtpPort;
-            _webRtcPort = webRtcPort;
+            _webRtcPortLow = webRtcPortLow;
+            _webRtcPortHigh = webRtcPortHigh;
         }
 
         public void Start(int port)
@@ -300,15 +303,19 @@ namespace GB28181.BuiltInMedia
             var data = new JArray();
             foreach (var s in _registry.Snapshot())
             {
+                int fps = s.SpsFps > 0 ? s.SpsFps : s.MeasuredFps;
                 var tracks = new JArray();
                 tracks.Add(new JObject
                 {
                     ["codec_type"] = 0,
                     ["codec_id"] = 1,
                     ["codec_id_name"] = "H264",
-                    ["width"] = 0,
-                    ["height"] = 0,
-                    ["ready"] = true
+                    ["width"] = s.VideoWidth,
+                    ["height"] = s.VideoHeight,
+                    ["fps"] = fps,
+                    // ready 以「是否已收到可解码的关键帧」为准（ZLM 同义），
+                    // 便于前端在推流刚建立、尚未出 I 帧时提示「等待关键帧」而不是直接播放黑屏
+                    ["ready"] = s.VideoReady
                 });
                 if (s.AudioFormat != 0)
                 {
@@ -352,7 +359,7 @@ namespace GB28181.BuiltInMedia
                     ["api.secret"] = string.Empty,
                     ["rtp_proxy.port"] = _rtpPort.ToString(),
                     ["http.port"] = Port.ToString(),
-                    ["rtc.port"] = _webRtcPort.ToString()
+                    ["rtc.port"] = _webRtcPortLow.ToString()
                 })
             }.ToString(Formatting.None);
         }
@@ -382,7 +389,8 @@ namespace GB28181.BuiltInMedia
             try
             {
                 var candidates = BuildCandidateIps(req.HostHeader);
-                var session = new WebRtcPlaySession(Encoding.UTF8.GetString(req.Body), stream, candidates, _webRtcPort, _log);
+                var session = new WebRtcPlaySession(Encoding.UTF8.GetString(req.Body), stream, candidates,
+                    _webRtcPortLow, _webRtcPortHigh, _log);
                 stream.AddSession(session);
                 _log.Info("内置流媒体：WebRTC 会话建立 " + session.Id.ToString("N")
                           + "，app=" + app + " stream=" + stream.Name
@@ -405,7 +413,8 @@ namespace GB28181.BuiltInMedia
 
         /// <summary>
         /// WebRTC 候选地址：Host 头（浏览器实际访问的地址，外网时即公网 IP）优先，
-        /// 其次配置里的收流 IP，再加上所有本机 IPv4。
+        /// 其次配置里的收流 IP；两者都拿不到可用地址时才回退到全部本机 IPv4
+        /// （避免把 docker/虚拟网卡等浏览器不可达的地址混进候选）。
         /// </summary>
         private List<string> BuildCandidateIps(string hostHeader)
         {
@@ -456,23 +465,29 @@ namespace GB28181.BuiltInMedia
 
             Add(_mediaIp);
 
-            try
+            // Host 头与配置的收流 IP 都没有拿到可用地址时才回退到全部本机网卡：
+            // 本机通常有 docker/虚拟网卡（172.x、192.168.x 网桥），这些地址浏览器不可达，
+            // 混进候选会让 ICE 先去做无效连通性检查，拖慢甚至卡住 WebRTC 建立。
+            if (list.Count == 0)
             {
-                foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
+                try
                 {
-                    if (ni.OperationalStatus != OperationalStatus.Up)
+                    foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
                     {
-                        continue;
-                    }
-                    foreach (var ua in ni.GetIPProperties().UnicastAddresses)
-                    {
-                        Add(ua.Address.ToString());
+                        if (ni.OperationalStatus != OperationalStatus.Up)
+                        {
+                            continue;
+                        }
+                        foreach (var ua in ni.GetIPProperties().UnicastAddresses)
+                        {
+                            Add(ua.Address.ToString());
+                        }
                     }
                 }
-            }
-            catch
-            {
-                // ignore
+                catch
+                {
+                    // ignore
+                }
             }
 
             return list;

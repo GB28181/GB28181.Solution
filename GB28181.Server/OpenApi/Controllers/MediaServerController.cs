@@ -262,7 +262,8 @@ namespace GB28181.Server.OpenApi.Controllers
                 {
                     return RespResult.Faild("缺少流名（stream）", ResponseCode.DATA_ERROR);
                 }
-                var result = await MediaCapability.GetPlayUrlAsync(req.Stream);
+                // 统一能力入口：播放地址 + 当前流媒体支持的播放格式清单
+                var result = await MediaCapability.GetPlayUrlsAsync(req.Stream);
                 if (!result.Success)
                 {
                     return RespResult.Faild(result.Message, ResponseCode.System_ERROR);
@@ -274,7 +275,9 @@ namespace GB28181.Server.OpenApi.Controllers
                     type = result.Type,
                     app = result.App,
                     flv_url = result.FlvUrl ?? "",
-                    hls_url = result.HlsUrl ?? ""
+                    ws_flv_url = result.WsFlvUrl ?? "",
+                    hls_url = result.HlsUrl ?? "",
+                    formats = result.Formats.Select(f => new { type = f.Type, url = f.Url }).ToList()
                 });
             }
             catch (Exception ex)

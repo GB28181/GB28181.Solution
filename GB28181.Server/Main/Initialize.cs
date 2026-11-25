@@ -14,7 +14,19 @@ namespace GB28181.Server.Main
         {
             try
             {
-                string SystemConfigurationServiceAddress = EnvironmentVariables.SystemConfigurationServiceAddress ?? "systemconfigurationservice:8080";
+                // systemconfigurationservice 是本项目预留的外部微服务，正式部署里并不存在：
+                // 未配置地址时直接返回 null，避免用兜底 host:port 触发
+                // "No address resolver configured for the scheme" 并反复重试打日志。
+                string SystemConfigurationServiceAddress = EnvironmentVariables.SystemConfigurationServiceAddress;
+                if (string.IsNullOrWhiteSpace(SystemConfigurationServiceAddress))
+                {
+                    return null;
+                }
+                if (!SystemConfigurationServiceAddress.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+                    && !SystemConfigurationServiceAddress.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                {
+                    SystemConfigurationServiceAddress = "http://" + SystemConfigurationServiceAddress;
+                }
                 logger.Debug("System Configuration Service Address: " + SystemConfigurationServiceAddress);
                 //var channel = new  Channel(SystemConfigurationServiceAddress, ChannelCredentials.Insecure);
                 var channel = GrpcChannel.ForAddress(SystemConfigurationServiceAddress);

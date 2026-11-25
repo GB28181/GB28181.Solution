@@ -64,9 +64,14 @@ namespace GB28181.BuiltInMedia
             public int HttpPort;
             public int RtpPort;
             public int WebRtcPort;
+            public int WebRtcPortHigh;
             public string MediaIp;
             public string Signature;
             public string RecordDir;
+            /// <summary>是否录像（缺省开启）：关闭后只做实时分发，不落盘、不占磁盘</summary>
+            public bool RecordEnabled;
+            /// <summary>是否允许 HEVC 软转码（缺省开启）：关闭后 HEVC 流只记录告警，不启 ffmpeg 占 CPU</summary>
+            public bool TranscodeEnabled;
         }
 
         private static BuiltInConfig ReadBuiltinConfig()
@@ -113,7 +118,8 @@ namespace GB28181.BuiltInMedia
             }
 
             // WebRTC 媒体端口：本地绑定与对外通告是同一个端口（rtcp-mux 单端口），
-            // SIPSorcery 要求偶数，落在公网已开放的 23000-23050 区间。
+            // SIPSorcery 要求偶数。WebRtcPort 是区间起点，WebRtcPortHigh 是区间终点（可配置扩容），
+            // 区间内偶数端口数量即最大并发路数；区间必须与端口转发/隧道映射一致，否则公网不可达。
             int webRtcPort = (int?)server["WebRtcPort"] ?? DefaultWebRtcPort;
             if (webRtcPort <= 0)
             {
@@ -123,18 +129,38 @@ namespace GB28181.BuiltInMedia
             {
                 webRtcPort += 1;
             }
+            int webRtcPortHigh = (int?)server["WebRtcPortHigh"] ?? (webRtcPort + 100);
+            if (webRtcPortHigh < webRtcPort)
+            {
+                webRtcPortHigh = webRtcPort;
+            }
+            if (webRtcPortHigh % 2 != 0)
+            {
+                webRtcPortHigh += 1;
+            }
+            if (webRtcPortHigh > 65534)
+            {
+                webRtcPortHigh = 65534;
+            }
 
             string mediaIp = ((string)server["MediaIp"] ?? string.Empty).Trim();
             string recordDir = ((string)server["RecordDir"] ?? string.Empty).Trim();
-            string signature = string.Join("|", httpPort, rtpPort, mediaIp, webRtcPort);
+            // 会话级开关（缺省全开，与既有行为一致）：显存/CPU/磁盘吃紧的设备上可关掉录像或转码
+            bool recordEnabled = (bool?)server["RecordEnabled"] ?? true;
+            bool transcodeEnabled = (bool?)server["TranscodeEnabled"] ?? true;
+            string signature = string.Join("|", httpPort, rtpPort, mediaIp, webRtcPort, webRtcPortHigh,
+                recordEnabled, transcodeEnabled);
 
             return new BuiltInConfig
             {
                 HttpPort = httpPort,
                 RtpPort = rtpPort,
                 WebRtcPort = webRtcPort,
+                WebRtcPortHigh = webRtcPortHigh,
                 MediaIp = mediaIp,
                 RecordDir = recordDir,
+                RecordEnabled = recordEnabled,
+                TranscodeEnabled = transcodeEnabled,
                 Signature = signature
             };
         }
@@ -159,19 +185,27 @@ namespace GB28181.BuiltInMedia
             StopAll();
             try
             {
-                Registry.Configure(logger, () => cfg.RecordDir);
+                Registry.Configure(logger, () => cfg.RecordDir, cfg.RecordEnabled, cfg.TranscodeEnabled);
+                // 供「停止点播时如果还有别人在看，就保留设备流」判断使用
+                BuiltInStreamRegistry.ViewerCountProbe = Registry.ViewerCountOf;
+                // 供「复用点播会话前先确认设备还在推流」判断使用
+                BuiltInStreamRegistry.StreamAliveProbe = Registry.IsStreamAlive;
 
                 _rtp = new BuiltInRtpServer(Registry, logger);
                 _rtp.Start(cfg.RtpPort);
 
-                _http = new BuiltInHttpServer(Registry, logger, cfg.MediaIp, cfg.RtpPort, cfg.WebRtcPort);
+                _http = new BuiltInHttpServer(Registry, logger, cfg.MediaIp, cfg.RtpPort,
+                    cfg.WebRtcPort, cfg.WebRtcPortHigh);
                 _http.Start(cfg.HttpPort);
 
                 _signature = cfg.Signature;
                 logger.Info("内置流媒体已就绪：HTTP/信令 tcp/" + cfg.HttpPort
                             + "，RTP 收流 udp/" + cfg.RtpPort
-                            + "，WebRTC 媒体 udp/" + cfg.WebRtcPort
+                            + "，WebRTC 媒体 udp/" + cfg.WebRtcPort + "-" + cfg.WebRtcPortHigh
+                            + "（最大并发 " + ((cfg.WebRtcPortHigh - cfg.WebRtcPort) / 2 + 1) + " 路）"
                             + "，录像目录 " + (string.IsNullOrEmpty(cfg.RecordDir) ? "默认(应用目录/file)" : cfg.RecordDir)
+                            + "，录像" + (cfg.RecordEnabled ? "开启" : "关闭")
+                            + "，HEVC 转码" + (cfg.TranscodeEnabled ? "开启" : "关闭")
                             + "，对外候选 IP " + (string.IsNullOrEmpty(cfg.MediaIp) ? "跟随访问地址" : cfg.MediaIp));
             }
             catch (Exception)
@@ -220,6 +254,31 @@ namespace GB28181.BuiltInMedia
         public static void SetKeyFrameRequester(Func<string, bool> requester)
         {
             BuiltInStreamRegistry.KeyFrameRequester = requester;
+        }
+
+        /// <summary>
+        /// 取某路流当前的观看端数量（HTTP-FLV / WS-FLV / WebRTC / HLS）。
+        /// 未启用内置流媒体或流不存在时返回 0，调用方按「没人看」处理。
+        /// </summary>
+        public static int GetViewerCount(uint ssrc)
+        {
+            var probe = BuiltInStreamRegistry.ViewerCountProbe;
+            return probe == null ? 0 : probe(ssrc);
+        }
+
+        /// <summary>
+        /// 某路流最近 maxAgeMs 毫秒内是否收到过 RTP。
+        /// 内置流媒体未启用时返回 null（无法判断，调用方不要据此否定复用）；
+        /// 已启用但查不到该流时返回 false（设备侧多半早已停推，缓存会话属于死会话）。
+        /// </summary>
+        public static bool? IsStreamAlive(uint ssrc, int maxAgeMs)
+        {
+            var probe = BuiltInStreamRegistry.StreamAliveProbe;
+            if (probe == null)
+            {
+                return null;
+            }
+            return probe(ssrc, maxAgeMs) ?? false;
         }
     }
 }

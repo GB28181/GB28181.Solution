@@ -17,6 +17,11 @@
     var ACTIVE_MS = null;
     var activeMsReady = null;
 
+    // 停流看门狗：定时检查画面是否还在更新，卡住时自动重建播放器（ZLM/SRS 播放器同款做法）
+    var WATCHDOG_INTERVAL_MS = 2000;
+    var STALL_MS = 4000;
+    var MAX_RECOVER = 3;
+
     function ensureActiveMs() {
         if (!activeMsReady) {
             activeMsReady = GB.Api.getActiveMediaServer()
@@ -104,6 +109,13 @@
         var startedAt = 0;
         var streamsBefore = {};
 
+        // 看门狗状态：lastTime 记录上一次观测到的 currentTime，用于判断画面是否停更
+        var watchdogTimer = null;
+        var lastProgressAt = 0;
+        var lastTime = 0;
+        var recoverCount = 0;
+        var recovering = false;
+
         function pill(text, on) {
             if (!$pill.length) { return; }
             $pill.removeClass('on off').addClass(on ? 'on' : 'off').text(text);
@@ -129,6 +141,8 @@
 
         function stop(cb) {
             token++;
+            stopWatchdog();
+            recovering = false;
             if (keepTimer) { clearInterval(keepTimer); keepTimer = null; }
             stopRtc();
             if (flvPlayer) {
@@ -166,6 +180,8 @@
                 }
                 stop(function () {
                     var my = ++token;
+                    recoverCount = 0;
+                    startWatchdog();
                     startedAt = Math.floor(Date.now() / 1000);
                     // 记下点播前的流名：固定 SSRC 重复点播时流名不变，只靠创建时间会认错
                     GB.Api.listStreams().done(function (reply) {
@@ -413,7 +429,15 @@
                 var player = global.flvjs.createPlayer(
                     // 不写 hasAudio：无音轨通道强制 hasAudio:true 会导致 MSE 不初始化
                     { type: 'flv', isLive: true, url: url },
-                    { enableStashBuffer: false, stashInitialSize: 128, autoCleanupSourceBuffer: true }
+                    {
+                        enableStashBuffer: false,
+                        stashInitialSize: 128,
+                        autoCleanupSourceBuffer: true,
+                        // 追延迟：直播缓冲落后过多时自动快进，避免累计延迟越滚越大（flv.js 支持时生效）
+                        liveBufferLatencyChasing: true,
+                        liveBufferLatencyMaxLatency: 1.5,
+                        liveBufferLatencyMinRemain: 0.3
+                    }
                 );
                 flvPlayer = player;
                 player.on(global.flvjs.Events.ERROR, function (type, detail) {
@@ -440,6 +464,61 @@
                 $startBtn.prop('disabled', false);
                 meta(GB.Api.errText(xhr, '获取播放地址失败'));
             });
+        }
+
+        function startWatchdog() {
+            stopWatchdog();
+            lastProgressAt = Date.now();
+            lastTime = -1;
+            watchdogTimer = setInterval(tickWatchdog, WATCHDOG_INTERVAL_MS);
+        }
+
+        function stopWatchdog() {
+            if (watchdogTimer) { clearInterval(watchdogTimer); watchdogTimer = null; }
+        }
+
+        /** 定时检查 currentTime 是否还在前进；停更超过阈值即触发自动恢复 */
+        function tickWatchdog() {
+            // 后台标签页会被浏览器降频，currentTime 不前进属正常，跳过检测
+            if (global.document && global.document.hidden) { lastProgressAt = Date.now(); return; }
+            var v = $video[0];
+            if (!v || !stream || recovering) { return; }
+            var t = v.currentTime || 0;
+            if (t !== lastTime) {
+                lastTime = t;
+                lastProgressAt = Date.now();
+                return;
+            }
+            if (Date.now() - lastProgressAt <= STALL_MS) { return; }
+            recover();
+        }
+
+        /** 画面停更：销毁当前播放器并按同一流名重新起播，最多自动恢复 MAX_RECOVER 次 */
+        function recover() {
+            if (recovering) { return; }
+            if (recoverCount >= MAX_RECOVER) {
+                stopWatchdog();
+                pill('播放中断', false);
+                $startBtn.prop('disabled', false);
+                meta('画面长时间无更新，已停止自动恢复，可点「播放」重试');
+                return;
+            }
+            recoverCount++;
+            recovering = true;
+            var name = stream;
+            var my = token;
+            pill('重连中', false);
+            meta('画面无更新，正在自动恢复（' + recoverCount + '/' + MAX_RECOVER + '）…');
+            if (flvPlayer) { try { flvPlayer.destroy(); } catch (e) { } flvPlayer = null; }
+            stopRtc();
+            showVideo(false);
+            lastProgressAt = Date.now();
+            lastTime = -1;
+            setTimeout(function () {
+                recovering = false;
+                if (my !== token) { return; }
+                play(name, my);
+            }, 1000);
         }
 
         if ($startBtn.length) { $startBtn.on('click', start); }

@@ -46,13 +46,13 @@ namespace GB28181.BuiltInMedia
             _muxer = new FlvMuxer(sps, pps);
         }
 
-        public void EnqueueVideo(byte[] frame)
+        public void EnqueueVideo(byte[] frame, long pts90k)
         {
             if (Volatile.Read(ref _disposed) != 0 || frame == null)
             {
                 return;
             }
-            _frames.Writer.TryWrite(MediaFrame.Video(frame));
+            _frames.Writer.TryWrite(MediaFrame.Video(frame, pts90k));
         }
 
         /// <summary>音频统一为 AAC ADTS 帧（由流注册表转码后分发）。</summary>
@@ -71,15 +71,35 @@ namespace GB28181.BuiltInMedia
             {
                 try
                 {
-                    await WriteBinaryAsync(FlvMuxer.BuildHeader(_stream.AudioFormat != 0), linked.Token).ConfigureAwait(false);
+                    // 同 HTTP-FLV：等首个关键帧（最多 3 秒）再写头，保证首个视频 tag 是可解码关键帧，
+                    // 且音轨信息与实际推送的音频 tag 一致。
+                    for (int i = 0; i < 150 && !_stream.VideoReady && !linked.IsCancellationRequested; i++)
+                    {
+                        await Task.Delay(20, linked.Token).ConfigureAwait(false);
+                    }
+                    bool hasAudio = _stream.AudioFormat != 0;
+                    await WriteBinaryAsync(FlvMuxer.BuildHeader(hasAudio), linked.Token).ConfigureAwait(false);
+                    // flv.js 必须收到 onMetaData 才会创建 MSE（否则解析完 AVC 配置后一直不出图）
+                    await WriteBinaryAsync(FlvMuxer.BuildMetadataTag(_stream.VideoWidth, _stream.VideoHeight,
+                        _stream.SpsFps > 0 ? _stream.SpsFps : _stream.MeasuredFps,
+                        hasAudio), linked.Token).ConfigureAwait(false);
 
-                    // 不补发「最近关键帧」：刚建流时缓存的那一帧可能是从 GOP 中间接入的残缺 IDR，
-                    // 补发会让浏览器解码器直接报 PIPELINE_ERROR_DECODE（实测必现），
-                    // 改为等队列里的下一个完整关键帧（最多一个 GOP）。
+                    // 秒开：先补发最近一帧 AAC（开播即有声），再整体补发 GOP 缓存
+                    // （自最近一个完整可信关键帧起的全部视频帧），立刻出画，不等设备的下一个 I 帧。
                     var lastAac = _stream.GetLastAudioAacChunk();
                     if (lastAac != null)
                     {
                         await WriteAudioAacAsync(lastAac.Data, linked.Token).ConfigureAwait(false);
+                    }
+
+                    // 先取 GOP 快照，再清空积压队列：之间入队的帧会被丢弃（最多 1 帧），避免重复发送。
+                    var gop = _stream.GetGopCache();
+                    while (_frames.Reader.TryRead(out _))
+                    {
+                    }
+                    for (int i = 0; i < gop.Count; i++)
+                    {
+                        await WriteVideoFrameAsync(gop[i].Data, gop[i].Pts90k, linked.Token).ConfigureAwait(false);
                     }
 
                     while (!linked.IsCancellationRequested)
@@ -102,7 +122,7 @@ namespace GB28181.BuiltInMedia
 
                         if (frame.IsVideo)
                         {
-                            await WriteVideoFrameAsync(frame.Data, linked.Token).ConfigureAwait(false);
+                            await WriteVideoFrameAsync(frame.Data, frame.Pts90k, linked.Token).ConfigureAwait(false);
                         }
                         else
                         {
@@ -133,9 +153,12 @@ namespace GB28181.BuiltInMedia
             }
         }
 
-        private async Task WriteVideoFrameAsync(byte[] annexB, CancellationToken ct)
+        private async Task WriteVideoFrameAsync(byte[] annexB, long pts90k, CancellationToken ct)
         {
-            var tags = _muxer.BuildFrame(annexB);
+            // 时间戳优先按源 PTS 差分推进（帧间隔就是源上真实间隔）；
+            // PTS 缺失时回退到按流实测帧率换算的步长，整段 GOP 补发也不会被压扁时间轴
+            _muxer.VideoStepMs = _stream.GetVideoStepMs();
+            var tags = _muxer.BuildFrame(annexB, pts90k);
             for (int i = 0; i < tags.Count; i++)
             {
                 await WriteBinaryAsync(tags[i], ct).ConfigureAwait(false);

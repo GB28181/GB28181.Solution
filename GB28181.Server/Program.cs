@@ -51,11 +51,34 @@ namespace GB28181.Service
         // For instructions on how to configure Kestrel and gRPC clients on macOS, visit https://go.microsoft.com/fwlink/?linkid=2099682
         public static IHostBuilder CreateHostBuilder(string[] args) =>
             Host.CreateDefaultBuilder(args)
-                 .ConfigureLogging(logging =>
+                 .ConfigureLogging((context, logging) =>
                  {
                      logging.ClearProviders();
                      logging.AddConsole();
-                     // logging.SetMinimumLevel(LogLevel.Trace);  //configration used
+
+                     // ASP.NET Core 自带的请求日志（Hosting.Diagnostics / EndpointMiddleware 等）默认是 Information，
+                     // 每个请求好几条会刷屏；框架日志统一压到 Warning，只保留异常与生命周期信息。
+                     // appsettings.Development.json 里把 Microsoft 改成了 Information，此处用代码规则兜底覆盖。
+                     logging.AddFilter("Microsoft", LogLevel.Warning);
+                     logging.AddFilter("Microsoft.Hosting.Lifetime", LogLevel.Information);
+
+                     // 统一日志目录 + 保留天数（appsettings.json: Logging:LogFile）
+                     IConfigurationSection logFileSection = context.Configuration.GetSection("Logging:LogFile");
+                     int retentionDays = 7;
+                     if (int.TryParse(logFileSection["RetentionDays"], out int parsedDays))
+                     {
+                         retentionDays = parsedDays;
+                     }
+                     long maxFileSizeBytes = 0;
+                     if (long.TryParse(logFileSection["MaxFileSizeMB"], out long parsedMb) && parsedMb > 0)
+                     {
+                         maxFileSizeBytes = parsedMb * 1024 * 1024;
+                     }
+                     GB28181.Logger4Net.FileLogger.Configure(logFileSection["Directory"], retentionDays, maxFileSizeBytes);
+                     GB28181.Logger4Net.FileLogger.StartRetentionCleanup();
+
+                     // 框架日志也并入同一个日志文件夹（只写文件，控制台已由 Console Provider 输出）
+                     logging.AddProvider(new GB28181.Server.Main.MsFileLoggerProvider());
                  })
                 .ConfigureHostConfiguration(config =>
                 {

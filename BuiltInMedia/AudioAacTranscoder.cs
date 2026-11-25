@@ -32,6 +32,13 @@ namespace GB28181.BuiltInMedia
         private int _disposed;
         private long _lastPts90;
 
+        /// <summary>上一条 stderr 的归一化内容（数字替换为 #，用于忽略递增的时间戳/序号）</summary>
+        private string _lastStderrKey;
+        /// <summary>相同 stderr 累计重复次数（未输出部分）</summary>
+        private int _stderrRepeatCount;
+        /// <summary>上次输出 stderr 的时间（用于每 60 秒最多汇总一次）</summary>
+        private DateTime _lastStderrLogTime = DateTime.MinValue;
+
         /// <summary>每帧 AAC 的 PTS 步进（1024 采样 / 输出采样率 × 90000）。</summary>
         private readonly long _ptsStep;
 
@@ -273,6 +280,24 @@ namespace GB28181.BuiltInMedia
             return len > 0 ? len : 0;
         }
 
+        /// <summary>把 stderr 行中的数字统一替换为 #，便于识别"同一类"重复告警。</summary>
+        private static string NormalizeStderrLine(string line)
+        {
+            if (string.IsNullOrEmpty(line))
+            {
+                return line;
+            }
+            var chars = line.ToCharArray();
+            for (int i = 0; i < chars.Length; i++)
+            {
+                if (char.IsDigit(chars[i]))
+                {
+                    chars[i] = '#';
+                }
+            }
+            return new string(chars);
+        }
+
         private async Task DrainStderrAsync(Process proc)
         {
             try
@@ -284,6 +309,24 @@ namespace GB28181.BuiltInMedia
                     {
                         break;
                     }
+                    // ffmpeg 会针对同一问题（如 dts 非单调）逐帧刷 stderr，直接输出会刷屏：
+                    // 相同内容只记首条，之后每 60 秒最多汇总输出一次重复次数。
+                    string key = NormalizeStderrLine(line);
+                    if (key == _lastStderrKey)
+                    {
+                        _stderrRepeatCount++;
+                        if ((DateTime.Now - _lastStderrLogTime).TotalSeconds >= 60)
+                        {
+                            _log.Warn("内置流媒体：AAC 转码 stderr（流 " + _streamName + "）：" + line
+                                      + "（相同告警已重复 " + _stderrRepeatCount + " 次）");
+                            _stderrRepeatCount = 0;
+                            _lastStderrLogTime = DateTime.Now;
+                        }
+                        continue;
+                    }
+                    _lastStderrKey = key;
+                    _stderrRepeatCount = 0;
+                    _lastStderrLogTime = DateTime.Now;
                     _log.Warn("内置流媒体：AAC 转码 stderr（流 " + _streamName + "）：" + line);
                 }
             }

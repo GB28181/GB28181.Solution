@@ -21,13 +21,6 @@ namespace GB28181.BuiltInMedia
     {
         private const uint RtpUnitsPerSecond = 90000;
         private const int FrameIdleTimeoutSeconds = 30;
-        /// <summary>
-        /// 对外映射的 UDP 媒体端口区间（FastTunnel 已按 1:1 映射 23000-23050，TCP/UDP 都在）。
-        /// 超出区间的端口公网不可达，浏览器 ICE 永远连不上：表现为「15 秒未连通」后页面反复重建播放器。
-        /// 区间内偶数端口共 26 个（23000、23002 … 23050），即内置 WebRTC 的最大并发路数。
-        /// </summary>
-        private const int MappedPortLow = 23000;
-        private const int MappedPortHigh = 23050;
         /// <summary>单个 RTP 包承载的最大 NAL/FU-A 载荷（避免 IP 分片）。</summary>
         private const int RtpPayloadMax = 1200;
         /// <summary>与 addTrack 声明的 H.264 payload type 保持一致。</summary>
@@ -43,6 +36,13 @@ namespace GB28181.BuiltInMedia
         private readonly long _createdTicks = Environment.TickCount64;
         private readonly BuiltInStream _stream;
         private readonly ILog _log;
+        /// <summary>
+        /// 对外映射的 UDP 媒体端口区间（由配置下发，需与端口转发/隧道映射一致）。
+        /// 超出区间的端口公网不可达，浏览器 ICE 永远连不上：表现为「15 秒未连通」后页面反复重建播放器。
+        /// 区间内偶数端口（rtcp-mux 单端口）数量即内置 WebRTC 的最大并发路数，区间越宽上限越高。
+        /// </summary>
+        private readonly int _portLow;
+        private readonly int _portHigh;
         private readonly RTCPeerConnection _pc;
         private readonly Channel<MediaFrame> _frames;
         private readonly CancellationTokenSource _cts = new CancellationTokenSource();
@@ -55,13 +55,17 @@ namespace GB28181.BuiltInMedia
         private int _disposed;
         /// <summary>已发送的视频帧数（排障用：区分「没有新帧」与「发了但浏览器没解出来」）。</summary>
         private long _framesSent;
+        /// <summary>最近一次收到媒体帧的时间（毫秒），供空闲看门狗判断会话是否卡死。</summary>
+        private long _lastFrameTicks;
         /// <summary>上次响应 PLI/FIR 关键帧请求的时间戳（毫秒），用于限频。</summary>
         private long _lastKeyFrameRequestMs;
         /// <summary>码率节奏窗口起点（Stopwatch 时间戳）与窗口内发送帧数。</summary>
         private long _rateWindowStartTicks;
         private int _rateWindowFrames;
-        /// <summary>当前 RTP 时间戳步长（90kHz）：按实测帧率换算，保证时间轴与真实时间同速前进。</summary>
+        /// <summary>当前 RTP 时间戳步长（90kHz）：优先按源 PTS 帧间隔，缺失时按实测帧率换算。</summary>
         private uint _rtpFrameDuration = 3600;
+        /// <summary>上一帧的源 PTS（90kHz），-1 表示未知；用于按 PTS 差分得到帧间隔</summary>
+        private long _prevFramePts = -1;
         /// <summary>自己维护的 RTP 时间戳（绕过 SIPSorcery 的 SendVideo 后需要自行递增）。</summary>
         private uint _rtpTimestamp;
         /// <summary>answer SDP 里协商出来的视频 payload type（浏览器可能不采用我们声明的 102）。</summary>
@@ -74,6 +78,27 @@ namespace GB28181.BuiltInMedia
         /// <summary>是否还在等首个关键帧：此前收到的 P 帧没有参考帧，发出去只会让浏览器停在绿屏</summary>
         private volatile bool _awaitKeyFrame = true;
 
+        /// <summary>已发视频 RTP 包的环形缓存大小（必须为 2 的幂）。用于按浏览器 NACK 精确重传，是 ZLM/SRS 的核心抗丢包手段。</summary>
+        private const int NackCacheSize = 1024;
+        private readonly SentRtpPacket[] _sentRing = new SentRtpPacket[NackCacheSize];
+        /// <summary>自己维护的视频 RTP 序号（显式传给 SIPSorcery，用于精确重传同一序号）</summary>
+        private ushort _videoSeq = (ushort)Random.Shared.Next(1, ushort.MaxValue);
+        /// <summary>待重传的丢失序号：接收线程写入、发送线程消费，避免并发写同一个 RTP 发送器</summary>
+        private readonly ConcurrentQueue<ushort> _nackQueue = new ConcurrentQueue<ushort>();
+        private long _nackRetransmitCount;
+        private long _nackMissCount;
+
+        /// <summary>一个已发视频 RTP 包的快照：重传时按原序号/时间戳/标记位原样再发一次</summary>
+        private struct SentRtpPacket
+        {
+            public bool Valid;
+            public ushort Seq;
+            public byte[] Payload;
+            public uint Timestamp;
+            public int Marker;
+            public int PayloadType;
+        }
+
         public Guid Id => _id;
         public string AnswerSdp { get; private set; }
 
@@ -84,10 +109,12 @@ namespace GB28181.BuiltInMedia
         public int BindPort { get; private set; }
 
         public WebRtcPlaySession(string offerSdp, BuiltInStream stream, IEnumerable<string> candidateIps,
-            int mediaPort, ILog log)
+            int mediaPortLow, int mediaPortHigh, ILog log)
         {
             _stream = stream;
             _log = log;
+            _portLow = mediaPortLow;
+            _portHigh = mediaPortHigh;
             _frames = Channel.CreateBounded<MediaFrame>(new BoundedChannelOptions(120)
             {
                 FullMode = BoundedChannelFullMode.DropOldest,
@@ -106,25 +133,25 @@ namespace GB28181.BuiltInMedia
                 // SIPSorcery v10 的 RTCPeerConnection 直接绑定传入的 bindPort，且内部按
                 // requireEvenPort=true 创建套接字，传入奇数端口会直接抛异常。
                 // WebRTC 使用 rtcp-mux，单端口即可：本地绑定、对外通告都用同一个偶数端口，
-                // 落在公网已开放的 23000-23050 区间（FastTunnel 按端口 1:1 映射到本机）。
+                // 区间由配置下发（默认 23000 起，需与端口转发/隧道映射一致）。
                 // 并发播放时在区间内按 +2 顺延，用满后回绕到区间起点，空闲端口从小到大复用。
                 RTCPeerConnection pc = null;
                 Exception lastError = null;
-                // 只用映射区间内的端口（26 个偶数端口）。
+                // 只用映射区间内的偶数端口。
                 // 区间内都被占用时，回收最老的会话再试：已关闭的页面/残留会话常常要过几十秒
                 // 才真正释放端口，而分到区间外的端口公网不可达，浏览器 ICE 永远连不上。
-                int slotCount = (MappedPortHigh - MappedPortLow) / 2 + 1;
-                int preferred = Math.Min(Math.Max(mediaPort, MappedPortLow), MappedPortHigh);
-                if ((preferred & 1) != 0 && preferred < MappedPortHigh)
+                int slotCount = (_portHigh - _portLow) / 2 + 1;
+                int preferred = Math.Min(Math.Max(mediaPortLow, _portLow), _portHigh);
+                if ((preferred & 1) != 0 && preferred < _portHigh)
                 {
                     preferred++;
                 }
-                int startSlot = (preferred - MappedPortLow) / 2;
+                int startSlot = (preferred - _portLow) / 2;
                 for (int round = 0; round < 4 && pc == null; round++)
                 {
                     for (int i = 0; i < slotCount; i++)
                     {
-                        int bindPort = MappedPortLow + ((startSlot + i) % slotCount) * 2;
+                        int bindPort = _portLow + ((startSlot + i) % slotCount) * 2;
                         if (!TryReservePort(bindPort))
                         {
                             continue;
@@ -154,9 +181,9 @@ namespace GB28181.BuiltInMedia
                     throw new InvalidOperationException("WebRTC 媒体端口不可用："
                         + (lastError != null ? lastError.Message : "无空闲端口"));
                 }
-                if (MediaPort != mediaPort)
+                if (MediaPort != mediaPortLow)
                 {
-                    _log.Warn("内置流媒体：首选媒体端口 " + mediaPort + " 被占用，本次使用备用端口 " + MediaPort);
+                    _log.Warn("内置流媒体：首选媒体端口 " + mediaPortLow + " 被占用，本次使用备用端口 " + MediaPort);
                 }
                 _pc = pc;
                 ActiveSessions[_id] = this;
@@ -228,7 +255,7 @@ namespace GB28181.BuiltInMedia
             }
         }
 
-        public void Enqueue(byte[] frame, bool isKeyFrame)
+        public void Enqueue(byte[] frame, bool isKeyFrame, long pts90k)
         {
             if (Volatile.Read(ref _disposed) != 0 || frame == null)
             {
@@ -240,7 +267,7 @@ namespace GB28181.BuiltInMedia
             {
                 return;
             }
-            _frames.Writer.TryWrite(MediaFrame.Video(frame));
+            _frames.Writer.TryWrite(MediaFrame.Video(frame, pts90k));
         }
 
         /// <summary>原始 G.711 音频（直通 WebRTC 音频轨；与 codec 不匹配的编码会被发送端丢弃）。</summary>
@@ -267,15 +294,33 @@ namespace GB28181.BuiltInMedia
                     }
                 }
 
-                // 丢弃协商期间积压的帧，先补发最近关键帧与最近音频，保证浏览器能立即解码/出声
+                // 秒开：先取 GOP 快照，再丢弃协商期间积压的帧
+                // （顺序很关键——快照与清空之间入队的帧会被丢弃，最多 1 帧，避免同一帧重复发送），
+                // 然后整体补发 GOP（自最近可信关键帧起的全部视频帧），浏览器立刻能解码出画面。
+                var gop = _stream.GetGopCache();
                 while (_frames.Reader.TryRead(out _))
                 {
                 }
-                var keyFrame = _stream.GetLastKeyFrame();
-                if (keyFrame != null)
+                if (gop.Count > 0)
                 {
                     _awaitKeyFrame = false;
-                    SendFrame(keyFrame);
+                    for (int i = 0; i < gop.Count; i++)
+                    {
+                        SendFrame(gop[i].Data, gop[i].Pts90k);
+                    }
+                    // 补发 GOP 会瞬间灌入大量帧，重置码率窗口，避免污染后续帧率估算
+                    _rateWindowStartTicks = 0;
+                    _rateWindowFrames = 0;
+                }
+                else
+                {
+                    // 还没有完整 GOP 缓存（流刚接入）：退回只补发最近关键帧
+                    var keyFrame = _stream.GetLastKeyFrame();
+                    if (keyFrame != null)
+                    {
+                        _awaitKeyFrame = false;
+                        SendFrame(keyFrame, -1);
+                    }
                 }
                 var lastAudio = _stream.GetLastAudioChunk();
                 if (lastAudio != null)
@@ -283,22 +328,21 @@ namespace GB28181.BuiltInMedia
                     SendAudioRaw(lastAudio.Data, lastAudio.Codec);
                 }
 
+                // 空闲看门狗独立成 1 秒节拍的后台检查：主循环只做阻塞读。
+                // 原实现每取一帧都要 new 一个 30 秒 Task.Delay 再 WhenAny，
+                // 25 帧/秒就是每秒 25 个定时器，凭空给线程池加压力。
+                _lastFrameTicks = Environment.TickCount64;
+                _ = WatchIdleAsync();
+
                 while (!_cts.IsCancellationRequested)
                 {
-                    var readTask = _frames.Reader.ReadAsync(_cts.Token).AsTask();
-                    var idle = Task.Delay(TimeSpan.FromSeconds(FrameIdleTimeoutSeconds), _cts.Token);
-                    var finished = await Task.WhenAny(readTask, idle).ConfigureAwait(false);
-                    if (finished == idle)
-                    {
-                        _log.Warn("内置流媒体：WebRTC 会话 " + _id.ToString("N") + " "
-                                  + FrameIdleTimeoutSeconds + " 秒没有视频帧，关闭（本会话已发 "
-                                  + Interlocked.Read(ref _framesSent) + " 帧）");
-                        return;
-                    }
-                    var media = await readTask.ConfigureAwait(false);
+                    // 先补发浏览器要求重传的丢包，再取实时帧；两个动作都在本线程串行发送
+                    DrainPendingRetransmits();
+                    var media = await _frames.Reader.ReadAsync(_cts.Token).ConfigureAwait(false);
+                    _lastFrameTicks = Environment.TickCount64;
                     if (media.IsVideo)
                     {
-                        SendFrame(media.Data);
+                        SendFrame(media.Data, media.Pts90k);
                     }
                     else
                     {
@@ -320,6 +364,31 @@ namespace GB28181.BuiltInMedia
             }
         }
 
+        /// <summary>空闲看门狗：每秒检查一次媒体帧到达时间，超时关闭会话（关闭会让阻塞读立即返回）。</summary>
+        private async Task WatchIdleAsync()
+        {
+            try
+            {
+                while (!_cts.IsCancellationRequested)
+                {
+                    await Task.Delay(1000, _cts.Token).ConfigureAwait(false);
+                    if (Environment.TickCount64 - Volatile.Read(ref _lastFrameTicks)
+                        > FrameIdleTimeoutSeconds * 1000L)
+                    {
+                        _log.Warn("内置流媒体：WebRTC 会话 " + _id.ToString("N") + " "
+                                  + FrameIdleTimeoutSeconds + " 秒没有视频帧，关闭（本会话已发 "
+                                  + Interlocked.Read(ref _framesSent) + " 帧）");
+                        Dispose();
+                        return;
+                    }
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                // 会话关闭
+            }
+        }
+
         private async Task<bool> WaitConnectedAsync(CancellationToken ct)
         {
             var delay = Task.Delay(Timeout.Infinite, ct);
@@ -327,29 +396,51 @@ namespace GB28181.BuiltInMedia
             return completed == _connected.Task && await _connected.Task.ConfigureAwait(false);
         }
 
-        private void SendFrame(byte[] annexB)
+        private void SendFrame(byte[] annexB, long pts90k)
         {
             long now = Stopwatch.GetTimestamp();
-            if (_rateWindowStartTicks == 0)
+
+            // 优先按源 PTS 推进 RTP 时间轴：相邻帧 PTS 之差就是源上真实的帧间隔，
+            // 对 VFR / 抖动码流比按到达速率估算更准，也让 WebRTC 与 FLV 共用同一时间轴。
+            bool ptsUsed = false;
+            if (pts90k >= 0)
             {
-                _rateWindowStartTicks = now;
-            }
-            _rateWindowFrames++;
-            double windowSeconds = (now - _rateWindowStartTicks) / (double)Stopwatch.Frequency;
-            // 每 2 秒按实际到达帧率重算一次时间戳步长。
-            // 不能用「上一帧到这一帧的发送间隔」：PS 解复用常把一批帧一次交付，
-            // 帧率会被压成七八十帧/秒、随后又出现大空档，累计下来 RTP 时间轴比真实时间慢几倍，
-            // 浏览器抖动缓冲越积越多，表现为 OSD 落后十来秒、周期性卡住再跳帧。
-            if (windowSeconds >= 2.0)
-            {
-                double fps = _rateWindowFrames / windowSeconds;
-                if (fps >= 5 && fps <= 60)
+                if (_prevFramePts >= 0)
                 {
-                    _rtpFrameDuration = (uint)Math.Min(9000, Math.Max(900, 90000.0 / fps));
+                    long delta = pts90k - _prevFramePts;
+                    if (delta >= 90 && delta <= 90000)   // 1ms..1s 视为可信帧间隔
+                    {
+                        _rtpFrameDuration = (uint)delta;
+                        ptsUsed = true;
+                    }
                 }
-                _rateWindowStartTicks = now;
-                _rateWindowFrames = 0;
+                _prevFramePts = pts90k;
             }
+
+            if (!ptsUsed)
+            {
+                // 回退：每 2 秒按实际到达帧率重算一次时间戳步长。
+                // 不能用「上一帧到这一帧的发送间隔」：PS 解复用常把一批帧一次交付，
+                // 帧率会被压成七八十帧/秒、随后又出现大空档，累计下来 RTP 时间轴比真实时间慢几倍，
+                // 浏览器抖动缓冲越积越多，表现为 OSD 落后十来秒、周期性卡住再跳帧。
+                if (_rateWindowStartTicks == 0)
+                {
+                    _rateWindowStartTicks = now;
+                }
+                _rateWindowFrames++;
+                double windowSeconds = (now - _rateWindowStartTicks) / (double)Stopwatch.Frequency;
+                if (windowSeconds >= 2.0)
+                {
+                    double fps = _rateWindowFrames / windowSeconds;
+                    if (fps >= 5 && fps <= 60)
+                    {
+                        _rtpFrameDuration = (uint)Math.Min(9000, Math.Max(900, 90000.0 / fps));
+                    }
+                    _rateWindowStartTicks = now;
+                    _rateWindowFrames = 0;
+                }
+            }
+
             _lastSendTicks = now;
             SendH264Rtp(annexB, _rtpTimestamp);
             _rtpTimestamp += _rtpFrameDuration;
@@ -449,7 +540,7 @@ namespace GB28181.BuiltInMedia
             {
                 var payload = new byte[nalLen];
                 Buffer.BlockCopy(buf, start, payload, 0, nalLen);
-                _pc.SendRtpRaw(SDPMediaTypesEnum.video, payload, timestamp, isLastNal, _videoPayloadType);
+                SendRtpAndCache(payload, timestamp, isLastNal);
                 return;
             }
 
@@ -466,9 +557,64 @@ namespace GB28181.BuiltInMedia
                 payload[0] = indicator;
                 payload[1] = (byte)((first ? 0x80 : 0) | (last ? 0x40 : 0) | nalType);
                 Buffer.BlockCopy(buf, pos, payload, 2, size);
-                _pc.SendRtpRaw(SDPMediaTypesEnum.video, payload, timestamp,
-                    (isLastNal != 0 && last) ? 1 : 0, _videoPayloadType);
+                SendRtpAndCache(payload, timestamp, (isLastNal != 0 && last) ? 1 : 0);
                 pos += size;
+            }
+        }
+
+        /// <summary>
+        /// 发送一个视频 RTP 包：显式指定序号并写入环形缓存，供日后按 NACK 精确重传。
+        /// 只应由发送线程（PumpAsync）调用，保证与正常帧串行写同一个 RTP 发送器。
+        /// </summary>
+        private void SendRtpAndCache(byte[] payload, uint timestamp, int marker)
+        {
+            ushort seq = _videoSeq++;
+            _sentRing[seq & (NackCacheSize - 1)] = new SentRtpPacket
+            {
+                Valid = true,
+                Seq = seq,
+                Payload = payload,
+                Timestamp = timestamp,
+                Marker = marker,
+                PayloadType = _videoPayloadType
+            };
+            _pc.SendRtpRaw(SDPMediaTypesEnum.video, payload, timestamp, marker, _videoPayloadType, seq);
+        }
+
+        /// <summary>把丢失序号放入待重传队列（有上限，避免 NACK 洪泛把队列撑爆）。</summary>
+        private void EnqueueNack(ushort seq)
+        {
+            if (_nackQueue.Count < 4096)
+            {
+                _nackQueue.Enqueue(seq);
+            }
+        }
+
+        /// <summary>
+        /// 消费 NACK 待重传队列：按序号从环形缓存里取出原包并原样重发。
+        /// 单次限制重传数量，避免极端丢包时长时间占用发送线程而拖慢实时帧。
+        /// </summary>
+        private void DrainPendingRetransmits()
+        {
+            int budget = 512;
+            while (budget-- > 0 && _nackQueue.TryDequeue(out ushort seq))
+            {
+                var pkt = _sentRing[seq & (NackCacheSize - 1)];
+                if (!pkt.Valid || pkt.Seq != seq || pkt.Payload == null)
+                {
+                    Interlocked.Increment(ref _nackMissCount);
+                    continue;
+                }
+                try
+                {
+                    _pc.SendRtpRaw(SDPMediaTypesEnum.video, pkt.Payload, pkt.Timestamp, pkt.Marker,
+                        pkt.PayloadType, pkt.Seq);
+                    Interlocked.Increment(ref _nackRetransmitCount);
+                }
+                catch (Exception ex)
+                {
+                    _log.Debug("内置流媒体：WebRTC 会话 " + _id.ToString("N") + " NACK 重传失败 " + ex.Message);
+                }
             }
         }
 
@@ -483,7 +629,9 @@ namespace GB28181.BuiltInMedia
             }
             Interlocked.Exchange(ref _lastFeedbackLogMs, now);
             _log.Debug("内置流媒体：WebRTC 会话 " + _id.ToString("N") + " 反馈统计 NACK="
-                       + Interlocked.Read(ref _nackCount) + " 关键帧请求="
+                       + Interlocked.Read(ref _nackCount) + " 重传="
+                       + Interlocked.Read(ref _nackRetransmitCount) + " 未命中="
+                       + Interlocked.Read(ref _nackMissCount) + " 关键帧请求="
                        + Interlocked.Read(ref _keyFrameRequestCount) + " 已发帧="
                        + Interlocked.Read(ref _framesSent));
         }
@@ -501,11 +649,22 @@ namespace GB28181.BuiltInMedia
             }
             var header = compound.Feedback.Header;
 
-            // 排障统计：浏览器发 NACK 说明有 RTP 丢包（SIPSorcery 不支持重传），
-            // 丢的又是 I 帧的包时浏览器只能等下一个 I 帧（本设备约 12 秒 GOP）。
+            // 浏览器发 NACK 说明有 RTP 丢包：解析出丢失序号放入待重传队列，
+            // 由发送线程按环形缓存精确重传（丢 I 帧的包时浏览器才需要等下一个 I 帧）。
             if (header.FeedbackMessageType == RTCPFeedbackTypesEnum.NACK)
             {
                 Interlocked.Increment(ref _nackCount);
+                var fb = compound.Feedback;
+                // PID=起始丢失序号，BLP=其后 16 个包的位掩码（bit i 置位表示 PID+1+i 也丢失）
+                EnqueueNack(fb.PID);
+                ushort blp = fb.BLP;
+                for (int i = 0; i < 16; i++)
+                {
+                    if ((blp & (1 << i)) != 0)
+                    {
+                        EnqueueNack((ushort)(fb.PID + 1 + i));
+                    }
+                }
                 LogFeedbackStats();
                 return;
             }
@@ -593,31 +752,47 @@ namespace GB28181.BuiltInMedia
             }
             candidates.Add("a=end-of-candidates");
 
-            int videoStart = lines.FindIndex(l => l.StartsWith("m=video", StringComparison.OrdinalIgnoreCase));
-            if (videoStart < 0)
+            // 先全量清掉 SIPSorcery 自行收集的候选与 end-of-candidates：
+            // 这些是容器/虚拟网卡的本地地址（172.x、192.168.x 网桥），浏览器不可达，
+            // 只要留在任意媒体段里，ICE 就会先去做无效连通性检查，拖慢甚至卡住建立。
+            // 候选统一按「浏览器实际访问地址 + 配置收流 IP + 实际绑定端口」重新注入。
+            for (int i = lines.Count - 1; i >= 0; i--)
             {
-                // 没有 video 段（理论上不会走到），退回追加到末尾
-                lines.InsertRange(Math.Max(0, lines.Count - 1), candidates);
-                return string.Join("\r\n", lines);
-            }
-
-            int videoEnd = videoStart + 1;
-            while (videoEnd < lines.Count && !lines[videoEnd].StartsWith("m="))
-            {
-                videoEnd++;
-            }
-
-            // 清掉 video 段里已有的 end-of-candidates，保证候选在它之前生效
-            for (int i = videoEnd - 1; i > videoStart; i--)
-            {
-                if (string.Equals(lines[i].Trim(), "a=end-of-candidates", StringComparison.OrdinalIgnoreCase))
+                string trimmed = lines[i].Trim();
+                if (trimmed.StartsWith("a=candidate:", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(trimmed, "a=end-of-candidates", StringComparison.OrdinalIgnoreCase))
                 {
                     lines.RemoveAt(i);
-                    videoEnd--;
                 }
             }
 
-            lines.InsertRange(videoEnd, candidates);
+            // 每个媒体段末尾各注入一份：BUNDLE 下浏览器共用同一组候选，
+            // 非 BUNDLE 的客户端（音频、视频各自建传输）也能连上。
+            bool injected = false;
+            for (int i = lines.Count - 1; i >= 0; i--)
+            {
+                if (!lines[i].StartsWith("m="))
+                {
+                    continue;
+                }
+                int sectionEnd = i + 1;
+                while (sectionEnd < lines.Count && !lines[sectionEnd].StartsWith("m="))
+                {
+                    sectionEnd++;
+                }
+                while (sectionEnd > i + 1 && string.IsNullOrWhiteSpace(lines[sectionEnd - 1]))
+                {
+                    sectionEnd--;
+                }
+                lines.InsertRange(sectionEnd, candidates);
+                injected = true;
+            }
+
+            if (!injected)
+            {
+                lines.InsertRange(Math.Max(0, lines.Count - 1), candidates);
+            }
+
             return string.Join("\r\n", lines);
         }
 

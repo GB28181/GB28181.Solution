@@ -9,6 +9,7 @@ using GB28181.Logger4Net;
 using GB28181.Server.Data;
 using GB28181.Server.OpenApi.Core;
 using GB28181.Server.OpenApi.Models;
+using GB28181.Server.OpenApi.Services;
 using GB28181.Servers;
 using VideoVision.AI;
 using VideoVision.Detection;
@@ -138,7 +139,7 @@ namespace GB28181.Server.OpenApi.Controllers
                 string ssrcHex = ssrc.ToString("X8");
 
                 // 拼 HTTP-FLV 播放地址（内置流媒体 / ZLM 路径兼容）
-                var play = await MediaCapability.GetPlayUrlAsync(ssrcHex);
+                var play = await MediaCapability.GetPlayUrlsAsync(ssrcHex);
                 if (!play.Success || string.IsNullOrWhiteSpace(play.FlvUrl))
                 {
                     return RespResult.Faild("获取播放地址失败：" + play.Message);
@@ -1146,72 +1147,17 @@ namespace GB28181.Server.OpenApi.Controllers
          * 内部：点播 / 保活 / 会话登记
          * ============================================================ */
 
-        /// <summary>点播内部实现（与 VideoController.Live 逻辑一致）。</summary>
+        /// <summary>点播内部实现（与 gRPC / REST 点播入口共用 LiveStreamProvider 的获取流逻辑）。</summary>
         private (bool ok, string msg, uint ssrc, string sessionId, int sequence) StartLiveInternal(
             string gbid, string recvIp, int recvPort)
         {
-            LiveSessionInfo live = _sip.ReserveLiveSession(gbid, out bool canNegotiate);
-            if (live != null)
+            LiveStreamProvider.LiveStreamResult stream = LiveStreamProvider.Acquire(
+                _sip, gbid, recvIp, recvPort, log: text => logger.Info("Vision StartLive: " + text));
+            if (!stream.Success)
             {
-                bool sameTarget = string.Equals(live.RecvIp ?? string.Empty, recvIp ?? string.Empty,
-                                                StringComparison.OrdinalIgnoreCase)
-                                  && live.RecvPort == recvPort;
-                if (!sameTarget)
-                {
-                    if (_sip.Stop(gbid, live.SessionId))
-                    {
-                        PlaySessionRecorder.RecordStop(live.SessionId, "BYE");
-                    }
-                    _sip.RemoveLiveSession(gbid, live.SessionId);
-                    live = _sip.ReserveLiveSession(gbid, out canNegotiate);
-                }
-                if (live != null)
-                {
-                    return (true, "复用已有会话", live.Ssrc, live.SessionId, live.Sequence);
-                }
+                return (false, stream.Message, 0, "", 0);
             }
-            if (!canNegotiate)
-            {
-                return (false, "同通道会话正在建立中，请稍后重试: " + gbid, 0, "", 0);
-            }
-
-            var task = _sip.RealVideoReq(gbid, new[] { recvPort }, recvIp);
-            if (task == null)
-            {
-                _sip.AbortLiveSession(gbid);
-                return (false, "设备未应答或拒绝了点播请求（超时或回非 2xx）: " + gbid, 0, "", 0);
-            }
-            task.Wait(TimeSpan.FromSeconds(25));
-            if (task.IsFaulted || !task.IsCompleted)
-            {
-                _sip.AbortLiveSession(gbid);
-                return (false, "等待设备响应失败或超时: " + gbid, 0, "", 0);
-            }
-            if (task.Result == null)
-            {
-                _sip.AbortLiveSession(gbid);
-                return (false, "设备未应答点播请求（超时或回非 2xx）: " + gbid, 0, "", 0);
-            }
-
-            string mediaIp = task.Result.Item1;
-            int mediaPort = task.Result.Item2;
-            GB28181.SIPHeader sipHeader = task.Result.Item3;
-            string sessionId = sipHeader?.CallId ?? "";
-            int sequence = sipHeader?.CSeq ?? 0;
-            uint ssrc = _sip.GetSessionSsrc(gbid);
-
-            _sip.CompleteLiveSession(gbid, new LiveSessionInfo
-            {
-                SessionId = sessionId,
-                Ipaddr = mediaIp,
-                Port = mediaPort,
-                Ssrc = ssrc,
-                Sequence = sequence,
-                LastUsed = DateTime.Now,
-                RecvIp = recvIp,
-                RecvPort = recvPort
-            });
-            return (true, "OK", ssrc, sessionId, sequence);
+            return (true, stream.Reused ? "复用已有会话" : "OK", stream.Ssrc, stream.SessionId, stream.Sequence);
         }
 
         /// <summary>登记点播会话并启动保活（15 秒间隔刷新）。tempSession=true 表示只为截图临时点播，可延迟释放。</summary>

@@ -79,6 +79,13 @@ namespace GB28181.Servers.SIPMessages
             new ConcurrentDictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
 
         /// <summary>
+        /// 每台设备最近一次心跳上报的 Status。心跳每 60 秒一次且内容几乎不变，
+        /// 只在状态发生变化（如 OK → OFF）时输出日志，避免刷屏。
+        /// </summary>
+        private readonly ConcurrentDictionary<string, string> _lastKeepAliveStatus =
+            new ConcurrentDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>
         /// 本地sip终结点
         /// </summary>
         public SIPEndPoint LocalEP { get; set; }
@@ -1028,7 +1035,13 @@ namespace GB28181.Servers.SIPMessages
             //}
             OnKeepaliveReceived?.Invoke(remoteEP, keepAlive, request.Header.From.FromURI.User);
             // _subscribe = true;
-            logger.Debug("KeepAlive:" + remoteEP.ToHost() + "=====DevID:" + keepAlive.DeviceID + "=====Status:" + keepAlive.Status + "=====SN:" + keepAlive.SN);
+            // 心跳内容基本恒定：仅在 Status 变化时输出，避免每 60 秒一条的日志刷屏
+            if (!_lastKeepAliveStatus.TryGetValue(keepAlive.DeviceID, out string lastStatus)
+                || !string.Equals(lastStatus, keepAlive.Status, StringComparison.Ordinal))
+            {
+                _lastKeepAliveStatus[keepAlive.DeviceID] = keepAlive.Status;
+                logger.Debug("KeepAlive:" + remoteEP.ToHost() + "=====DevID:" + keepAlive.DeviceID + "=====Status:" + keepAlive.Status + "=====SN:" + keepAlive.SN);
+            }
         }
 
         /// <summary>

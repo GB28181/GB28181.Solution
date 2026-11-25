@@ -96,6 +96,52 @@
     </div>
 </div>
 
+<!-- ============================== 当前播放会话 ============================== -->
+<div class="card">
+    <div class="card-head">
+        <div class="card-title">当前播放会话 <span class="sub">5 秒自动刷新</span></div>
+        <span class="pill brand" id="playHint">加载中…</span>
+        <button class="btn btn-plain" id="btnPlayRecord">播放记录</button>
+    </div>
+    <div class="stat-row" style="padding:0 16px;">
+        <div class="stat">
+            <div class="label">推流状态</div>
+            <div class="value" id="statStream">未推流</div>
+        </div>
+        <div class="stat">
+            <div class="label">当前播放人数</div>
+            <div class="value ok" id="statViewers">0</div>
+        </div>
+        <div class="stat">
+            <div class="label">进行中会话</div>
+            <div class="value" id="statSessions">0</div>
+        </div>
+        <div class="stat">
+            <div class="label">占用通道</div>
+            <div class="value" id="statChannels">0</div>
+        </div>
+    </div>
+    <div class="table-wrap">
+        <table class="data">
+            <thead>
+            <tr>
+                <th class="nowrap">开始时间</th>
+                <th>通道</th>
+                <th>会话 ID</th>
+                <th class="nowrap">收流地址</th>
+                <th class="nowrap">时长</th>
+                <th class="nowrap">观看端</th>
+                <th class="nowrap">推流状态</th>
+                <th class="nowrap">操作</th>
+            </tr>
+            </thead>
+            <tbody id="playBody">
+            <tr><td colspan="8" class="empty">加载中…</td></tr>
+            </tbody>
+        </table>
+    </div>
+</div>
+
 <!-- ============================== 通道目录 ============================== -->
 <div class="card">
     <div class="card-head">
@@ -297,6 +343,75 @@
             });
         }
 
+        /* ---------------- 当前播放会话 ---------------- */
+        function playDuration(startedAt) {
+            if (!startedAt) { return '—'; }
+            var start = new Date(String(startedAt).replace(' ', 'T'));
+            if (isNaN(start.getTime())) { return '—'; }
+            var sec = Math.max(0, Math.round((Date.now() - start.getTime()) / 1000));
+            if (sec < 60) { return sec + ' 秒'; }
+            var min = Math.floor(sec / 60);
+            if (min < 60) { return min + ' 分' + (sec % 60 ? (sec % 60) + ' 秒' : ''); }
+            var hour = Math.floor(min / 60);
+            return hour + ' 时' + (min % 60 ? (min % 60) + ' 分' : '');
+        }
+
+        function renderPlaySessions(rows) {
+            var viewers = 0, pushing = 0, channels = {};
+            rows.forEach(function (r) {
+                viewers += r.viewerCount || 0;
+                if (r.streamAlive === true) { pushing++; }
+                if (r.channelId) { channels[r.channelId] = 1; }
+            });
+            $('#statViewers').text(viewers);
+            $('#statSessions').text(rows.length);
+            $('#statChannels').text(Object.keys(channels).length);
+            /* 推流状态：没有会话=未推流；有会话但近 5 秒没数据=推流中断 */
+            $('#statStream').text(!rows.length ? '未推流'
+                : pushing === rows.length ? '推流中'
+                : pushing === 0 ? '推流中断' : '部分中断');
+            $('#playHint').text(rows.length ? ('进行中 ' + rows.length + ' 个') : '当前无人观看');
+
+            if (!rows.length) {
+                $('#playBody').html('<tr><td colspan="8" class="empty">当前没有播放会话</td></tr>');
+                return;
+            }
+            var html = '';
+            rows.forEach(function (r) {
+                var streamCell = r.streamAlive === true
+                    ? '<span class="pill on">推流中</span>'
+                    : r.streamAlive === false
+                        ? '<span class="pill off">无数据</span>'
+                        : '<span style="color:var(--text-secondary);">—</span>';
+                html += '<tr>' +
+                    '<td class="nowrap">' + GB.esc(r.startedAt || '') + '</td>' +
+                    '<td>' + GB.esc(r.channelName || '未命名通道') +
+                    '<div style="font-size:12px;color:var(--text-secondary);">' + GB.esc(r.channelId || '') + '</div></td>' +
+                    '<td style="font-family:Consolas,Monaco,monospace;font-size:12px;word-break:break-all;">' +
+                    GB.esc(r.sessionId || '') + '</td>' +
+                    '<td class="nowrap">' +
+                    (r.mediaIp ? GB.esc(r.mediaIp) + (r.mediaPort ? ':' + r.mediaPort : '') : '—') + '</td>' +
+                    '<td class="nowrap">' + playDuration(r.startedAt) + '</td>' +
+                    '<td class="nowrap"><b>' + (r.viewerCount || 0) + '</b> 人</td>' +
+                    '<td class="nowrap">' + streamCell + '</td>' +
+                    '<td class="nowrap"><button class="btn btn-plain" data-watch="' +
+                    GB.esc(r.channelId || '') + '">查看通道</button></td>' +
+                    '</tr>';
+            });
+            $('#playBody').html(html);
+        }
+
+        function loadPlaySessions() {
+            if (!deviceId) { return; }
+            GB.Api.playSessions({ deviceId: deviceId, state: 'PLAYING', limit: 200 })
+                .done(function (rep) { renderPlaySessions((rep && rep.records) || []); })
+                .fail(function (xhr) {
+                    $('#playHint').text('读取失败');
+                    $('#playBody').html('<tr><td colspan="8" class="empty">' +
+                        GB.esc(GB.Api.errText(xhr, '读取播放会话失败')) + '</td></tr>');
+                });
+        }
+
         /* ---------------- 事件 ---------------- */
         $('#btnBack').on('click', function () { GB.nav('/pages/device.html'); });
         $('#btnPlay').on('click', function () {
@@ -307,6 +422,16 @@
             loadDevice();
             loadChannelBrief();
             loadCatalogFromDb();
+            loadPlaySessions();
+        });
+        $('#btnPlayRecord').on('click', function () {
+            GB.nav('/pages/play-record.html?deviceId=' + encodeURIComponent(deviceId));
+        });
+        $('#playBody').on('click', 'button[data-watch]', function () {
+            var cid = $(this).data('watch');
+            if (!cid) { return; }
+            GB.nav('/pages/channel-detail.html?deviceid=' + encodeURIComponent(deviceId) +
+                '&channel=' + encodeURIComponent(cid));
         });
         $('#btnCatalog').on('click', loadCatalog);
         $('#btnSubscribe').on('click', function () {
@@ -327,6 +452,11 @@
         loadDevice();
         loadChannelBrief();
         loadCatalogFromDb();
+        loadPlaySessions();
+        /* 页面在前台时每 5 秒刷新一次当前会话与播放人数 */
+        setInterval(function () {
+            if (!document.hidden) { loadPlaySessions(); }
+        }, 5000);
     });
 </script>
 </body>
