@@ -47,7 +47,7 @@
     <!-- 定时任务表：流媒体服务器状态定时探查（Config/schedule.db） -->
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.12" />
     <PackageReference Include="Grpc.AspNetCore" Version="2.49.0" />
-    <PackageReference Include="Grpc.AspNetCore.Server" Version="2.49.0" />
+    <PackageReference Include="Grpc.AspNetCore.Server" Version="2.52.0" />
     <PackageReference Include="Microsoft.Extensions.Configuration" Version="10.0.0" />
     <PackageReference Include="Microsoft.Extensions.Configuration.Xml" Version="10.0.0" />
     <PackageReference Include="MyNatsClient" Version="0.19.1" />
