@@ -337,11 +337,16 @@ namespace GB28181.Server.OpenApi.Controllers
          * 配置（识别默认参数 + 大模型配置）
          * ============================================================ */
 
-        /// <summary>读取识别配置（检测默认参数 + 大模型配置列表）。</summary>
+        /// <summary>读取识别配置（检测默认参数 + 脱敏的大模型配置列表）。</summary>
         [HttpGet("config")]
         public RespResultData Config()
         {
-            return RespResult.Sucess(VisionConfigStore.Load());
+            VisionSettings settings = VisionConfigStore.Load();
+            return RespResult.Sucess(new
+            {
+                detection = settings.Detection,
+                llmConfigs = PublicLlmConfigs(settings.LlmConfigs)
+            });
         }
 
         /// <summary>保存识别配置（全量覆盖，由前端整体提交）。</summary>
@@ -363,18 +368,36 @@ namespace GB28181.Server.OpenApi.Controllers
             }
         }
 
-        /// <summary>大模型配置列表（gb_vision_model）。</summary>
+        /// <summary>大模型配置列表（gb_vision_model），不返回 ApiKey 内容。</summary>
         [HttpGet("llm-configs")]
         public RespResultData LlmConfigs()
         {
             try
             {
-                return RespResult.Sucess(VisionModelRepository.LoadAll());
+                return RespResult.Sucess(PublicLlmConfigs(VisionModelRepository.LoadAll()));
             }
             catch (Exception ex)
             {
                 return RespResult.Faild(ex.Message);
             }
+        }
+
+        private static List<object> PublicLlmConfigs(IEnumerable<VisionLlmConfig> configs)
+        {
+            return (configs ?? Enumerable.Empty<VisionLlmConfig>())
+                .Where(cfg => cfg != null)
+                .Select(cfg => (object)new
+                {
+                    id = cfg.Id,
+                    name = cfg.Name,
+                    baseUrl = cfg.BaseUrl,
+                    hasApiKey = !string.IsNullOrEmpty(cfg.ApiKey),
+                    model = cfg.Model,
+                    systemPrompt = cfg.SystemPrompt,
+                    timeoutSec = cfg.TimeoutSec,
+                    enabled = cfg.Enabled
+                })
+                .ToList();
         }
 
         /// <summary>保存/更新一条大模型配置（Id 为空视为新增）。</summary>
@@ -430,10 +453,14 @@ namespace GB28181.Server.OpenApi.Controllers
             try
             {
                 VisionLlmConfig target = cfg;
-                if (target != null && !string.IsNullOrWhiteSpace(target.Id)
-                    && (string.IsNullOrWhiteSpace(target.BaseUrl) || string.IsNullOrWhiteSpace(target.Model)))
+                VisionLlmConfig stored = target != null && !string.IsNullOrWhiteSpace(target.Id)
+                    ? VisionModelRepository.Get(target.Id)
+                    : null;
+                if (target != null && stored != null)
                 {
-                    target = VisionModelRepository.Get(target.Id);
+                    if (string.IsNullOrWhiteSpace(target.BaseUrl)) { target.BaseUrl = stored.BaseUrl; }
+                    if (string.IsNullOrWhiteSpace(target.Model)) { target.Model = stored.Model; }
+                    if (string.IsNullOrWhiteSpace(target.ApiKey)) { target.ApiKey = stored.ApiKey; }
                 }
                 if (target == null)
                 {

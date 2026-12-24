@@ -86,6 +86,14 @@ FROM gb_vision_model WHERE id=$id;";
             string id = string.IsNullOrWhiteSpace(cfg.Id)
                 ? "llm-" + Guid.NewGuid().ToString("N").Substring(0, 8)
                 : cfg.Id.Trim();
+            if (string.IsNullOrWhiteSpace(cfg.ApiKey) && !string.IsNullOrWhiteSpace(cfg.Id))
+            {
+                VisionLlmConfig existing = Get(id);
+                if (existing != null)
+                {
+                    cfg.ApiKey = existing.ApiKey;
+                }
+            }
             string now = DateTime.Now.ToString(TimeFmt);
             int timeout = cfg.TimeoutSec > 0 ? cfg.TimeoutSec : 60;
 

@@ -25,8 +25,8 @@ namespace GB28181.Server.OpenApi.Controllers
                 var result = await MediaServerStore.ListAsync();
                 return RespResult.Sucess(new
                 {
-                    servers = result.Servers,
-                    active = result.Active
+                    servers = result.Servers.Select(MediaServerStore.PublicView).ToList(),
+                    active = MediaServerStore.PublicView(result.Active)
                 });
             }
             catch (Exception ex)
@@ -42,7 +42,7 @@ namespace GB28181.Server.OpenApi.Controllers
             try
             {
                 var dto = await MediaServerStore.GetActiveAsync();
-                return RespResult.Sucess(dto ?? new MediaServerDto());
+                return RespResult.Sucess(MediaServerStore.PublicView(dto ?? new MediaServerDto()));
             }
             catch (Exception ex)
             {
@@ -61,7 +61,7 @@ namespace GB28181.Server.OpenApi.Controllers
                 {
                     return RespResult.Faild("缺少 id", ResponseCode.DATA_ERROR);
                 }
-                return RespResult.Sucess(await MediaServerStore.ProbeAsync(id));
+                return RespResult.Sucess(MediaServerStore.PublicView(await MediaServerStore.ProbeAsync(id)));
             }
             catch (Exception ex)
             {
@@ -78,8 +78,8 @@ namespace GB28181.Server.OpenApi.Controllers
                 var result = await MediaServerStore.ProbeAllAsync();
                 return RespResult.Sucess(new
                 {
-                    servers = result.Servers,
-                    active = result.Active
+                    servers = result.Servers.Select(MediaServerStore.PublicView).ToList(),
+                    active = MediaServerStore.PublicView(result.Active)
                 });
             }
             catch (Exception ex)

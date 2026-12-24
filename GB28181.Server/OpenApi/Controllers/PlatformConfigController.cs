@@ -58,7 +58,7 @@ namespace GB28181.Server.OpenApi.Controllers
                         remotePort = data.RemotePort,
                         authentication = data.Authentication,
                         sipUsername = data.SipUsername,
-                        sipPassword = data.SipPassword,
+                        hasSipPassword = !string.IsNullOrEmpty(data.SipPassword),
                         msgProtocol = data.MsgProtocol,
                         streamProtocol = data.StreamProtocol,
                         msgEncode = data.MsgEncode,
@@ -100,7 +100,9 @@ namespace GB28181.Server.OpenApi.Controllers
                         RemotePort = request.RemotePort,
                         Authentication = request.Authentication,
                         SipUsername = request.SipUsername ?? "",
-                        SipPassword = request.SipPassword ?? "",
+                        SipPassword = string.IsNullOrEmpty(request.SipPassword)
+                            ? (PlatformConfigStore.Load()?.SipPassword ?? "")
+                            : request.SipPassword,
                         MsgProtocol = Normalize(request.MsgProtocol, "UDP"),
                         StreamProtocol = Normalize(request.StreamProtocol, "UDP"),
                         MsgEncode = Normalize(request.MsgEncode, "GB2312"),

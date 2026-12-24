@@ -54,7 +54,7 @@ message PlatformConfigReply {
   int32 remote_port = 4;           // 默认对端端口
   bool authentication = 5;         // 是否要求注册鉴权
   string sip_username = 6;
-  string sip_password = 7;
+  reserved 7;                    // 原 sip_password 已移除；has_sip_password 仅表示是否已配置
   string msg_protocol = 8;         // 信令传输协议：UDP / TCP
   string stream_protocol = 9;      // 媒体传输协议：UDP / TCP
   string msg_encode = 10;          // 报文编码：GB2312 / UTF-8
@@ -67,6 +67,7 @@ message PlatformConfigReply {
   bool restart_required = 17;      // true = 文件比进程启动时间新，改动尚未生效
   bool success = 18;
   string message = 19;             // 读取结果说明
+  bool has_sip_password = 20;      // true = 已配置 SIP 密码，不返回密码内容
 }
 
 // 保存请求（字段与上面一一对应，不含只读字段）

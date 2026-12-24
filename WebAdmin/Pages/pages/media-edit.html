@@ -56,7 +56,8 @@
             </div>
             <div class="form-item">
                 <label>API 密钥</label>
-                <input type="text" id="fSecret" class="w-220" placeholder="ZLMediaKit 的 secret，SRS 留空" />
+                <input type="password" id="fSecret" class="w-220" autocomplete="new-password" />
+                <div class="hint" id="fSecretHint">新增时可留空；编辑时留空沿用原密钥。</div>
             </div>
             <div class="form-item">
                 <label>播放基址</label>
@@ -138,7 +139,11 @@
             $('#fName').val(GB.Api.field(o, ['name'], ''));
             $('#fType').val(String(GB.Api.field(o, ['type'], 'builtin')).toLowerCase());
             $('#fApiBase').val(GB.Api.field(o, ['apiBase'], ''));
-            $('#fSecret').val(GB.Api.field(o, ['secret'], ''));
+            var hasSecret = GB.Api.field(o, ['hasSecret', 'secretConfigured'], false) === true;
+            $('#fSecret').val('').attr('placeholder', hasSecret ? '已配置，留空保持不变' : 'ZLMediaKit 的 secret，SRS 留空');
+            $('#fSecretHint').text(hasSecret
+                ? '已配置密钥但不回显内容；留空保存沿用原密钥，输入则替换。'
+                : '新增时可留空；编辑时留空沿用原密钥。');
             $('#fPlayBase').val(GB.Api.field(o, ['playBase'], ''));
             $('#fMediaIp').val(GB.Api.field(o, ['mediaIp'], ''));
             $('#fExternalMediaIp').val(GB.Api.field(o, ['externalMediaIp'], ''));

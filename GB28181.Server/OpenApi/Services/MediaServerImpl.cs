@@ -224,7 +224,7 @@ namespace GB28181.Service.Protos.MediaServer
                 Name = s.Name ?? string.Empty,
                 Type = s.Type ?? string.Empty,
                 ApiBase = s.ApiBase ?? string.Empty,
-                Secret = s.Secret ?? string.Empty,
+                SecretConfigured = !string.IsNullOrEmpty(s.Secret),
                 MediaIp = s.MediaIp ?? string.Empty,
                 RtpPort = s.RtpPort,
                 PlayBase = s.PlayBase ?? string.Empty,

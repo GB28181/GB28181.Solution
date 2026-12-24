@@ -210,7 +210,10 @@ namespace GB28181.Server.OpenApi.Core
                     cfg.Name = request.Name.Trim();
                     cfg.Type = string.IsNullOrWhiteSpace(request.Type) ? "custom" : request.Type.Trim().ToLowerInvariant();
                     cfg.ApiBase = request.ApiBase.Trim().TrimEnd('/');
-                    cfg.Secret = (request.Secret ?? string.Empty).Trim();
+                    if (isNew || !string.IsNullOrWhiteSpace(request.Secret))
+                    {
+                        cfg.Secret = (request.Secret ?? string.Empty).Trim();
+                    }
                     cfg.MediaIp = (request.MediaIp ?? string.Empty).Trim();
                     if (request.ExternalMediaIp != null)
                     {
@@ -1017,6 +1020,16 @@ namespace GB28181.Server.OpenApi.Core
             return item;
         }
 
+        /// <summary>公开读取视图：只表示是否已配置密钥，不返回密钥内容。</summary>
+        public static MediaServerDto PublicView(MediaServerDto item)
+        {
+            var result = Clone(item);
+            if (result == null) { return null; }
+            result.HasSecret = !string.IsNullOrEmpty(item.Secret);
+            result.Secret = null;
+            return result;
+        }
+
         /// <summary>缓存不能把可变对象直接共享出去（调用方可能改动返回值）</summary>
         private static MediaServerDto Clone(MediaServerDto x)
         {
@@ -1058,7 +1071,9 @@ namespace GB28181.Server.OpenApi.Core
         public string Name { get; set; }
         public string Type { get; set; }
         public string ApiBase { get; set; }
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
         public string Secret { get; set; }
+        public bool HasSecret { get; set; }
         public string MediaIp { get; set; }
         /// <summary>对外（公网）收流地址；为空表示所有设备都走 MediaIp</summary>
         public string ExternalMediaIp { get; set; }

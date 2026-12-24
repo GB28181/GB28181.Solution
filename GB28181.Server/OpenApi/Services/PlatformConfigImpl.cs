@@ -68,7 +68,7 @@ namespace GB28181.Service.Protos.PlatformConfig
                     reply.RemotePort = data.RemotePort;
                     reply.Authentication = data.Authentication;
                     reply.SipUsername = data.SipUsername ?? "";
-                    reply.SipPassword = data.SipPassword ?? "";
+                    reply.HasSipPassword = !string.IsNullOrEmpty(data.SipPassword);
                     reply.MsgProtocol = data.MsgProtocol ?? "";
                     reply.StreamProtocol = data.StreamProtocol ?? "";
                     reply.MsgEncode = data.MsgEncode ?? "";
@@ -127,7 +127,9 @@ namespace GB28181.Service.Protos.PlatformConfig
                         RemotePort = request.RemotePort,
                         Authentication = request.Authentication,
                         SipUsername = request.SipUsername ?? "",
-                        SipPassword = request.SipPassword ?? "",
+                        SipPassword = string.IsNullOrEmpty(request.SipPassword)
+                            ? (PlatformConfigStore.Load()?.SipPassword ?? "")
+                            : request.SipPassword,
                         MsgProtocol = Normalize(request.MsgProtocol, "UDP"),
                         StreamProtocol = Normalize(request.StreamProtocol, "UDP"),
                         MsgEncode = Normalize(request.MsgEncode, "GB2312"),

@@ -80,7 +80,8 @@
             </div>
             <div class="field">
                 <label>API Key</label>
-                <input type="text" id="fApiKey" placeholder="本地模型可留空" autocomplete="off" />
+                <input type="password" id="fApiKey" autocomplete="new-password" />
+                <div class="hint" id="fApiKeyHint">新增时本地模型可留空；编辑时留空沿用原 Key。</div>
             </div>
             <div class="field">
                 <label>模型名（model）</label>
@@ -126,10 +127,11 @@
             return (rep && rep.respMsg) || fallback || '操作失败';
         }
 
-        function maskKey(k) {
-            if (!k) { return '<span class="text-secondary">未设置</span>'; }
-            if (k.length <= 8) { return GB.esc(k.charAt(0) + '****'); }
-            return GB.esc(k.slice(0, 4) + '****' + k.slice(-4));
+        function maskKey(k, hasKey) {
+            if (hasKey === true || (hasKey === undefined && k)) {
+                return '<span class="text-secondary">••••••••</span>';
+            }
+            return '<span class="text-secondary">未设置</span>';
         }
 
         function render() {
@@ -154,7 +156,7 @@
                     '<td class="nowrap">' + GB.esc(m.name || '—') + '</td>' +
                     '<td class="mono nowrap">' + GB.esc(m.model || '—') + '</td>' +
                     '<td class="mono">' + GB.esc(m.baseUrl || '—') + '</td>' +
-                    '<td class="mono nowrap">' + maskKey(m.apiKey) + '</td>' +
+                    '<td class="mono nowrap">' + maskKey(m.apiKey, m.hasApiKey) + '</td>' +
                     '<td class="nowrap">' + GB.esc((m.timeoutSec || 60) + ' s') + '</td>' +
                     '<td class="nowrap">' + (on
                         ? '<span class="pill on">启用</span>'
@@ -194,7 +196,10 @@
             $('#modalTitle').text(m ? '编辑模型' : '新增模型');
             $('#fName').val(m ? (m.name || '') : '');
             $('#fBaseUrl').val(m ? (m.baseUrl || '') : '');
-            $('#fApiKey').val(m ? (m.apiKey || '') : '');
+            $('#fApiKey').val('').attr('placeholder', m && m.hasApiKey ? '已配置，留空保持不变' : '本地模型可留空');
+            $('#fApiKeyHint').text(m && m.hasApiKey
+                ? '已配置 Key 但不回显内容；留空保存或测试时沿用原 Key，输入则替换。'
+                : '新增时本地模型可留空；编辑时留空沿用原 Key。');
             $('#fModel').val(m ? (m.model || '') : '');
             $('#fSystemPrompt').val(m ? (m.systemPrompt || '') : '');
             $('#fTimeout').val(m && m.timeoutSec ? m.timeoutSec : 60);

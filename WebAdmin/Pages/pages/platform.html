@@ -74,11 +74,12 @@
             </div>
             <div class="form-item">
                 <label>SIP 密码</label>
-                <input type="text" id="fSipPass" class="w-160" placeholder="123456" />
+                <input type="password" id="fSipPass" class="w-160" autocomplete="new-password" />
+                <div class="hint" id="fSipPassHint">未读取密码内容；留空保存时沿用原密码。</div>
             </div>
         </div>
-        <div class="alert" style="display:block;margin:0;">当前服务端<strong>未启用接口鉴权</strong>（控制台与 REST 均可匿名访问），
-            这里的「注册鉴权」只影响<strong>设备注册</strong>，不能替代接口侧鉴权。</div>
+        <div class="alert" style="display:block;margin:0;">控制台与 <code>/open/*</code> 接口均要求登录；
+            这里的「注册鉴权」只影响<strong>设备注册</strong>，与接口侧登录鉴权相互独立。</div>
     </div>
 </div>
 
@@ -202,6 +203,7 @@
         /* 媒体接收地址已由「流媒体服务器」配置统一管理，本页不再显示；
          * 保存时沿用配置文件里的原值，避免把 gb28181.xml 的 MediaIP/MediaPort 清空。 */
         var loadedMedia = { ip: '', port: 0 };
+        var loadedHasSipPassword = false;
 
         function collect() {
             return {
@@ -230,7 +232,8 @@
             $('#dDomain').text(o.localId.length >= 10 ? o.localId.substring(0, 10) : '—');
             $('#dSrvAddr').text(o.localIp || '—');
             $('#dSrvPort').text(o.localPort || '—');
-            $('#dAuth').text(o.authentication ? ((o.sipUsername || 'admin') + ' / ' + (o.sipPassword || '123456')) : '随意填或留空');
+            var sipSecret = o.sipPassword ? '已输入新密码' : (loadedHasSipPassword ? '已配置' : '未设置');
+            $('#dAuth').text(o.authentication ? ((o.sipUsername || 'admin') + ' / ' + sipSecret) : '随意填或留空');
             $('#dProto').text(o.msgProtocol || 'UDP');
             $('#dEncode').text(o.msgEncode || 'GB2312');
 
@@ -251,7 +254,11 @@
             $('#fRemotePort').val(GB.Api.field(o, ['remotePort', 'remote_port', 'RemotePort'], ''));
             $('#fAuth').prop('checked', GB.Api.field(o, ['authentication', 'Authentication'], false) === true);
             $('#fSipUser').val(GB.Api.field(o, ['sipUsername', 'sip_username', 'SipUsername'], ''));
-            $('#fSipPass').val(GB.Api.field(o, ['sipPassword', 'sip_password', 'SipPassword'], ''));
+            loadedHasSipPassword = GB.Api.field(o, ['hasSipPassword', 'has_sip_password', 'HasSipPassword'], false) === true;
+            $('#fSipPass').val('').attr('placeholder', loadedHasSipPassword ? '已配置，留空保持不变' : '未配置');
+            $('#fSipPassHint').text(loadedHasSipPassword
+                ? '已配置密码但不回显内容；留空保存沿用原密码，输入则替换。'
+                : '当前未配置密码；输入后保存生效。');
             $('#fMsgProto').val(GB.Api.field(o, ['msgProtocol', 'msg_protocol', 'MsgProtocol'], 'UDP'));
             $('#fStreamProto').val(GB.Api.field(o, ['streamProtocol', 'stream_protocol', 'StreamProtocol'], 'UDP'));
             $('#fMsgEncode').val(GB.Api.field(o, ['msgEncode', 'msg_encode', 'MsgEncode'], 'GB2312'));

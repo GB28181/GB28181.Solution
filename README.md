@@ -263,7 +263,7 @@ flowchart LR
 
 - 不做上下级平台级联：`appsettings.json` 的 `Remotes`（supDomain/subDomain）未被代码消费。
 
-> 边界说明：媒体收流/转码/录像已由内置流媒体模块（`BuiltInMedia`）实现，也可继续对接外部流媒体服务器（ZLM / SRS / M7S）；设备、通道、注册、信令、点播会话与位置树已落 SQLite；SIP 注册支持 Digest 鉴权（`Config/gb28181.xml` 的 `Authentication`）。控制台页面与 `/admin/api/*` 需要登录（Cookie 会话），对外 REST 接口 `/open/v1/*` 仍无鉴权，不要直接暴露到公网。
+> 边界说明：媒体收流/转码/录像已由内置流媒体模块（`BuiltInMedia`）实现，也可继续对接外部流媒体服务器（ZLM / SRS / M7S）；设备、通道、注册、信令、点播会话与位置树已落 SQLite；SIP 注册支持 Digest 鉴权（`Config/gb28181.xml` 的 `Authentication`）。控制台页面、`/admin/api/*`、`/open/v1/*` 与 `/open/api/*` 均需登录（Cookie 会话），未登录返回 401。配置读取只返回 `hasSipPassword` / `hasApiKey` / `hasSecret` 等配置状态，不返回密码或密钥内容；保存时留空沿用原值。原生 gRPC 与内置媒体播放端口应分别限制在受信网络内。
 
 ## 对外接口
 

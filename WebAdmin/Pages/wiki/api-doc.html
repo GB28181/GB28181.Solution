@@ -568,11 +568,12 @@ pre.req-json {
         </div>
 
         <div class="callout callout--warn">
-          <div class="callout-title">当前没有鉴权</div>
+          <div class="callout-title">接口需要登录</div>
           <p>
-            <code>/open/api</code> 与 <code>/open/v1</code>、Swagger 一样，服务端 <code>Authentication</code>
-            默认关闭，可<strong>匿名访问</strong>，接口也没有 Token、签名或 IP 白名单。不要直接暴露到公网，
-            只在受控内网或经反向代理 + 访问控制的前提下使用。
+            <code>/open/api</code> 与 <code>/open/v1</code> 复用控制台 Cookie 会话，未登录返回 HTTP 401。
+            先调用 <code>POST /admin/api/auth/login</code> 获取 <code>gb_console</code> Cookie，后续请求携带该 Cookie。
+            平台配置里的 <code>Authentication</code> 只控制 SIP 设备注册鉴权，与 HTTP 接口登录无关。
+            原生 gRPC 和内置媒体播放端口需分别限制在受信网络内。
           </p>
         </div>
 
@@ -595,11 +596,12 @@ pre.req-json {
               <tr><th>项</th><th>现状</th></tr>
             </thead>
             <tbody>
-              <tr><th>接口鉴权</th><td>未启用（无 Token / 签名）</td></tr>
-              <tr><th>控制台登录</th><td>无登录页，直接进入 <code>/main.html</code></td></tr>
+              <tr><th>接口鉴权</th><td><code>/open/*</code> 复用控制台 Cookie 会话，未登录返回 401</td></tr>
+              <tr><th>敏感配置</th><td>读取仅返回 <code>hasSipPassword</code> / <code>hasApiKey</code> / <code>hasSecret</code> 状态；保存时留空沿用原值</td></tr>
+              <tr><th>控制台登录</th><td>登录页 <code>/login.html</code>，会话 Cookie 为 <code>gb_console</code></td></tr>
               <tr><th>传输加密</th><td>控制台默认 <code>http://*:60501</code>，服务端接口默认 <code>http://*:82</code>；生产环境建议在前置网关统一启用 HTTPS</td></tr>
               <tr><th>Swagger</th><td>生产环境建议关闭或限制访问</td></tr>
-              <tr><th>后续计划</th><td>补鉴权（账号 / Token）后再对外提供服务，见「系统说明」第 8 节</td></tr>
+              <tr><th>集成边界</th><td>长期服务 Token 与细粒度权限需另行设计；原生 gRPC 和媒体播放端口分别限制访问</td></tr>
             </tbody>
           </table>
         </div>

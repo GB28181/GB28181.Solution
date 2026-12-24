@@ -156,7 +156,7 @@ message MediaServerItem {
   string name = 2;        // 名称
   string type = 3;        // 类型：zlm / srs / custom（大小写不敏感）
   string api_base = 4;    // 管理/API 地址，如 http://192.168.197.31 或 http://192.168.197.31:1985
-  string secret = 5;      // API 密钥（ZLMediaKit 需要；SRS 留空）
+  optional string secret = 5; // 保存时提供；读取时不设置，避免 gRPC-HTTP 输出秘密字段
   string media_ip = 6;    // 收流地址（点播时通知设备把流发到这里的 IP）
   int32 rtp_port = 7;     // 收流端口（ZLM 的 rtp_proxy 端口）
   string play_base = 8;   // 播放基址，如 http://192.168.197.31:8080
@@ -181,6 +181,7 @@ message MediaServerItem {
   // 内置流媒体的 WebRTC 媒体端口（对外通告端口；本地实际绑定 = 端口 - 1，需为偶数）。
   // ZLM 等第三方由自身 config.ini 决定，这里忽略。
   int32 web_rtc_port = 20;
+  bool secret_configured = 21; // true = 已配置 API 密钥，不返回密钥内容
 }
 
 message MediaServerListReply {
