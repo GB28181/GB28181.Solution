@@ -38,6 +38,7 @@
     <div class="content">
 <h1 id="开发者入口">开发者入口</h1>
 <p>目标：第一次接触 GB28181 的开发者，在 5 分钟内零编辑跑通平台、模拟设备和首次 API 调用。</p>
+<p>在线 Wiki 入口：WebAdmin 启动后访问 <code>/wiki/developer.html</code>。</p>
 <h2 id="5-分钟快速开始">5 分钟快速开始</h2>
 <p>前置：.NET 10 SDK、Python 3。无需 Docker、ffmpeg、摄像头或手工改配置。</p>
 <div class="sourceCode" id="cb1"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> examples/quickstart/run.py</span></code></pre></div>
@@ -106,7 +107,8 @@
 <ul>
 <li>已验证：本地 .NET 10 一键 Demo 的登录、设备上线、目录、持久化通道、设备信息；点播信令与停止；Python/C# SDK 真实调用。</li>
 <li>可选验证：安装 ffmpeg 后运行 <code>--stage live --require-media</code>，生成样例并验证实时流。</li>
-<li>未作为默认承诺：Docker 一键闭环、真实摄像头互通、生产部署。Docker 资产已提供，容器冒烟由 CI 工作流覆盖，推送后生效。</li>
+<li>已通过 CI：Docker 一键 Demo、媒体样例与 SDK 冒烟已在 GitHub Actions Developer Demo 运行 <code>51711528576</code> 中通过。</li>
+<li>未作为默认承诺：真实摄像头互通、生产部署。相关路径见教程前置条件。</li>
 </ul>
 <h2 id="安全默认值">安全默认值</h2>
 <p>Demo 只监听回环地址，SIP 注册鉴权关闭仅用于本机模拟。<code>/open/*</code> HTTP API 已要求控制台登录；不要将默认账号和 Demo 端口暴露到公网。</p>
