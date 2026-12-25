@@ -73,3 +73,4 @@
 - 修复：`ipaddr` 留空由服务端选择；`RtpReceiveIp.Choose` 增加 `MediaIp` 回退；Demo/SDK 统一将 SSRC 转为 `X8` 流名。本地点播信令与播放地址验证通过。
 - 开发者文档已转换为 WebAdmin Wiki 页面：`developer.html`、`developer-api.html`、三篇教程与 `developer-examples.html`，并加入 WikiController 路由和导航。
 - Wiki 上线验证：重新发布 WebAdmin 后，登录态访问全部开发者 Wiki 页面与 CSS 均返回 200。
+- CI 最终验证：GitHub Actions Developer Demo 运行 `51711528576` 成功，quickstart 与 docker-demo 两个 job 均通过，覆盖媒体样例、SDK 与 Docker 容器冒烟。

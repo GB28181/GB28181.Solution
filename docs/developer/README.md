@@ -43,7 +43,8 @@ python3 examples/quickstart/run.py --once
 
 - 已验证：本地 .NET 10 一键 Demo 的登录、设备上线、目录、持久化通道、设备信息；点播信令与停止；Python/C# SDK 真实调用。
 - 可选验证：安装 ffmpeg 后运行 `--stage live --require-media`，生成样例并验证实时流。
-- 未作为默认承诺：Docker 一键闭环、真实摄像头互通、生产部署。Docker 资产已提供，容器冒烟由 CI 工作流覆盖，推送后生效。
+- 已通过 CI：Docker 一键 Demo、媒体样例与 SDK 冒烟已在 GitHub Actions Developer Demo 运行 `51711528576` 中通过。
+- 未作为默认承诺：真实摄像头互通、生产部署。相关路径见教程前置条件。
 
 ## 安全默认值
 

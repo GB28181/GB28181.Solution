@@ -1,6 +1,6 @@
 # Docker 一键 Demo
 
-> 状态：资产已提供，本机研究环境无 Docker，未做本地容器实测；CI 工作流包含容器冒烟，推送后由 CI 验证。
+> 状态：已通过 GitHub Actions Developer Demo CI（运行 `51711528576`）的容器冒烟；本机研究环境无 Docker，未做本地容器实测。
 
 ## 启动
 
