@@ -16,9 +16,10 @@ def main():
     live = client.start_live(args.channel_id)
     data = live.get("data", {})
     session_id = data.get("sessionid")
+    stream = f"{int(data.get('ssrc', 0)):08X}"
     print("live:", json.dumps(live, ensure_ascii=False))
     try:
-        print("play:", json.dumps(client.play_url(data.get("ssrc")), ensure_ascii=False))
+        print("play:", json.dumps(client.play_url(stream), ensure_ascii=False))
     finally:
         if session_id:
             print("stop:", json.dumps(client.stop_live(args.channel_id, session_id), ensure_ascii=False))

@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GB28181 视频监控平台 · 教程 02：实时点播</title>
+<meta name="description" content="ffmpeg 样例、INVITE、播放地址与停止">
+<link rel="stylesheet" href="assets/css/base.css">
+<link rel="stylesheet" href="assets/css/app.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">GB</span>
+      <span class="brand-text">
+        <span class="brand-name">GB28181 视频监控平台</span>
+        <span class="brand-sub">开发者文档 · 教程 02：实时点播</span>
+      </span>
+    </div>
+    <div class="topbar-meta">
+      <span class="chip">v2.0</span>
+      <a class="chip chip--brand" href="index.html">系统说明</a>
+      <a class="chip chip--brand" href="quickstart.html">新手上手</a>
+      <a class="chip chip--brand" href="api-doc.html">接口文档</a>
+      <a class="chip chip--brand" href="developer.html" aria-current="page">开发者</a>
+    </div>
+  </div>
+</header>
+<div class="layout">
+  <aside class="sidebar" data-sidebar>
+    <nav class="sidebar-inner" aria-label="开发者文档">
+      <div class="toc-title">开发者文档</div>
+      <ul class="toc-list"><li class="toc-item"><a class="toc-link" href="developer.html">开发者入口</a></li><li class="toc-item"><a class="toc-link" href="developer-api.html">开发者 API 指南</a></li><li class="toc-item"><a class="toc-link" href="developer-tutorial-01.html">教程 01：第一台设备</a></li><li class="toc-item"><a class="toc-link" href="developer-tutorial-02.html" aria-current="page">教程 02：实时点播</a></li><li class="toc-item"><a class="toc-link" href="developer-tutorial-03.html">教程 03：接入真实设备</a></li><li class="toc-item"><a class="toc-link" href="developer-examples.html">示例与 SDK</a></li><li class="toc-item"><a class="toc-link" href="#top">本页目录</a><ul class="toc-sub"><li class="toc-item"><a class="toc-link" href="#目标">目标</a></li><li class="toc-item"><a class="toc-link" href="#前置">前置</a></li><li class="toc-item"><a class="toc-link" href="#运行">运行</a></li><li class="toc-item"><a class="toc-link" href="#浏览器验证">浏览器验证</a></li><li class="toc-item"><a class="toc-link" href="#信令成功但无画面">信令成功但无画面</a></li><li class="toc-item"><a class="toc-link" href="#验证边界">验证边界</a></li></ul></li></ul>
+    </nav>
+  </aside>
+  <main class="main" id="top">
+    <div class="content">
+<h1 id="教程-02实时点播">教程 02：实时点播</h1>
+<h2 id="目标">目标</h2>
+<p>在教程 01 的信令闭环上，生成样例码流，完成 INVITE → RTP/PS 收流 → 播放地址 → 停止。</p>
+<h2 id="前置">前置</h2>
+<ul>
+<li>已完成教程 01。</li>
+<li>安装 ffmpeg，并确保 <code>ffmpeg</code> 在 PATH 中。</li>
+<li>本机 <code>8038/tcp</code>、<code>9010/udp</code>、<code>23046-23076/udp</code> 可用。</li>
+</ul>
+<p>没有 ffmpeg 时仍可运行 <code>--stage live</code> 验证点播信令，但不会承诺有媒体帧。</p>
+<h2 id="运行">运行</h2>
+<div class="sourceCode" id="cb1"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> examples/quickstart/run.py <span class="at">--stage</span> live <span class="at">--require-media</span></span></code></pre></div>
+<p>脚本会：</p>
+<ol type="1">
+<li>用 ffmpeg 生成 3 秒 H.264 + MP2 的 MPEG-PS 样例。</li>
+<li>Simulator 注册并在收到 INVITE 后循环发送样例。</li>
+<li>Demo 调用 <code>/open/api/video/live</code>，获取 session 与 SSRC。</li>
+<li>调用 <code>GetPlayUrl</code>，并轮询流列表确认媒体流出现。</li>
+<li>调用 <code>/open/api/video/stop</code> 停止。</li>
+</ol>
+<h2 id="浏览器验证">浏览器验证</h2>
+<p>控制台打开 <code>http://127.0.0.1:16051/</code>，进入设备管理/实时预览。内置流媒体默认输出 HTTP-FLV、HLS、WebRTC；H.264 直通，H.265 需要 ffmpeg 转码。</p>
+<h2 id="信令成功但无画面">信令成功但无画面</h2>
+<p>按顺序检查：</p>
+<ol type="1">
+<li>Demo 是否带 <code>--require-media</code> 且通过。</li>
+<li><code>.demo-runtime/server.log</code> 是否显示 RTP 收流监听。</li>
+<li><code>.demo-runtime/simulator.log</code> 是否开始发流。</li>
+<li>播放地址是否指向浏览器可达地址；本机 Demo 使用 <code>127.0.0.1</code>。</li>
+<li>浏览器是否支持所选协议；优先试 HTTP-FLV/WebRTC。</li>
+</ol>
+<h2 id="验证边界">验证边界</h2>
+<p>本教程的媒体路径需要 ffmpeg。当前研究环境未安装 ffmpeg，因此默认一键 Demo 只把信令闭环作为已验证主线。</p>
+
+    </div>
+  </main>
+</div>
+</body>
+</html>

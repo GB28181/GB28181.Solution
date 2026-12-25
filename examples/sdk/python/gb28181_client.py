@@ -77,7 +77,7 @@ class Gb28181Client:
     def device_info(self, device_id):
         return self.request("POST", "/open/v1/DeviceFeature/DeviceInfoQuery", {"deviceid": device_id})
 
-    def start_live(self, channel_id, receive_ip="127.0.0.1", receive_port=9010):
+    def start_live(self, channel_id, receive_ip="", receive_port=9010):
         return self.request("POST", "/open/api/video/live", {
             "gbid": channel_id, "ipaddr": receive_ip, "port": receive_port,
         })

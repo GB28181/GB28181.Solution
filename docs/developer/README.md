@@ -2,6 +2,8 @@
 
 目标：第一次接触 GB28181 的开发者，在 5 分钟内零编辑跑通平台、模拟设备和首次 API 调用。
 
+在线 Wiki 入口：WebAdmin 启动后访问 `/wiki/developer.html`。
+
 ## 5 分钟快速开始
 
 前置：.NET 10 SDK、Python 3。无需 Docker、ffmpeg、摄像头或手工改配置。

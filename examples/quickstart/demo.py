@@ -116,15 +116,16 @@ def run_hello(client, args):
 
 
 def run_live(client, args):
-    live = client.post("/open/api/video/live", {"gbid": args.channel_id, "ipaddr": "127.0.0.1", "port": 9010})
+    live = client.post("/open/api/video/live", {"gbid": args.channel_id, "ipaddr": "", "port": 9010})
     data = field(live, "data", default={})
     if field(live, "respCode") != "200":
         raise RuntimeError(f"live failed: {live}")
     session_id = field(data, "sessionid", "sessionId")
     ssrc = field(data, "ssrc")
-    print(f"[ok] live signaling: session={session_id} ssrc={ssrc}")
+    stream = f"{int(ssrc):08X}"
+    print(f"[ok] live signaling: session={session_id} ssrc={ssrc} stream={stream}")
     try:
-        play = client.post("/open/v1/MediaServer/GetPlayUrl", {"stream": str(ssrc)})
+        play = client.post("/open/v1/MediaServer/GetPlayUrl", {"stream": stream})
         print("[ok] play url:", json.dumps(play, ensure_ascii=False))
         if args.require_media:
             deadline = time.time() + args.timeout
@@ -132,7 +133,7 @@ def run_live(client, args):
             while time.time() < deadline and not found:
                 status, body, _ = client.request("GET", "/open/api/streams", authenticated=True)
                 streams = field(field(body, "data", default={}), "streams", default=[])
-                found = any(str(field(s, "stream", default="")) == str(ssrc) for s in streams)
+                found = any(str(field(s, "stream", default="")) == stream for s in streams)
                 if not found:
                     time.sleep(1)
             if not found:

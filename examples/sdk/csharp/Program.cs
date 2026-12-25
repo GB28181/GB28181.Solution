@@ -37,10 +37,10 @@ if (stage is "live" or "all")
     Console.WriteLine("[ok] live: " + live.GetRawText());
     var data = live.GetProperty("data");
     var sessionId = data.GetProperty("sessionid").GetString();
-    var ssrc = data.GetProperty("ssrc").GetRawText();
+    var stream = uint.Parse(data.GetProperty("ssrc").GetRawText()).ToString("X8");
     try
     {
-        Console.WriteLine("[ok] play: " + (await client.PlayUrlAsync(ssrc)).GetRawText());
+        Console.WriteLine("[ok] play: " + (await client.PlayUrlAsync(stream)).GetRawText());
     }
     finally
     {

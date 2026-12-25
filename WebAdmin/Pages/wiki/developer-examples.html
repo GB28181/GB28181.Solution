@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GB28181 视频监控平台 · 示例与 SDK</title>
+<meta name="description" content="Quickstart、Python/C# SDK、Docker Demo 与媒体样例">
+<link rel="stylesheet" href="assets/css/base.css">
+<link rel="stylesheet" href="assets/css/app.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">GB</span>
+      <span class="brand-text">
+        <span class="brand-name">GB28181 视频监控平台</span>
+        <span class="brand-sub">开发者文档 · 示例与 SDK</span>
+      </span>
+    </div>
+    <div class="topbar-meta">
+      <span class="chip">v2.0</span>
+      <a class="chip chip--brand" href="index.html">系统说明</a>
+      <a class="chip chip--brand" href="quickstart.html">新手上手</a>
+      <a class="chip chip--brand" href="api-doc.html">接口文档</a>
+      <a class="chip chip--brand" href="developer.html" aria-current="page">开发者</a>
+    </div>
+  </div>
+</header>
+<div class="layout">
+  <aside class="sidebar" data-sidebar>
+    <nav class="sidebar-inner" aria-label="开发者文档">
+      <div class="toc-title">开发者文档</div>
+      <ul class="toc-list"><li class="toc-item"><a class="toc-link" href="developer.html">开发者入口</a></li><li class="toc-item"><a class="toc-link" href="developer-api.html">开发者 API 指南</a></li><li class="toc-item"><a class="toc-link" href="developer-tutorial-01.html">教程 01：第一台设备</a></li><li class="toc-item"><a class="toc-link" href="developer-tutorial-02.html">教程 02：实时点播</a></li><li class="toc-item"><a class="toc-link" href="developer-tutorial-03.html">教程 03：接入真实设备</a></li><li class="toc-item"><a class="toc-link" href="developer-examples.html" aria-current="page">示例与 SDK</a></li><li class="toc-item"><a class="toc-link" href="#top">本页目录</a><ul class="toc-sub"><li class="toc-item"><a class="toc-link" href="#文件">文件</a></li><li class="toc-item"><a class="toc-link" href="#常用参数">常用参数</a></li><li class="toc-item"><a class="toc-link" href="#启动">启动</a></li><li class="toc-item"><a class="toc-link" href="#api-冒烟">API 冒烟</a></li><li class="toc-item"><a class="toc-link" href="#停止">停止</a></li><li class="toc-item"><a class="toc-link" href="#网络设计">网络设计</a></li><li class="toc-item"><a class="toc-link" href="#运行数据">运行数据</a></li></ul></li></ul>
+    </nav>
+  </aside>
+  <main class="main" id="top">
+    <div class="content">
+<h1 id="quickstart-demo">Quickstart Demo</h1>
+<p>零编辑本地 Demo：Server + WebAdmin + 单设备 Simulator。</p>
+<div class="sourceCode" id="cb1"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> examples/quickstart/run.py          <span class="co"># 启动并保持运行</span></span>
+<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> examples/quickstart/run.py <span class="at">--once</span>   <span class="co"># 冒烟后退出</span></span>
+<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> examples/quickstart/run.py <span class="at">--stage</span> live <span class="at">--require-media</span>  <span class="co"># 需要 ffmpeg</span></span></code></pre></div>
+<h2 id="文件">文件</h2>
+<ul>
+<li><code>run.py</code>：发布、写隔离配置、端口预检、启动/停止服务、调用 Demo。</li>
+<li><code>demo.py</code>：标准库 HTTP 客户端，登录并执行 <code>hello</code> / <code>live</code> / <code>all</code> 阶段。</li>
+</ul>
+<h2 id="常用参数">常用参数</h2>
+<div class="sourceCode" id="cb2"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> examples/quickstart/run.py <span class="at">--server-port</span> 18082 <span class="at">--console-port</span> 16051 <span class="at">--sip-port</span> 15061</span>
+<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> examples/quickstart/run.py <span class="at">--skip-build</span></span>
+<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> examples/quickstart/run.py <span class="at">--clean</span></span>
+<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> examples/quickstart/demo.py <span class="at">--base-url</span> http://127.0.0.1:18082 <span class="at">--stage</span> hello</span></code></pre></div>
+<p>运行数据在仓库根目录 <code>.demo-runtime/</code>，已加入 <code>.gitignore</code>。日志包括 <code>server.log</code>、<code>webadmin.log</code>、<code>simulator.log</code>。</p>
+<p>默认只验证信令闭环；<code>--require-media</code> 需要 ffmpeg 生成样例码流。</p>
+
+<hr>
+<h1 id="python-最小-sdk">Python 最小 SDK</h1>
+<p>仅使用 Python 标准库。先启动本地 Demo：</p>
+<div class="sourceCode" id="cb1"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> examples/quickstart/run.py</span></code></pre></div>
+<p>另开终端：</p>
+<div class="sourceCode" id="cb2"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> examples/sdk/python/hello_device.py</span>
+<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> examples/sdk/python/live_stream.py</span></code></pre></div>
+<p><code>gb28181_client.py</code> 封装登录 Cookie、设备等待、目录、通道、设备信息、点播、播放地址和停止。默认连接 <code>http://127.0.0.1:18082</code>，可用 <code>--base-url</code> 指向其它环境。</p>
+
+<hr>
+<h1 id="c-最小-sdk">C# 最小 SDK</h1>
+<p>仅使用 .NET 基础库。先启动本地 Demo：</p>
+<div class="sourceCode" id="cb1"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> examples/quickstart/run.py</span></code></pre></div>
+<p>另开终端：</p>
+<div class="sourceCode" id="cb2"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="ex">dotnet</span> run <span class="at">--project</span> examples/sdk/csharp <span class="at">--</span> <span class="at">--stage</span> all</span></code></pre></div>
+<p><code>Gb28181Client</code> 使用 <code>HttpClient</code> + <code>CookieContainer</code> 维护登录态，封装设备等待、目录、通道、设备信息、点播、播放地址和停止。默认连接 <code>http://127.0.0.1:18082</code>，可用 <code>--base-url</code> 指向其它环境。</p>
+
+<hr>
+<h1 id="docker-一键-demo">Docker 一键 Demo</h1>
+<blockquote>
+<p>状态：资产已提供，本机研究环境无 Docker，未做本地容器实测；CI 工作流包含容器冒烟，推送后由 CI 验证。</p>
+</blockquote>
+<h2 id="启动">启动</h2>
+<div class="sourceCode" id="cb1"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="ex">docker</span> compose <span class="at">-f</span> examples/docker-demo/docker-compose.yml up <span class="at">-d</span> <span class="at">--build</span></span></code></pre></div>
+<p>访问：</p>
+<ul>
+<li>控制台：<code>http://127.0.0.1:60501/login.html</code>，默认 <code>admin / admin123</code></li>
+<li>API：<code>http://127.0.0.1:82</code></li>
+<li>内置媒体播放：<code>http://127.0.0.1:8038</code></li>
+</ul>
+<h2 id="api-冒烟">API 冒烟</h2>
+<div class="sourceCode" id="cb2"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> examples/quickstart/demo.py <span class="at">--base-url</span> http://127.0.0.1:82 <span class="at">--stage</span> all <span class="at">--require-media</span></span></code></pre></div>
+<h2 id="停止">停止</h2>
+<div class="sourceCode" id="cb3"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="ex">docker</span> compose <span class="at">-f</span> examples/docker-demo/docker-compose.yml down</span></code></pre></div>
+<h2 id="网络设计">网络设计</h2>
+<ul>
+<li>Server 容器地址 <code>172.28.0.10</code>：Simulator 注册和 RTP 发流使用它。</li>
+<li>Simulator 容器地址 <code>172.28.0.20</code>：模拟设备 SIP 源地址。</li>
+<li>浏览器使用 <code>127.0.0.1</code> 映射端口；播放基址配置为 <code>http://127.0.0.1:8038</code>。</li>
+<li>固定子网 <code>172.28.0.0/24</code> 如与本机网络冲突，请修改 compose 与两份配置中的地址。</li>
+</ul>
+<h2 id="运行数据">运行数据</h2>
+<p><code>.runtime/</code> 保存 state、recordings、logs，已加入 <code>.gitignore</code>。Simulator 镜像启动时用 ffmpeg 生成样例 PS 码流。</p>
+
+<hr>
+<h1 id="媒体样例">媒体样例</h1>
+<p>生成 3 秒 H.264 + MP2 的 MPEG-PS 样例，供 Simulator 点播发流：</p>
+<div class="sourceCode" id="cb1"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="fu">bash</span> examples/media/generate-sample.sh /tmp/sample.ps</span></code></pre></div>
+<p><code>examples/quickstart/run.py --stage live</code> 在检测到 ffmpeg 时会自动生成样例；Docker Simulator 镜像启动时也会生成。没有 ffmpeg 时，默认 Demo 只验证信令，不承诺媒体帧。</p>
+
+    </div>
+  </main>
+</div>
+</body>
+</html>

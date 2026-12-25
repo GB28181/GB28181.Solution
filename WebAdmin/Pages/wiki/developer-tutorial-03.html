@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GB28181 视频监控平台 · 教程 03：接入真实设备</title>
+<meta name="description" content="设备侧参数、地址可达性与验收清单">
+<link rel="stylesheet" href="assets/css/base.css">
+<link rel="stylesheet" href="assets/css/app.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">GB</span>
+      <span class="brand-text">
+        <span class="brand-name">GB28181 视频监控平台</span>
+        <span class="brand-sub">开发者文档 · 教程 03：接入真实设备</span>
+      </span>
+    </div>
+    <div class="topbar-meta">
+      <span class="chip">v2.0</span>
+      <a class="chip chip--brand" href="index.html">系统说明</a>
+      <a class="chip chip--brand" href="quickstart.html">新手上手</a>
+      <a class="chip chip--brand" href="api-doc.html">接口文档</a>
+      <a class="chip chip--brand" href="developer.html" aria-current="page">开发者</a>
+    </div>
+  </div>
+</header>
+<div class="layout">
+  <aside class="sidebar" data-sidebar>
+    <nav class="sidebar-inner" aria-label="开发者文档">
+      <div class="toc-title">开发者文档</div>
+      <ul class="toc-list"><li class="toc-item"><a class="toc-link" href="developer.html">开发者入口</a></li><li class="toc-item"><a class="toc-link" href="developer-api.html">开发者 API 指南</a></li><li class="toc-item"><a class="toc-link" href="developer-tutorial-01.html">教程 01：第一台设备</a></li><li class="toc-item"><a class="toc-link" href="developer-tutorial-02.html">教程 02：实时点播</a></li><li class="toc-item"><a class="toc-link" href="developer-tutorial-03.html" aria-current="page">教程 03：接入真实设备</a></li><li class="toc-item"><a class="toc-link" href="developer-examples.html">示例与 SDK</a></li><li class="toc-item"><a class="toc-link" href="#top">本页目录</a><ul class="toc-sub"><li class="toc-item"><a class="toc-link" href="#目标">目标</a></li><li class="toc-item"><a class="toc-link" href="#平台侧">平台侧</a></li><li class="toc-item"><a class="toc-link" href="#设备侧">设备侧</a></li><li class="toc-item"><a class="toc-link" href="#验收顺序">验收顺序</a></li><li class="toc-item"><a class="toc-link" href="#常见卡点">常见卡点</a></li><li class="toc-item"><a class="toc-link" href="#验证边界">验证边界</a></li></ul></li></ul>
+    </nav>
+  </aside>
+  <main class="main" id="top">
+    <div class="content">
+<h1 id="教程-03接入真实设备">教程 03：接入真实设备</h1>
+<h2 id="目标">目标</h2>
+<p>把真实摄像头/NVR 注册到平台，并完成目录与点播检查。本文是现场核对清单，不替代设备厂商手册。</p>
+<h2 id="平台侧">平台侧</h2>
+<ol type="1">
+<li>在控制台「系统管理 → 平台配置」设置设备可达的 <code>LocalIP</code> 与 SIP 端口，保存后重启 Server。</li>
+<li>确认内置流媒体或第三方流媒体在线；内置默认收流端口为 <code>9010/udp</code>，播放端口 <code>8038/tcp</code>。</li>
+<li>媒体接收地址必须是设备可达地址，不能给设备填 <code>127.0.0.1</code>。</li>
+<li>生产或跨网段接入时开启 SIP 注册鉴权，并修改默认控制台密码。</li>
+</ol>
+<h2 id="设备侧">设备侧</h2>
+<table>
+<thead>
+<tr class="header">
+<th>设备字段</th>
+<th>填什么</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>SIP 服务器 ID / 平台编码</td>
+<td>平台 <code>LocalID</code>，20 位</td>
+</tr>
+<tr class="even">
+<td>SIP 域 / Realm</td>
+<td><code>LocalID</code> 前 10 位</td>
+</tr>
+<tr class="odd">
+<td>SIP 服务器地址/端口</td>
+<td>平台设备可达 IP 与 SIP UDP 端口</td>
+</tr>
+<tr class="even">
+<td>设备 SIP ID / 设备编码</td>
+<td>设备自身 20 位编码，不能与平台相同</td>
+</tr>
+<tr class="odd">
+<td>注册用户名/密码</td>
+<td>平台开启鉴权时按平台配置填写</td>
+</tr>
+<tr class="even">
+<td>传输协议/编码</td>
+<td>与平台 <code>MsgProtocol</code> / <code>MsgEncode</code> 一致</td>
+</tr>
+<tr class="odd">
+<td>注册有效期/心跳</td>
+<td>常见 3600 秒 / 60 秒 / 3 次，按设备能力调整</td>
+</tr>
+</tbody>
+</table>
+<h2 id="验收顺序">验收顺序</h2>
+<ol type="1">
+<li>设备管理里看到设备在线。</li>
+<li>查询目录能列出通道。</li>
+<li>状态/信息查询有应答。</li>
+<li>实时点播返回 session 与 SSRC。</li>
+<li>播放器或控制台能看到画面。</li>
+<li>停止后媒体流释放。</li>
+</ol>
+<h2 id="常见卡点">常见卡点</h2>
+<ul>
+<li>注册不上：检查 UDP 端口、防火墙、SIP 域/编码、鉴权开关。</li>
+<li>目录为空：设备是否支持 Catalog 查询，或只主动上报；看 SIP 日志。</li>
+<li>点播超时：设备是否收到 INVITE，媒体地址是否可达。</li>
+<li>有信令无画面：RTP 是否到达收流端口，编码是否被播放器支持。</li>
+</ul>
+<h2 id="验证边界">验证边界</h2>
+<p>真实设备互通依赖厂商实现、网络与编码配置；本教程未在本机连接真实摄像头验证。</p>
+
+    </div>
+  </main>
+</div>
+</body>
+</html>

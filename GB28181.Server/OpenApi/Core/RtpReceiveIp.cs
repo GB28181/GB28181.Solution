@@ -14,19 +14,22 @@ namespace GB28181.Server.OpenApi.Core
         /// <param name="deviceHost">设备 SIP 报文的源地址（设备注册时的 RemoteEndPoint，形如 host:port）</param>
         public static string Choose(MediaServerDto server, string requestedIp, string deviceHost)
         {
+            string requested = string.IsNullOrWhiteSpace(requestedIp)
+                ? (server == null ? string.Empty : (server.MediaIp ?? string.Empty).Trim())
+                : requestedIp;
             string external = server == null ? null : (server.ExternalMediaIp ?? string.Empty).Trim();
             if (external.Length == 0)
             {
-                return requestedIp;
+                return requested;
             }
 
             IPAddress addr;
             if (!IPAddress.TryParse(HostPart(deviceHost), out addr))
             {
-                return requestedIp;
+                return requested;
             }
 
-            return IsLanSource(addr) ? requestedIp : external;
+            return IsLanSource(addr) ? requested : external;
         }
 
         /// <summary>从 host:port 取出 IP 部分（SIPEndPoint.ToHost() 带端口）</summary>

@@ -50,7 +50,7 @@ public sealed class Gb28181Client : IDisposable
 
     public Task<JsonElement> CatalogQueryAsync(string deviceId) => PostAsync("open/v1/DeviceCatalog/DeviceCatalogQuery", new { deviceid = deviceId });
     public Task<JsonElement> DeviceInfoAsync(string deviceId) => PostAsync("open/v1/DeviceFeature/DeviceInfoQuery", new { deviceid = deviceId });
-    public Task<JsonElement> StartLiveAsync(string channelId, string receiveIp = "127.0.0.1", int receivePort = 9010)
+    public Task<JsonElement> StartLiveAsync(string channelId, string receiveIp = "", int receivePort = 9010)
         => PostAsync("open/api/video/live", new { gbid = channelId, ipaddr = receiveIp, port = receivePort });
     public Task<JsonElement> PlayUrlAsync(string stream) => PostAsync("open/v1/MediaServer/GetPlayUrl", new { stream });
     public Task<JsonElement> StopLiveAsync(string channelId, string sessionId)

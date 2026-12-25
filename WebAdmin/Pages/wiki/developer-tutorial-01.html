@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GB28181 视频监控平台 · 教程 01：第一台设备</title>
+<meta name="description" content="零配置信令闭环与排障">
+<link rel="stylesheet" href="assets/css/base.css">
+<link rel="stylesheet" href="assets/css/app.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">GB</span>
+      <span class="brand-text">
+        <span class="brand-name">GB28181 视频监控平台</span>
+        <span class="brand-sub">开发者文档 · 教程 01：第一台设备</span>
+      </span>
+    </div>
+    <div class="topbar-meta">
+      <span class="chip">v2.0</span>
+      <a class="chip chip--brand" href="index.html">系统说明</a>
+      <a class="chip chip--brand" href="quickstart.html">新手上手</a>
+      <a class="chip chip--brand" href="api-doc.html">接口文档</a>
+      <a class="chip chip--brand" href="developer.html" aria-current="page">开发者</a>
+    </div>
+  </div>
+</header>
+<div class="layout">
+  <aside class="sidebar" data-sidebar>
+    <nav class="sidebar-inner" aria-label="开发者文档">
+      <div class="toc-title">开发者文档</div>
+      <ul class="toc-list"><li class="toc-item"><a class="toc-link" href="developer.html">开发者入口</a></li><li class="toc-item"><a class="toc-link" href="developer-api.html">开发者 API 指南</a></li><li class="toc-item"><a class="toc-link" href="developer-tutorial-01.html" aria-current="page">教程 01：第一台设备</a></li><li class="toc-item"><a class="toc-link" href="developer-tutorial-02.html">教程 02：实时点播</a></li><li class="toc-item"><a class="toc-link" href="developer-tutorial-03.html">教程 03：接入真实设备</a></li><li class="toc-item"><a class="toc-link" href="developer-examples.html">示例与 SDK</a></li><li class="toc-item"><a class="toc-link" href="#top">本页目录</a><ul class="toc-sub"><li class="toc-item"><a class="toc-link" href="#目标">目标</a></li><li class="toc-item"><a class="toc-link" href="#运行">运行</a></li><li class="toc-item"><a class="toc-link" href="#这条链路发生了什么">这条链路发生了什么</a></li><li class="toc-item"><a class="toc-link" href="#排障">排障</a></li><li class="toc-item"><a class="toc-link" href="#下一步">下一步</a></li></ul></li></ul>
+    </nav>
+  </aside>
+  <main class="main" id="top">
+    <div class="content">
+<h1 id="教程-01第一台设备">教程 01：第一台设备</h1>
+<h2 id="目标">目标</h2>
+<p>不接摄像头、不改配置，跑通：登录 → 模拟设备注册 → 目录查询 → 设备信息。</p>
+<h2 id="运行">运行</h2>
+<div class="sourceCode" id="cb1"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> examples/quickstart/run.py <span class="at">--once</span></span></code></pre></div>
+<p>预期输出：</p>
+<pre class="text"><code>[ok] login
+[ok] device online: 34020000001320000001
+[ok] catalog items: 1
+[ok] persisted channels: 1
+[ok] device info: Quickstart Demo Camera
+[done] demo completed</code></pre>
+<p>保持控制台运行：</p>
+<div class="sourceCode" id="cb3"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> examples/quickstart/run.py</span></code></pre></div>
+<p>打开 <code>http://127.0.0.1:16051/login.html</code>，使用 <code>admin / admin123</code>。</p>
+<h2 id="这条链路发生了什么">这条链路发生了什么</h2>
+<ol type="1">
+<li><code>run.py</code> 发布 Server、WebAdmin、Simulator 到 <code>.demo-runtime/</code>。</li>
+<li>Server 在回环地址启动 HTTP 与 SIP；Simulator 用 20 位设备编码注册。</li>
+<li><code>demo.py</code> 登录获取 Cookie，轮询设备在线。</li>
+<li>平台向设备发 Catalog 查询，设备异步应答；平台写入通道表。</li>
+<li>Demo 读取目录、持久化通道和设备信息。</li>
+</ol>
+<h2 id="排障">排障</h2>
+<table>
+<thead>
+<tr class="header">
+<th>现象</th>
+<th>先看</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>端口占用</td>
+<td>脚本会预检 TCP/UDP；停止冲突进程或换 <code>--server-port/--console-port/--sip-port</code></td>
+</tr>
+<tr class="even">
+<td>设备不上线</td>
+<td><code>.demo-runtime/simulator.log</code> 是否收到 200；<code>.demo-runtime/server.log</code> 是否有 SIP 绑定错误</td>
+</tr>
+<tr class="odd">
+<td>目录为空</td>
+<td>Simulator 是否响应 Catalog；平台最多等待 10 秒</td>
+</tr>
+<tr class="even">
+<td>API 401</td>
+<td>是否先登录并携带 Cookie</td>
+</tr>
+</tbody>
+</table>
+<h2 id="下一步">下一步</h2>
+<p>进入 <a href="developer-tutorial-02.html">教程 02：实时点播</a>。</p>
+
+    </div>
+  </main>
+</div>
+</body>
+</html>

@@ -64,3 +64,12 @@
 - 已新增 `examples/media/generate-sample.sh` 与 `.github/workflows/developer-demo.yml`；CI 覆盖本地一键 Demo、SDK 构建和 Docker 容器冒烟，推送后生效。
 - Quickstart Demo 增加持久化通道等待，避免目录异步落库导致新手看到 0 通道；修正后 `--once` 再次通过。
 - CI YAML、compose YAML、shell 语法和文档链接检查通过；Docker 运行态仍待 CI 验证。
+
+## CI 首次运行修复
+
+- 首次 Developer Demo CI 失败：quickstart 与 docker-demo 均在 `--require-media` 阶段报“信令成功但未观察到媒体流”。
+- 根因 1：Demo/SDK 硬编码 `ipaddr=127.0.0.1`，Docker 中 Simulator 将 RTP 发给自身；`RtpReceiveIp.Choose` 在请求地址为空时未回退到当前流媒体服务器 `MediaIp`。
+- 根因 2：内置媒体流名为 SSRC 的 8 位大写十六进制，Demo/SDK 用十进制 SSRC 查询播放地址和流列表。
+- 修复：`ipaddr` 留空由服务端选择；`RtpReceiveIp.Choose` 增加 `MediaIp` 回退；Demo/SDK 统一将 SSRC 转为 `X8` 流名。本地点播信令与播放地址验证通过。
+- 开发者文档已转换为 WebAdmin Wiki 页面：`developer.html`、`developer-api.html`、三篇教程与 `developer-examples.html`，并加入 WikiController 路由和导航。
+- Wiki 上线验证：重新发布 WebAdmin 后，登录态访问全部开发者 Wiki 页面与 CSS 均返回 200。

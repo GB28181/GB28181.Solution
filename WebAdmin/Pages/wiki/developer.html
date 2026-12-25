@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GB28181 视频监控平台 · 开发者入口</title>
+<meta name="description" content="5 分钟零配置 Demo、API 指南与教程系列">
+<link rel="stylesheet" href="assets/css/base.css">
+<link rel="stylesheet" href="assets/css/app.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">GB</span>
+      <span class="brand-text">
+        <span class="brand-name">GB28181 视频监控平台</span>
+        <span class="brand-sub">开发者文档 · 开发者入口</span>
+      </span>
+    </div>
+    <div class="topbar-meta">
+      <span class="chip">v2.0</span>
+      <a class="chip chip--brand" href="index.html">系统说明</a>
+      <a class="chip chip--brand" href="quickstart.html">新手上手</a>
+      <a class="chip chip--brand" href="api-doc.html">接口文档</a>
+      <a class="chip chip--brand" href="developer.html" aria-current="page">开发者</a>
+    </div>
+  </div>
+</header>
+<div class="layout">
+  <aside class="sidebar" data-sidebar>
+    <nav class="sidebar-inner" aria-label="开发者文档">
+      <div class="toc-title">开发者文档</div>
+      <ul class="toc-list"><li class="toc-item"><a class="toc-link" href="developer.html" aria-current="page">开发者入口</a></li><li class="toc-item"><a class="toc-link" href="developer-api.html">开发者 API 指南</a></li><li class="toc-item"><a class="toc-link" href="developer-tutorial-01.html">教程 01：第一台设备</a></li><li class="toc-item"><a class="toc-link" href="developer-tutorial-02.html">教程 02：实时点播</a></li><li class="toc-item"><a class="toc-link" href="developer-tutorial-03.html">教程 03：接入真实设备</a></li><li class="toc-item"><a class="toc-link" href="developer-examples.html">示例与 SDK</a></li><li class="toc-item"><a class="toc-link" href="#top">本页目录</a><ul class="toc-sub"><li class="toc-item"><a class="toc-link" href="#5-分钟快速开始">5 分钟快速开始</a></li><li class="toc-item"><a class="toc-link" href="#文档地图">文档地图</a></li><li class="toc-item"><a class="toc-link" href="#当前验证边界">当前验证边界</a></li><li class="toc-item"><a class="toc-link" href="#安全默认值">安全默认值</a></li></ul></li></ul>
+    </nav>
+  </aside>
+  <main class="main" id="top">
+    <div class="content">
+<h1 id="开发者入口">开发者入口</h1>
+<p>目标：第一次接触 GB28181 的开发者，在 5 分钟内零编辑跑通平台、模拟设备和首次 API 调用。</p>
+<h2 id="5-分钟快速开始">5 分钟快速开始</h2>
+<p>前置：.NET 10 SDK、Python 3。无需 Docker、ffmpeg、摄像头或手工改配置。</p>
+<div class="sourceCode" id="cb1"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> examples/quickstart/run.py</span></code></pre></div>
+<p>脚本会在 <code>.demo-runtime/</code> 隔离目录发布并启动：</p>
+<ul>
+<li>Server API：<code>http://127.0.0.1:18082</code></li>
+<li>WebAdmin 控制台：<code>http://127.0.0.1:16051/login.html</code>，默认 <code>admin / admin123</code></li>
+<li>单设备 Simulator：自动注册并响应目录/状态/信息查询</li>
+</ul>
+<p>默认执行 <code>hello</code> Demo：登录 → 等待设备在线 → 查询目录 → 读取持久化通道 → 查询设备信息。完成后服务保持运行，按 <code>Ctrl+C</code> 停止。</p>
+<p>只跑一次冒烟并退出：</p>
+<div class="sourceCode" id="cb2"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> examples/quickstart/run.py <span class="at">--once</span></span></code></pre></div>
+<h2 id="文档地图">文档地图</h2>
+<table>
+<thead>
+<tr class="header">
+<th>文档</th>
+<th>适合谁</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><a href="developer-api.html">API 使用指南</a></td>
+<td>后端/集成开发者</td>
+<td>登录、Cookie、REST/gRPC 转码、核心接口、错误与安全边界</td>
+</tr>
+<tr class="even">
+<td><a href="developer-tutorial-01.html">教程 01：第一台设备</a></td>
+<td>第一次跑平台</td>
+<td>零配置信令闭环与排障</td>
+</tr>
+<tr class="odd">
+<td><a href="developer-tutorial-02.html">教程 02：实时点播</a></td>
+<td>已跑通信令</td>
+<td>ffmpeg 样例、INVITE、播放地址、停止与媒体验收</td>
+</tr>
+<tr class="even">
+<td><a href="developer-tutorial-03.html">教程 03：接入真实设备</a></td>
+<td>现场/集成</td>
+<td>设备侧参数、地址可达性、注册鉴权、目录与点播检查</td>
+</tr>
+<tr class="odd">
+<td><a href="developer-examples.html">示例目录</a></td>
+<td>想直接改代码</td>
+<td><code>run.py</code> / <code>demo.py</code> 参数与扩展点</td>
+</tr>
+<tr class="even">
+<td><a href="developer-examples.html">Python SDK</a></td>
+<td>Python 集成</td>
+<td>标准库客户端与设备/点播示例</td>
+</tr>
+<tr class="odd">
+<td><a href="developer-examples.html">C# SDK</a></td>
+<td>.NET 集成</td>
+<td>HttpClient Cookie 客户端与示例</td>
+</tr>
+<tr class="even">
+<td><a href="developer-examples.html">Docker Demo</a></td>
+<td>容器体验</td>
+<td>bridge 网络一键 Demo；待 CI 容器验证</td>
+</tr>
+</tbody>
+</table>
+<h2 id="当前验证边界">当前验证边界</h2>
+<ul>
+<li>已验证：本地 .NET 10 一键 Demo 的登录、设备上线、目录、持久化通道、设备信息；点播信令与停止；Python/C# SDK 真实调用。</li>
+<li>可选验证：安装 ffmpeg 后运行 <code>--stage live --require-media</code>，生成样例并验证实时流。</li>
+<li>未作为默认承诺：Docker 一键闭环、真实摄像头互通、生产部署。Docker 资产已提供，容器冒烟由 CI 工作流覆盖，推送后生效。</li>
+</ul>
+<h2 id="安全默认值">安全默认值</h2>
+<p>Demo 只监听回环地址，SIP 注册鉴权关闭仅用于本机模拟。<code>/open/*</code> HTTP API 已要求控制台登录；不要将默认账号和 Demo 端口暴露到公网。</p>
+
+    </div>
+  </main>
+</div>
+</body>
+</html>

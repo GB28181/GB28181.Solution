@@ -38,8 +38,8 @@ Swagger 位于 `/swagger`，主要展示 gRPC 转码接口；原生 REST 以本�
 | 查询目录 | `POST /open/v1/DeviceCatalog/DeviceCatalogQuery` | `{"deviceid":"设备20位编码"}`，设备异步应答，最多等 10 秒 |
 | 读已落库通道 | `GET /open/api/channels?deviceid=...` | 不向设备发 SIP，读 SQLite |
 | 查设备信息 | `POST /open/v1/DeviceFeature/DeviceInfoQuery` | `{"deviceid":"..."}` |
-| 实时点播 | `POST /open/api/video/live` | `{"gbid":"通道编码","ipaddr":"127.0.0.1","port":9010}`，端口必须大于 0 |
-| 获取播放地址 | `POST /open/v1/MediaServer/GetPlayUrl` | `{"stream":"SSRC十六进制"}` |
+| 实时点播 | `POST /open/api/video/live` | `{"gbid":"通道编码","ipaddr":"","port":9010}`；`ipaddr` 留空由服务端按当前流媒体配置选择，端口必须大于 0 |
+| 获取播放地址 | `POST /open/v1/MediaServer/GetPlayUrl` | `{"stream":"SSRC的8位大写十六进制"}`，例如十进制 `100000001` → `05F5E101` |
 | 停止点播 | `POST /open/api/video/stop` | `{"gbid":"通道编码","sessionid":"...","businessType":0}` |
 
 可执行示例见 `examples/quickstart/demo.py`：
