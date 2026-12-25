@@ -175,3 +175,7 @@ GB28181.Server/Config/vision.json
 GB28181.Server/Config/schedule.db
 GB28181.Server/Config/schedule.db-*
 GB28181.Server/Config/*.bak
+
+# 开发者一键 Demo 的隔离运行目录
+/.demo-runtime/
+/examples/docker-demo/.runtime/

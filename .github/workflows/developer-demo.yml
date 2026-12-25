@@ -1,0 +1,90 @@
+name: Developer Demo
+
+on:
+  pull_request:
+    paths:
+      - 'examples/**'
+      - 'docs/developer/**'
+      - 'GB28181.Server/**'
+      - 'GB28181.SIPSorcery/**'
+      - 'GB28181.Simulator/**'
+      - 'WebAdmin/**'
+      - '.github/workflows/developer-demo.yml'
+  push:
+    branches: [develop]
+    paths:
+      - 'examples/**'
+      - 'docs/developer/**'
+      - 'GB28181.Server/**'
+      - 'GB28181.SIPSorcery/**'
+      - 'GB28181.Simulator/**'
+      - 'WebAdmin/**'
+      - '.github/workflows/developer-demo.yml'
+
+jobs:
+  quickstart:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      - name: Developer CLI tests
+        run: |
+          python3 Testing/Developer/test_quickstart_cli.py
+          python3 Testing/Developer/test_quickstart_ports.py
+      - name: One-command demo with media
+        run: python3 examples/quickstart/run.py --once --stage all --require-media
+      - name: Build C# SDK example
+        run: dotnet build examples/sdk/csharp/Gb28181.SdkDemo.csproj -c Release
+
+  docker-demo:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+      - name: Start Docker demo
+        run: docker compose -f examples/docker-demo/docker-compose.yml up -d --build
+      - name: Wait for login
+        run: |
+          python3 - <<'PY'
+          import json, time, urllib.request
+          deadline = time.time() + 180
+          while time.time() < deadline:
+              try:
+                  req = urllib.request.Request(
+                      'http://127.0.0.1:82/admin/api/auth/login',
+                      data=json.dumps({'username':'admin','password':'admin123'}).encode(),
+                      headers={'Content-Type':'application/json'}, method='POST')
+                  with urllib.request.urlopen(req, timeout=3) as r:
+                      if json.loads(r.read().decode()).get('success'):
+                          print('login ready')
+                          break
+              except Exception:
+                  pass
+              time.sleep(2)
+          else:
+              raise SystemExit('platform did not become ready')
+          PY
+      - name: API and SDK smoke
+        run: |
+          python3 examples/quickstart/demo.py --base-url http://127.0.0.1:82 --stage all --require-media
+          python3 examples/sdk/python/hello_device.py --base-url http://127.0.0.1:82
+          python3 examples/sdk/python/live_stream.py --base-url http://127.0.0.1:82
+          dotnet run --project examples/sdk/csharp/Gb28181.SdkDemo.csproj -c Release -- --base-url http://127.0.0.1:82 --stage all
+      - name: Docker logs
+        if: failure()
+        run: docker compose -f examples/docker-demo/docker-compose.yml logs --tail=200
+      - name: Stop Docker demo
+        if: always()
+        run: docker compose -f examples/docker-demo/docker-compose.yml down

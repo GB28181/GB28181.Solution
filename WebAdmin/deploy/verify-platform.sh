@@ -4,6 +4,16 @@
 
 PORT="${1:-60501}"
 BASE="http://127.0.0.1:${PORT}"
+COOKIE="$(mktemp)"
+trap 'rm -f "$COOKIE"' EXIT
+ADMIN_USER="${GB_ADMIN_USER:-admin}"
+ADMIN_PASSWORD="${GB_ADMIN_PASSWORD:-admin123}"
+
+echo "=== login ==="
+curl -s -m 15 -c "$COOKIE" -X POST -H 'Content-Type: application/json' \
+  -d "{\"username\":\"${ADMIN_USER}\",\"password\":\"${ADMIN_PASSWORD}\"}" \
+  "${BASE}/admin/api/auth/login"
+echo
 
 echo "=== platform containers ==="
 docker ps -a --filter name=gb28181-test-server --format '{{.Names}} | {{.Status}} | {{.Ports}}'
@@ -23,7 +33,7 @@ echo
 echo "=== api (proxied by WebAdmin) ==="
 post() {
   printf '  %-42s ' "$1"
-  curl -s -m 45 -X POST -H 'Content-Type: application/json' -d "$2" "${BASE}/open/v1$1"
+  curl -s -m 45 -b "$COOKIE" -X POST -H 'Content-Type: application/json' -d "$2" "${BASE}/open/v1$1"
   echo
 }
 post "/VideoSession/KeepAlive" '{"hdr":{},"gbid":""}'
@@ -42,6 +52,6 @@ docker logs --tail 20 webadmin 2>&1
 
 echo
 echo "=== platform verify done ==="
-echo "Media servers are third-party components: configure them in the console"
+echo "Built-in media is available by default; third-party media servers can be configured in the console"
 echo "  System Settings -> Media Servers"
 echo "Simulator (test only): deploy-simulator.ps1"

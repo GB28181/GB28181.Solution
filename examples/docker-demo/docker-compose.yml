@@ -1,0 +1,67 @@
+name: gb28181-devdemo
+
+networks:
+  demo:
+    ipam:
+      config:
+        - subnet: 172.28.0.0/24
+
+services:
+  server:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    image: gb28181-server:devdemo
+    restart: unless-stopped
+    networks:
+      demo:
+        ipv4_address: 172.28.0.10
+    ports:
+      - "82:82"
+      - "5061:5061/udp"
+      - "9010:9010/udp"
+      - "8038:8038"
+      - "23046-23076:23046-23076/udp"
+    volumes:
+      - ./config/server:/app/Config
+      - ./.runtime/state:/app/state
+      - ./.runtime/recordings:/app/recordings
+      - ./.runtime/logs:/app/Logs
+
+  webadmin:
+    build:
+      context: ../..
+      dockerfile: WebAdmin/Dockerfile
+    image: gb28181-webadmin:devdemo
+    restart: unless-stopped
+    networks:
+      demo:
+        ipv4_address: 172.28.0.30
+    environment:
+      TZ: Asia/Shanghai
+      Backend: http://server:82
+    ports:
+      - "60501:60501"
+    depends_on:
+      - server
+
+  simulator:
+    build:
+      context: ../..
+      dockerfile: GB28181.Simulator/Dockerfile
+    image: gb28181-simulator:devdemo
+    restart: unless-stopped
+    networks:
+      demo:
+        ipv4_address: 172.28.0.20
+    volumes:
+      - ./config/simulator.json:/app/config/simulator.json:ro
+    command:
+      - "--config"
+      - "/app/config/simulator.json"
+      - "--stream-file"
+      - "/app/media/sample.ps"
+      - "--stream-duration"
+      - "3"
+    depends_on:
+      - server

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<sipaccounts>
+  <sipaccount>
+    <ID>34020000002000000001</ID>
+    <Name>GB28181 Docker Demo</Name>
+    <GbVersion>GB-2016</GbVersion>
+    <LocalID>34020000002000000001</LocalID>
+    <LocalIP>172.28.0.10</LocalIP>
+    <LocalPort>5061</LocalPort>
+    <RemotePort>5060</RemotePort>
+    <Authentication>false</Authentication>
+    <SIPUsername>admin</SIPUsername>
+    <SIPPassword></SIPPassword>
+    <MsgProtocol>UDP</MsgProtocol>
+    <StreamProtocol>UDP</StreamProtocol>
+    <TcpMode>0</TcpMode>
+    <MsgEncode>GB2312</MsgEncode>
+    <PacketOutOrder>0</PacketOutOrder>
+    <KeepaliveInterval>5000</KeepaliveInterval>
+    <KeepaliveNumber>3</KeepaliveNumber>
+    <MediaIP>172.28.0.10</MediaIP>
+    <MediaPort>9010</MediaPort>
+  </sipaccount>
+</sipaccounts>

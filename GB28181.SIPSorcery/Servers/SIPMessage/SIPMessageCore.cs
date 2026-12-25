@@ -696,11 +696,12 @@ namespace GB28181.Servers.SIPMessages
                     {
                         // string ip = GetReceiveIP(response.Body);
                         // int port = GetReceivePort(response.Body, SDPMediaTypesEnum.video)
-                        // 多通道 NVR 的 INVITE To 是通道编码（不在设备注册表里）：
-                        // 先按 To 用户找节点，找不到再按 Call-ID 反查持有该会话的设备节点。
-                        if (!_nodeMonitorService.TryGetValue(response.Header.To.ToURI.User, out ISIPMonitorCore monitor))
+                        // 多通道 NVR 的 INVITE To 是通道编码，目录查询也会创建通道节点。
+                        // 响应必须优先交给持有该 Call-ID 等待器的发起节点，不能只按 To 命中通道节点。
+                        ISIPMonitorCore monitor = _nodeMonitorService.Values.FirstOrDefault(m => m.HasSession(response.Header.CallId));
+                        if (monitor == null)
                         {
-                            monitor = _nodeMonitorService.Values.FirstOrDefault(m => m.HasSession(response.Header.CallId));
+                            _nodeMonitorService.TryGetValue(response.Header.To.ToURI.User, out monitor);
                         }
                         if (monitor == null)
                         {
@@ -759,10 +760,11 @@ namespace GB28181.Servers.SIPMessages
                 {
                     return;
                 }
-                // 多通道 NVR：To 是通道编码，注册表里没有，按 Call-ID 反查发起会话的节点
-                if (!_nodeMonitorService.TryGetValue(response.Header.To.ToURI.User, out ISIPMonitorCore monitor))
+                // 多通道 NVR：优先按 Call-ID 找发起会话的节点，避免 To 命中目录通道节点。
+                ISIPMonitorCore monitor = _nodeMonitorService.Values.FirstOrDefault(m => m.HasSession(response.Header.CallId));
+                if (monitor == null)
                 {
-                    monitor = _nodeMonitorService.Values.FirstOrDefault(m => m.HasSession(response.Header.CallId));
+                    _nodeMonitorService.TryGetValue(response.Header.To.ToURI.User, out monitor);
                 }
                 if (monitor == null)
                 {

@@ -82,8 +82,8 @@
           <h2 class="section-title">整条链路一眼看懂</h2>
         </div>
         <p class="section-lead">
-          整件事只有三个角色：<strong>摄像头</strong>（出流）、<strong>本平台</strong>（只做信令，负责「让设备开始发、发到哪」）、
-          <strong>流媒体服务器</strong>（收流并转成浏览器能播的协议）。三步到位就能出画面。
+          整件事只有三个角色：<strong>摄像头</strong>（出流）、<strong>本平台</strong>（负责信令，并内置流媒体收流/转协议）、
+          <strong>浏览器或播放器</strong>（取流播放）。需要第三方流媒体时，可替换或并存 ZLM / SRS / M7S。
         </p>
 
         <figure class="figure">
@@ -110,8 +110,8 @@
 
             <g class="dg-brand">
               <rect x="60" y="212" width="600" height="56" rx="8"/>
-              <text class="dg-th" x="80" y="236">③ 装流媒体服务器（收流 + 转协议）</text>
-              <text class="dg-ts" x="80" y="256">平台不接收视频流。没有它，设备发了流也没人收 —— 一定黑屏</text>
+              <text class="dg-th" x="80" y="236">③ 选择流媒体（内置默认 / 第三方按需）</text>
+              <text class="dg-ts" x="80" y="256">内置流媒体默认可收流并输出 FLV / HLS / WebRTC；第三方按场景选择</text>
             </g>
             <path class="dg-arr" d="M360 270 V284" marker-end="url(#dgArrow)"/>
 
@@ -137,12 +137,12 @@
           </svg>
 
           <div class="legend">
-            <span class="legend-item"><span class="swatch swatch--brand"></span>最容易漏装（漏了必然出不了图）</span>
+            <span class="legend-item"><span class="swatch swatch--brand"></span>内置默认，第三方按需</span>
             <span class="legend-item"><span class="swatch"></span>常规步骤</span>
           </div>
 
           <figcaption class="figure-cap">
-            图 1　端到端六步链路。① 决定后面顺不顺（设备不支持国标就全白干）；③ 决定能不能看到画面。
+            图 1　端到端六步链路。① 决定后面顺不顺（设备不支持国标就全白干）；③ 内置流媒体默认可用，第三方按场景选择。
           </figcaption>
         </figure>
 
@@ -154,7 +154,7 @@
             <tbody>
               <tr><td>① 选设备</td><td>采购 / 使用者</td><td>拿到设备的 20 位编码与「平台接入」配置页入口，厂商确认支持 GB/T 28181-2016</td><td>第 2 节</td></tr>
               <tr><td>② 部署平台</td><td>运维</td><td>浏览器打开 <code>http://&lt;平台IP&gt;:60501/</code> 能进控制台，右上角接口状态变绿</td><td>第 3 节</td></tr>
-              <tr><td>③ 装流媒体服务器</td><td>运维</td><td>控制台「系统管理 → 流媒体服务器」里探测显示<strong>在线</strong>，并设为「当前使用」</td><td>第 4 节</td></tr>
+              <tr><td>③ 选择流媒体</td><td>运维</td><td>内置流媒体默认在线；如用第三方，在「系统管理 → 流媒体服务器」探测在线并设为当前</td><td>第 4 节</td></tr>
               <tr><td>④ 平台配接入参数</td><td>运维</td><td>平台配置页的 LocalID / LocalIP / 媒体地址填好并保存（需重启服务端）</td><td>第 5 节</td></tr>
               <tr><td>⑤ 配摄像头</td><td>现场 / 集成</td><td>控制台「设备管理 → 查询目录」能列出该设备的通道</td><td>第 6 节</td></tr>
               <tr><td>⑥ 点播出图</td><td>使用者</td><td>实时预览页能看到画面（或播放器里能打开 FLV / WebRTC 地址）</td><td>第 7 节</td></tr>
@@ -259,9 +259,8 @@
           <h2 class="section-title">第三步：流媒体服务器选型</h2>
         </div>
         <p class="section-lead">
-          这是<strong>新手最容易漏掉的一环</strong>。平台只把「媒体接收地址」通过 SDP 告诉设备，
-          设备把 PS/RTP 流发到那个地址 —— 收流、转协议（WebRTC / FLV / HLS）由流媒体服务器完成。
-          没装它，信令全绿也永远黑屏。
+          平台通过 SDP 把「媒体接收地址」告诉设备，设备把 PS/RTP 流发到该地址。
+          内置流媒体默认负责收流并输出 WebRTC / FLV / HLS；需要第三方能力时，可选择 ZLM / SRS / M7S 并设为当前使用。
         </p>
 
         <div class="table-wrap">
@@ -270,7 +269,8 @@
               <tr><th class="nowrap">方案</th><th class="nowrap">推荐度</th><th>特点</th><th>注意</th></tr>
             </thead>
             <tbody>
-              <tr><th>ZLMediaKit</th><td><span class="pill pill--brand">首选</span></td><td>GB28181 收流（UDP PS/RTP）成熟，收流端口与 SSRC 流名规则清晰，WebRTC / FLV / HLS 都能出，社区活跃</td><td>需配 <code>secret</code> 才能探测状态；本平台默认按 <code>app=rtp</code>、收流端口 <code>9000</code> 配置</td></tr>
+              <tr><th>内置流媒体</th><td><span class="pill pill--brand">默认</span></td><td>随平台启动，RTP/PS 收流，输出 HTTP-FLV / HLS / WebRTC，H.264 直通</td><td>默认 <code>9010/udp</code> 收流、<code>8038/tcp</code> 播放；H.265 转码需要 ffmpeg</td></tr>
+              <tr><th>ZLMediaKit</th><td>成熟第三方</td><td>GB28181 收流（UDP PS/RTP）成熟，收流端口与 SSRC 流名规则清晰，WebRTC / FLV / HLS 都能出，社区活跃</td><td>需配 <code>secret</code> 才能探测状态；常见按 <code>app=rtp</code>、收流端口 <code>9000</code> 配置</td></tr>
               <tr><th>SRS</th><td>按需</td><td>分发与转发能力强（FLV / HLS / WebRTC，可 forward 到下游）</td><td>其国标收流要求 <strong>TCP 单端口 + AAC 音频</strong>，与常见 UDP PS 收流链路不一致；用它做<strong>收流</strong>要先确认设备满足条件</td></tr>
               <tr><th>M7S / Monibuca</th><td>备选</td><td>Go 编写、插件化，自带 Web 面板，协议覆盖广</td><td>本平台内置探测只覆盖 ZLMediaKit / SRS，其余类型按「通用连通性」探测（只看端口通不通）</td></tr>
               <tr><th>其它 / 自研</th><td>—</td><td>只要能收到 PS/RTP 并转出浏览器可播的地址即可</td><td>注册为「其它」类型，平台只做连通性探测</td></tr>
@@ -279,11 +279,11 @@
         </div>
 
         <div class="block">
-          <h3 class="block-title">4.1 部署与登记（三步）</h3>
+          <h3 class="block-title">4.1 内置默认，第三方按需登记</h3>
           <ol>
-            <li><strong>装流媒体服务器</strong>：建议<strong>与平台同机</strong>起步，网络最简单（省去跨机端口与路由问题）；</li>
-            <li><strong>确认收流端口</strong>：ZLMediaKit 默认 RTP 收流端口 <code>9000/udp</code>（可在其 config 里改）；</li>
-            <li><strong>在控制台登记</strong>：系统管理 → 流媒体服务器 → 填 API 地址、Secret、收流地址（媒体 IP + 端口）、播放基址、应用名，保存后点「探测」确认<strong>在线</strong>，再「设为当前使用」。</li>
+            <li><strong>先用内置流媒体</strong>：随平台启动，确认控制台「流媒体服务器」里内置项在线；</li>
+            <li><strong>确认地址与端口</strong>：设备要能访问媒体 IP 与收流端口；本机 Demo 可用回环，真实设备必须用局域网/公网可达地址；</li>
+            <li><strong>需要第三方时再登记</strong>：系统管理 → 流媒体服务器 → 填 API 地址、Secret、收流地址、播放基址、应用名，探测在线后设为当前使用。</li>
           </ol>
         </div>
 

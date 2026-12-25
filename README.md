@@ -1,5 +1,11 @@
 # GB28181 Standard
 # 不做伸手党，一起贡献，开源力量会更强
+
+> **开发者 5 分钟入口**：[零配置本地 Demo](docs/developer/README.md) · [API 使用指南](docs/developer/api-guide.md) · [入门教程系列](docs/developer/tutorials/01-first-device.md)
+>
+> ```bash
+> python3 examples/quickstart/run.py
+> ```
 # 诚征维护者，I need maintainer 感兴趣的话,联系我。
 
 > **注意：Dev 分支未经充分测试**，仅供开发与联调使用；请勿直接用于生产环境，上线前请自行完成完整验证。
@@ -290,10 +296,14 @@ flowchart LR
 | `MediaServer` | `ListMediaServers` / `GetActiveMediaServer` / `ProbeMediaServer` / `ProbeAllMediaServers` / `SaveMediaServer` / `DeleteMediaServer` / `SetActiveMediaServer` / `ListStreams` / `GetSnap` / `GetPlayUrl` | 流媒体服务器增删改查与探测、流列表、截图、播放地址 |
 | `PlatformConfig` | `GetPlatformConfig` / `SavePlatformConfig` | 平台自身接入配置（Config/gb28181.xml）的读取与保存 |
 
-REST 调用示例（gRPC-HTTP 转码，Swagger 位于 `/swagger`）：
+REST 调用示例（gRPC-HTTP 转码，Swagger 位于 `/swagger`；`/open/*` 需先登录）：
 
 ```bash
-curl -X POST http://localhost:60501/open/v1/PtzControl/PtzDirect \
+curl -c /tmp/gb28181.cookie -X POST http://localhost:60501/admin/api/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"username":"admin","password":"admin123"}'
+
+curl -b /tmp/gb28181.cookie -X POST http://localhost:60501/open/v1/PtzControl/PtzDirect \
   -H "Content-Type: application/json" \
   -d '{"xyz":{"X":0,"Y":4,"Z":0},"speed":3,"deviceid":"789782010013200025"}'
 ```
